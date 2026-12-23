@@ -1,0 +1,166 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: fitraa-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fitraa}
+      POSTGRES_USER: ${POSTGRES_USER:-fitraa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fitraa_dev_password_change_me}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - fitraa_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fitraa} -d ${POSTGRES_DB:-fitraa}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: fitraa-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - "${REDIS_PASSWORD:-fitraa_redis_password_change_me}"
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - fitraa_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD:-fitraa_redis_password_change_me} ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: pgsty/minio:latest
+    container_name: fitraa-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-fitraa_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-fitraa_minio_password_change_me}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - fitraa_minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/live || wget -qO- http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  minio-init:
+    image: pgsty/mc:latest
+    container_name: fitraa-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-fitraa_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-fitraa_minio_password_change_me}
+      MINIO_BUCKET_NAME: ${MINIO_BUCKET_NAME:-exercise-media}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        until mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"; do
+          sleep 1
+        done
+        mc mb --ignore-existing "local/$${MINIO_BUCKET_NAME}"
+        mc anonymous set download "local/$${MINIO_BUCKET_NAME}"
+        echo "MinIO bucket '$${MINIO_BUCKET_NAME}' ready."
+    restart: "no"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: fitraa-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      JAVA_TOOL_OPTIONS: -Duser.timezone=${TZ:-America/Sao_Paulo}
+      SERVER_PORT: 8080
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-fitraa}
+      DB_USERNAME: ${POSTGRES_USER:-fitraa}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-fitraa_dev_password_change_me}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-fitraa_redis_password_change_me}
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-/media}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-fitraa_minio}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-fitraa_minio_password_change_me}
+      S3_BUCKET: ${MINIO_BUCKET_NAME:-exercise-media}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      JWT_SECRET: ${JWT_SECRET:-change-this-to-a-strong-256-bit-random-secret-key-at-least-32-chars}
+      JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES:-15}
+      JWT_REFRESH_TTL_DAYS: ${JWT_REFRESH_TTL_DAYS:-30}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-Strict}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      FITRAA_SWAGGER_ENABLED: ${FITRAA_SWAGGER_ENABLED:-false}
+      FITRAA_MAIL_HOST: ${FITRAA_MAIL_HOST:-smtp.gmail.com}
+      FITRAA_MAIL_PORT: ${FITRAA_MAIL_PORT:-587}
+      FITRAA_MAIL_USERNAME: ${FITRAA_MAIL_USERNAME:-}
+      FITRAA_MAIL_PASSWORD: ${FITRAA_MAIL_PASSWORD:-}
+      FITRAA_MAIL_FROM: ${FITRAA_MAIL_FROM:-fitraa.app.oficial@gmail.com}
+      FITRAA_MAIL_SMTP_AUTH: ${FITRAA_MAIL_SMTP_AUTH:-true}
+      FITRAA_MAIL_STARTTLS: ${FITRAA_MAIL_STARTTLS:-true}
+      FITRAA_MAIL_STARTTLS_REQUIRED: ${FITRAA_MAIL_STARTTLS_REQUIRED:-true}
+      FITRAA_FRONTEND_URL: ${FITRAA_FRONTEND_URL:-http://localhost:3000}
+      FITRAA_MAIL_DEV_LOG_RESET_LINK: ${FITRAA_MAIL_DEV_LOG_RESET_LINK:-false}
+      EXERCISE_INGESTION_SEED_WHEN_EMPTY: ${EXERCISE_INGESTION_SEED_WHEN_EMPTY:-true}
+      EXERCISE_INGESTION_DOWNLOAD_MEDIA: ${EXERCISE_INGESTION_DOWNLOAD_MEDIA:-false}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -T 4 -qO- http://localhost:8080/api/v1/health | grep -q '\"status\":\"UP\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+        BACKEND_INTERNAL_URL: ${BACKEND_INTERNAL_URL:-http://backend:8080}
+    container_name: fitraa-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      NODE_ENV: production
+      PORT: 3000
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+      BACKEND_INTERNAL_URL: ${BACKEND_INTERNAL_URL:-http://backend:8080}
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+
+volumes:
+  fitraa_postgres_data:
+  fitraa_redis_data:
+  fitraa_minio_data:

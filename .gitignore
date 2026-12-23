@@ -1,0 +1,32 @@
+# Environment & Confidential Credentials
+.env
+.env.local
+.env.*.local
+FITRAA_CREDENCIAIS_CONFIDENCIAIS.txt
+*CREDENCIAIS*.txt
+DEPLOY_GRATIS.md
+*.keystore
+*.jks
+*.p12
+android-twa/
+
+# Java / Maven
+backend/target/
+*.class
+*.jar
+*.war
+*.ear
+*.log
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/dist/
+
+# IDEs & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

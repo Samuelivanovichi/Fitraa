@@ -1,0 +1,32 @@
+package com.fitraa.domain.model;
+
+public enum TrainingTechnique {
+    STRAIGHT_SETS,
+    ASCENDING_PYRAMID,
+    REVERSE_PYRAMID,
+    WAVE_LOADING,
+    GVT,
+    FST_7,
+    CLUSTER_SET,
+    REST_PAUSE,
+    MYO_REPS,
+    EMOM,
+    AMRAP,
+    EDT,
+    DROP_SET,
+    STRIP_SET,
+    MECHANICAL_DROP_SET,
+    LENGTHENED_PARTIALS,
+    METHOD_21,
+    BI_SET,
+    SUPER_SET,
+    TRI_SET,
+    GIANT_SET,
+    PRE_EXHAUSTION,
+    POST_EXHAUSTION,
+    TEMPO_TRAINING,
+    PAUSED_REPS,
+    ECCENTRICS,
+    PEAK_CONTRACTION,
+    BFR
+}

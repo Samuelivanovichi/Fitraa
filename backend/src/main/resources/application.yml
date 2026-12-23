@@ -1,0 +1,161 @@
+server:
+  port: ${PORT:${SERVER_PORT:8080}}
+  shutdown: graceful
+  error:
+    include-stacktrace: never
+    include-binding-errors: never
+
+spring:
+  application:
+    name: fitraa-backend
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/fitraa}
+    username: ${DB_USERNAME:fitraa}
+    password: ${DB_PASSWORD:fitraa_dev_password_change_me}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      connection-timeout: 10000
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        format_sql: false
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: false
+    locations: classpath:db/migration
+    validate-on-migrate: true
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      username: ${REDIS_USERNAME:}
+      password: ${REDIS_PASSWORD:fitraa_redis_password_change_me}
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
+      timeout: 5s
+
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    deserialization:
+      fail-on-unknown-properties: true
+
+  servlet:
+    multipart:
+      max-file-size: 6MB
+      max-request-size: 6MB
+
+  mail:
+    host: ${FITRAA_MAIL_HOST:}
+    port: ${FITRAA_MAIL_PORT:587}
+    username: ${FITRAA_MAIL_USERNAME:}
+    password: ${FITRAA_MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${FITRAA_MAIL_SMTP_AUTH:true}
+          starttls:
+            enable: ${FITRAA_MAIL_STARTTLS:true}
+            required: ${FITRAA_MAIL_STARTTLS_REQUIRED:true}
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+springdoc:
+  api-docs:
+    enabled: ${FITRAA_SWAGGER_ENABLED:false}
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: ${FITRAA_SWAGGER_ENABLED:false}
+    path: /swagger-ui.html
+    operations-sorter: method
+
+fitraa:
+  storage:
+    endpoint: ${S3_ENDPOINT:http://localhost:9000}
+    public-url: ${S3_PUBLIC_URL:/media}
+    region: ${S3_REGION:us-east-1}
+    access-key: ${S3_ACCESS_KEY:fitraa_minio}
+    secret-key: ${S3_SECRET_KEY:fitraa_minio_password_change_me}
+    bucket: ${S3_BUCKET:exercise-media}
+    path-style-access: true
+    presigned-urls: ${S3_PRESIGNED_URLS:false}
+    presigned-url-ttl-minutes: ${S3_PRESIGNED_URL_TTL_MINUTES:60}
+  mail:
+    host: ${FITRAA_MAIL_HOST:}
+    username: ${FITRAA_MAIL_USERNAME:}
+    password: ${FITRAA_MAIL_PASSWORD:}
+    from: ${FITRAA_MAIL_FROM:FITRAA <fitraa.app.oficial@gmail.com>}
+    frontend-url: ${FITRAA_FRONTEND_URL:http://localhost:3000}
+    dev-log-reset-link: ${FITRAA_MAIL_DEV_LOG_RESET_LINK:false}
+  ingestion:
+    run-on-startup: ${EXERCISE_INGESTION_RUN_ON_STARTUP:false}
+    seed-when-empty: ${EXERCISE_INGESTION_SEED_WHEN_EMPTY:true}
+    exit-after-run: ${EXERCISE_INGESTION_EXIT_AFTER_RUN:false}
+    source-file: ${EXERCISE_INGESTION_SOURCE_FILE:data/exercisedb-v1-catalog.json}
+    source-url: ${EXERCISE_INGESTION_SOURCE_URL:}
+    api-key-header: ${EXERCISE_INGESTION_API_KEY_HEADER:}
+    api-key: ${EXERCISE_INGESTION_API_KEY:}
+    download-media: ${EXERCISE_INGESTION_DOWNLOAD_MEDIA:true}
+    media-timeout-seconds: ${EXERCISE_INGESTION_MEDIA_TIMEOUT_SECONDS:8}
+    max-items: ${EXERCISE_INGESTION_MAX_ITEMS:0}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  security:
+    jwt:
+      secret: ${JWT_SECRET:change-this-to-a-strong-256-bit-random-secret-key-at-least-32-chars}
+      issuer: fitraa-api
+      access-token-ttl-minutes: ${JWT_ACCESS_TTL_MINUTES:15}
+      refresh-token-ttl-days: ${JWT_REFRESH_TTL_DAYS:30}
+    cookie:
+      refresh-token-name: fitraa_refresh_token
+      path: /api/v1/auth
+      secure: ${COOKIE_SECURE:false}
+      same-site: ${COOKIE_SAME_SITE:Strict}
+    argon2:
+      salt-length: 16
+      hash-length: 32
+      parallelism: 1
+      memory-kb: 19456
+      iterations: 2
+    rate-limit:
+      enabled: ${AUTH_RATE_LIMIT_ENABLED:true}
+      trust-proxy-headers: ${TRUST_PROXY_HEADERS:false}
+      login-max-requests: ${AUTH_LOGIN_RATE_LIMIT:10}
+      login-window-seconds: ${AUTH_LOGIN_WINDOW_SECONDS:60}
+      register-max-requests: ${AUTH_REGISTER_RATE_LIMIT:5}
+      register-window-seconds: ${AUTH_REGISTER_WINDOW_SECONDS:60}
+      refresh-max-requests: ${AUTH_REFRESH_RATE_LIMIT:30}
+      refresh-window-seconds: ${AUTH_REFRESH_WINDOW_SECONDS:60}
+      share-lookup-max-requests: ${SHARE_LOOKUP_RATE_LIMIT:60}
+      share-lookup-window-seconds: ${SHARE_LOOKUP_WINDOW_SECONDS:60}
+      forgot-password-max-requests: ${AUTH_FORGOT_PASSWORD_RATE_LIMIT:5}
+      forgot-password-window-seconds: ${AUTH_FORGOT_PASSWORD_WINDOW_SECONDS:900}
+      reset-password-max-requests: ${AUTH_RESET_PASSWORD_RATE_LIMIT:10}
+      reset-password-window-seconds: ${AUTH_RESET_PASSWORD_WINDOW_SECONDS:900}
+      change-password-max-requests: ${AUTH_CHANGE_PASSWORD_RATE_LIMIT:10}
+      change-password-window-seconds: ${AUTH_CHANGE_PASSWORD_WINDOW_SECONDS:900}
+      avatar-upload-max-requests: ${AVATAR_UPLOAD_RATE_LIMIT:10}
+      avatar-upload-window-seconds: ${AVATAR_UPLOAD_WINDOW_SECONDS:600}

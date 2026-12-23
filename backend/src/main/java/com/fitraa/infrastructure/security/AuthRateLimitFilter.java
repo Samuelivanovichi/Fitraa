@@ -1,0 +1,212 @@
+package com.fitraa.infrastructure.security;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fitraa.application.auth.port.RateLimiterPort;
+import com.fitraa.infrastructure.config.SecurityProperties;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+public class AuthRateLimitFilter extends OncePerRequestFilter {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthRateLimitFilter.class);
+    private static final String LOGIN_PATH = "/api/v1/auth/login";
+    private static final String REGISTER_PATH = "/api/v1/auth/register";
+    private static final String REFRESH_PATH = "/api/v1/auth/refresh";
+    private static final String FORGOT_PASSWORD_PATH = "/api/v1/auth/forgot-password";
+    private static final String RESET_PASSWORD_PATH = "/api/v1/auth/reset-password";
+    private static final String CHANGE_PASSWORD_PATH = "/api/v1/auth/change-password";
+    private static final String AVATAR_UPLOAD_PATH = "/api/v1/me/avatar";
+    private static final String DATA_EXPORT_PATH = "/api/v1/me/export";
+    private static final String ACCOUNT_ME_PATH = "/api/v1/me";
+    private static final String PRIVACY_CONSENT_PATH = "/api/v1/me/privacy/consent";
+    private static final String AI_PREVIEW_PATH = "/api/v1/ai-local/preview";
+    private static final String AI_APPLY_PATH = "/api/v1/ai-local/apply";
+    private static final String AI_SUPPLEMENTS_PATH = "/api/v1/ai-local/supplements";
+    private static final String SHARES_PREFIX = "/api/v1/shares/";
+    private static final String SHARES_MINE_PATH = "/api/v1/shares/mine";
+
+    private final RateLimiterPort rateLimiter;
+    private final SecurityProperties.RateLimit properties;
+    private final ClientIpResolver clientIpResolver;
+    private final ObjectMapper objectMapper;
+
+    public AuthRateLimitFilter(
+            RateLimiterPort rateLimiter,
+            SecurityProperties securityProperties,
+            ClientIpResolver clientIpResolver,
+            ObjectMapper objectMapper
+    ) {
+        this.rateLimiter = rateLimiter;
+        this.properties = securityProperties.rateLimit();
+        this.clientIpResolver = clientIpResolver;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        if (!properties.enabled()) {
+            return true;
+        }
+        String path = resolvePath(request);
+        if (HttpMethod.POST.matches(request.getMethod())) {
+            return !LOGIN_PATH.equals(path)
+                    && !REGISTER_PATH.equals(path)
+                    && !REFRESH_PATH.equals(path)
+                    && !FORGOT_PASSWORD_PATH.equals(path)
+                    && !RESET_PASSWORD_PATH.equals(path)
+                    && !CHANGE_PASSWORD_PATH.equals(path)
+                    && !AVATAR_UPLOAD_PATH.equals(path)
+                    && !AI_PREVIEW_PATH.equals(path)
+                    && !AI_APPLY_PATH.equals(path);
+        }
+        if (HttpMethod.GET.matches(request.getMethod())) {
+            return !isPublicShareLookupPath(path)
+                    && !DATA_EXPORT_PATH.equals(path)
+                    && !AI_SUPPLEMENTS_PATH.equals(path);
+        }
+        if (HttpMethod.DELETE.matches(request.getMethod())) {
+            return !ACCOUNT_ME_PATH.equals(path);
+        }
+        if (HttpMethod.PUT.matches(request.getMethod())) {
+            return !PRIVACY_CONSENT_PATH.equals(path);
+        }
+        return true;
+    }
+
+    private boolean isPublicShareLookupPath(String path) {
+        if (!path.startsWith(SHARES_PREFIX) || SHARES_MINE_PATH.equals(path)) {
+            return false;
+        }
+        String codeSegment = path.substring(SHARES_PREFIX.length());
+        return !codeSegment.isEmpty() && !codeSegment.contains("/");
+    }
+
+    @Override
+    protected void doFilterInternal(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            FilterChain filterChain
+    ) throws ServletException, IOException {
+        String path = resolvePath(request);
+        String clientIp = clientIpResolver.resolve(request);
+
+        String action;
+        int maxRequests;
+        Duration window;
+
+        if (LOGIN_PATH.equals(path)) {
+            action = "auth:login";
+            maxRequests = properties.loginMaxRequests();
+            window = Duration.ofSeconds(properties.loginWindowSeconds());
+        } else if (REFRESH_PATH.equals(path)) {
+            action = "auth:refresh";
+            maxRequests = properties.refreshMaxRequests();
+            window = Duration.ofSeconds(properties.refreshWindowSeconds());
+        } else if (FORGOT_PASSWORD_PATH.equals(path)) {
+            action = "auth:forgot-password";
+            maxRequests = properties.forgotPasswordMaxRequests();
+            window = Duration.ofSeconds(properties.forgotPasswordWindowSeconds());
+        } else if (RESET_PASSWORD_PATH.equals(path)) {
+            action = "auth:reset-password";
+            maxRequests = properties.resetPasswordMaxRequests();
+            window = Duration.ofSeconds(properties.resetPasswordWindowSeconds());
+        } else if (CHANGE_PASSWORD_PATH.equals(path)) {
+            action = "auth:change-password";
+            maxRequests = properties.changePasswordMaxRequests();
+            window = Duration.ofSeconds(properties.changePasswordWindowSeconds());
+        } else if (AVATAR_UPLOAD_PATH.equals(path)) {
+            action = "me:avatar";
+            maxRequests = properties.avatarUploadMaxRequests();
+            window = Duration.ofSeconds(properties.avatarUploadWindowSeconds());
+        } else if (DATA_EXPORT_PATH.equals(path)) {
+            action = "me:export";
+            maxRequests = 10;
+            window = Duration.ofSeconds(600);
+        } else if (ACCOUNT_ME_PATH.equals(path)) {
+            action = "me:delete";
+            maxRequests = 5;
+            window = Duration.ofSeconds(900);
+        } else if (PRIVACY_CONSENT_PATH.equals(path)) {
+            action = "me:consent";
+            maxRequests = 15;
+            window = Duration.ofSeconds(900);
+        } else if (AI_PREVIEW_PATH.equals(path) || AI_APPLY_PATH.equals(path) || AI_SUPPLEMENTS_PATH.equals(path)) {
+            action = "ai:generate";
+            maxRequests = 30;
+            window = Duration.ofSeconds(300);
+        } else if (isPublicShareLookupPath(path)) {
+            action = "share:lookup";
+            maxRequests = properties.shareLookupMaxRequests();
+            window = Duration.ofSeconds(properties.shareLookupWindowSeconds());
+        } else {
+            action = "auth:register";
+            maxRequests = properties.registerMaxRequests();
+            window = Duration.ofSeconds(properties.registerWindowSeconds());
+        }
+
+        String bucketKey = action + ":" + clientIp;
+        RateLimiterPort.RateLimitDecision decision;
+        try {
+            decision = rateLimiter.checkAndConsume(bucketKey, maxRequests, window);
+        } catch (DataAccessException ex) {
+            log.warn("Rate limiter unavailable for key={}; failing open: {}", bucketKey, ex.getMessage());
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        response.setHeader("X-RateLimit-Limit", String.valueOf(decision.limit()));
+        response.setHeader("X-RateLimit-Remaining", String.valueOf(decision.remaining()));
+
+        if (!decision.allowed()) {
+            response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(decision.retryAfterSeconds()));
+            writeRateLimitExceeded(response, request.getRequestURI(), decision.retryAfterSeconds());
+            return;
+        }
+
+        filterChain.doFilter(request, response);
+    }
+
+    private String resolvePath(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        String contextPath = request.getContextPath();
+        if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
+            return uri.substring(contextPath.length());
+        }
+        return uri;
+    }
+
+    private void writeRateLimitExceeded(
+            HttpServletResponse response,
+            String instancePath,
+            long retryAfterSeconds
+    ) throws IOException {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.TOO_MANY_REQUESTS,
+                "Muitas tentativas em sequência. Aguarde " + retryAfterSeconds + " segundo(s) e tente novamente."
+        );
+        problem.setType(URI.create("https://fitraa.app/errors/rate-limit-exceeded"));
+        problem.setTitle("Limite de requisições excedido");
+        problem.setInstance(URI.create(instancePath));
+        problem.setProperty("timestamp", Instant.now().toString());
+        problem.setProperty("retryAfterSeconds", retryAfterSeconds);
+
+        response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
+        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        objectMapper.writeValue(response.getOutputStream(), problem);
+    }
+}

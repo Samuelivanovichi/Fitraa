@@ -1,0 +1,339 @@
+package com.fitraa.domain.engine;
+
+import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.BiomechanicsProfile;
+import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.MovementPattern;
+import com.fitraa.domain.model.AppLanguage;
+import com.fitraa.domain.model.Exercise;
+import java.text.Normalizer;
+import java.util.Collection;
+import java.util.EnumSet;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Pure domain biomechanical injury-guardrail engine.
+ *
+ * <p>Parses both structured joint tokens (e.g. {@code ombro}, {@code joelho}, {@code lombar},
+ * {@code quadril}, {@code cervical}, {@code tornozelo}) and free-text clinical notes
+ * (e.g. "hérnia L4-L5", "condromalácia patelar", "tendinite supraespinhal", "LCA",
+ * "epicondilite lateral") into actionable exercise contraindications, load scaling,
+ * and protective execution cues across all workout generation engines.
+ */
+public final class InjuryGuardrailEngine {
+
+    public enum InjuryArea {
+        SHOULDERS,
+        KNEES,
+        LOWER_BACK,
+        WRISTS_ELBOWS,
+        HIPS,
+        NECK_CERVICAL,
+        ANKLES_FEET,
+        CHEST_STERNUM
+    }
+
+    private InjuryGuardrailEngine() {
+    }
+
+    public static Set<InjuryArea> parseFlags(Collection<String> rawInjuries, String extraRaw) {
+        Set<InjuryArea> flags = EnumSet.noneOf(InjuryArea.class);
+        if (rawInjuries != null) {
+            for (String item : rawInjuries) {
+                classifyToken(item, flags);
+            }
+        }
+        if (extraRaw != null && !extraRaw.isBlank()) {
+            classifyToken(extraRaw, flags);
+        }
+        return flags;
+    }
+
+    public static Set<InjuryArea> parseFlags(Collection<String> rawInjuries) {
+        return parseFlags(rawInjuries, null);
+    }
+
+    private static void classifyToken(String raw, Set<InjuryArea> target) {
+        if (raw == null || raw.isBlank()) {
+            return;
+        }
+        String norm = normalize(raw);
+        if (norm.equals("none") || norm.equals("nenhuma") || norm.equals("ninguna")) {
+            return;
+        }
+
+        if (containsAny(norm,
+                "lombar", "lower_back", "lower back", "coluna", "hernia", "protusao",
+                "protrusao", "ciatico", "lombalgia", "espondil", "escoliose", "l4", "l5", "s1", "lumbar", "spine")) {
+            target.add(InjuryArea.LOWER_BACK);
+        }
+        if (containsAny(norm,
+                "joelho", "knee", "rodilla", "condromalacia", "patela", "patelar",
+                "menisco", "lca", "lcp", "acl", "mcl", "ligamento cruzado", "tendinite patelar")) {
+            target.add(InjuryArea.KNEES);
+        }
+        if (containsAny(norm,
+                "ombro", "shoulder", "hombro", "manguito", "rotador", "supraespinhal",
+                "infraespinhal", "bursite ombro", "bursite no ombro", "impacto subacromial",
+                "clavicula", "luxacao ombro", "labrum", "acromio")) {
+            target.add(InjuryArea.SHOULDERS);
+        }
+        if (containsAny(norm,
+                "punho", "cotovelo", "wrist", "elbow", "muneca", "codo",
+                "epicondilite", "tunel do carpo", "carpo", "antebraco", "tendinite punho",
+                "tendinite cotovelo", "tenista", "golfista")) {
+            target.add(InjuryArea.WRISTS_ELBOWS);
+        }
+        if (containsAny(norm,
+                "quadril", "hip", "cadera", "pubalgia", "virilha", "adutor",
+                "femoroacetabular", "trocanter", "bursite quadril", "bursite trocanter", "piriforme", "gluteo medio")) {
+            target.add(InjuryArea.HIPS);
+        }
+        if (containsAny(norm,
+                "cervical", "pescoco", "neck", "cuello", "trapezio travado", "torcicolo", "c4", "c5", "c6", "c7")) {
+            target.add(InjuryArea.NECK_CERVICAL);
+        }
+        if (containsAny(norm,
+                "tornozelo", "ankle", "tobillo", "pe ", "pes ", "fascite", "plantar",
+                "aquiles", "calcaneo", "entorse", "esporao", "canelite", "tibial")) {
+            target.add(InjuryArea.ANKLES_FEET);
+        }
+        if (containsAny(norm,
+                "peitoral", "esterno", "costela", "chest", "pectoral", "sternum", "peito")) {
+            target.add(InjuryArea.CHEST_STERNUM);
+        }
+    }
+
+    public static boolean isContraindicated(
+            Exercise exercise,
+            BiomechanicsProfile bio,
+            Set<InjuryArea> areas,
+            boolean restrictedOverhead
+    ) {
+        if (exercise == null) {
+            return false;
+        }
+        String nameEn = normalize(exercise.getNameEn());
+        String equipment = normalize(exercise.getEquipment());
+        String bodyPart = normalize(exercise.getBodyPart());
+
+        if (restrictedOverhead) {
+            if (nameEn.contains("behind neck")
+                    || (equipment.contains("barbell") && (nameEn.contains("overhead press") || nameEn.contains("military press")))) {
+                return true;
+            }
+        }
+        if (areas == null || areas.isEmpty()) {
+            return false;
+        }
+
+        if (areas.contains(InjuryArea.LOWER_BACK)) {
+            if (bio.heavyAxialBarbell()
+                    || nameEn.contains("deadlift")
+                    || nameEn.contains("good morning")
+                    || nameEn.contains("hyperextension")
+                    || nameEn.contains("sit-up")
+                    || nameEn.contains("sit up")
+                    || (equipment.contains("barbell") && nameEn.contains("bent over row"))) {
+                return true;
+            }
+        }
+        if (areas.contains(InjuryArea.KNEES)) {
+            if (nameEn.contains("jump")
+                    || nameEn.contains("sissy squat")
+                    || nameEn.contains("full squat")
+                    || nameEn.contains("pistol")
+                    || nameEn.contains("bulgarian")
+                    || nameEn.contains("lunge")
+                    || nameEn.contains("plyo")
+                    || nameEn.contains("burpee")) {
+                return true;
+            }
+        }
+        if (areas.contains(InjuryArea.SHOULDERS)) {
+            if (nameEn.contains("behind neck")
+                    || nameEn.contains("upright row")
+                    || nameEn.contains("dip")
+                    || nameEn.contains("guillotine")
+                    || nameEn.contains("arnold")
+                    || (equipment.contains("barbell") && nameEn.contains("overhead press"))) {
+                return true;
+            }
+        }
+        if (areas.contains(InjuryArea.WRISTS_ELBOWS)) {
+            if (nameEn.contains("skull crusher")
+                    || nameEn.contains("lying triceps extension")
+                    || nameEn.contains("french press")
+                    || nameEn.contains("wrist curl")
+                    || nameEn.contains("reverse curl")
+                    || (equipment.equals("barbell") && nameEn.contains("curl"))) {
+                return true;
+            }
+        }
+        if (areas.contains(InjuryArea.HIPS)) {
+            if (nameEn.contains("sumo")
+                    || nameEn.contains("pistol")
+                    || nameEn.contains("curtsy")
+                    || nameEn.contains("deep squat")
+                    || nameEn.contains("full squat")
+                    || nameEn.contains("adduction")
+                    || nameEn.contains("jump")) {
+                return true;
+            }
+        }
+        if (areas.contains(InjuryArea.NECK_CERVICAL)) {
+            if ("neck".equals(bodyPart)
+                    || nameEn.contains("behind neck")
+                    || nameEn.contains("shrug")
+                    || nameEn.contains("upright row")
+                    || (equipment.contains("barbell") && nameEn.contains("back squat"))
+                    || nameEn.contains("crunch")) {
+                return true;
+            }
+        }
+        if (areas.contains(InjuryArea.ANKLES_FEET)) {
+            if (nameEn.contains("jump")
+                    || nameEn.contains("plyo")
+                    || nameEn.contains("burpee")
+                    || nameEn.contains("sprint")
+                    || nameEn.contains("standing calf")
+                    || nameEn.contains("skipping")
+                    || nameEn.contains("rope")) {
+                return true;
+            }
+        }
+        if (areas.contains(InjuryArea.CHEST_STERNUM)) {
+            if (nameEn.contains("dip")
+                    || nameEn.contains("guillotine")
+                    || nameEn.contains("wide grip")
+                    || (nameEn.contains("fly") && equipment.contains("dumbbell"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns true if the exercise loads an injured/sensitive joint enough to warrant
+     * conservative (~20% lower) starting load recommendations.
+     */
+    public static boolean affectsJoint(Exercise exercise, BiomechanicsProfile bio, Set<InjuryArea> areas) {
+        if (exercise == null || areas == null || areas.isEmpty()) {
+            return false;
+        }
+        String bp = normalize(exercise.getBodyPart());
+        MovementPattern pattern = bio.movementPattern();
+
+        if (areas.contains(InjuryArea.LOWER_BACK)
+                && (bio.axialFatigue() >= 2 || pattern == MovementPattern.HIP_HINGE || pattern == MovementPattern.KNEE_DOMINANT || "back".equals(bp))) {
+            return true;
+        }
+        if (areas.contains(InjuryArea.KNEES)
+                && ("upper legs".equals(bp) || pattern == MovementPattern.KNEE_DOMINANT || pattern == MovementPattern.UNILATERAL_LEG)) {
+            return true;
+        }
+        if (areas.contains(InjuryArea.SHOULDERS)
+                && ("shoulders".equals(bp) || "chest".equals(bp) || pattern == MovementPattern.VERTICAL_PUSH || pattern == MovementPattern.HORIZONTAL_PUSH)) {
+            return true;
+        }
+        if (areas.contains(InjuryArea.WRISTS_ELBOWS)
+                && ("upper arms".equals(bp) || "lower arms".equals(bp) || "chest".equals(bp))) {
+            return true;
+        }
+        if (areas.contains(InjuryArea.HIPS)
+                && ("upper legs".equals(bp) || pattern == MovementPattern.HIP_HINGE || pattern == MovementPattern.GLUTE_BRIDGE || pattern == MovementPattern.UNILATERAL_LEG)) {
+            return true;
+        }
+        if (areas.contains(InjuryArea.NECK_CERVICAL)
+                && ("shoulders".equals(bp) || "back".equals(bp) || "neck".equals(bp))) {
+            return true;
+        }
+        if (areas.contains(InjuryArea.ANKLES_FEET)
+                && ("lower legs".equals(bp) || pattern == MovementPattern.CALVES || pattern == MovementPattern.KNEE_DOMINANT)) {
+            return true;
+        }
+        return areas.contains(InjuryArea.CHEST_STERNUM) && "chest".equals(bp);
+    }
+
+    public static String jointCareCue(Set<InjuryArea> areas, String subPattern, AppLanguage lang) {
+        if (areas == null || areas.isEmpty()) {
+            return "";
+        }
+        if (areas.contains(InjuryArea.SHOULDERS)
+                && (subPattern.contains("PRESS") || subPattern.equals("CHEST_FLY") || subPattern.equals("LATERAL_RAISE"))) {
+            return tr(lang,
+                    " Cuidado com o ombro: cotovelos a ~45° sem abrir demais.",
+                    " Shoulder care: keep elbows around 45°.",
+                    " Cuidado de hombro: codos a ~45°.");
+        }
+        if (areas.contains(InjuryArea.KNEES)
+                && (subPattern.equals("SQUAT_PATTERN") || subPattern.equals("LEG_PRESS_PATTERN") || subPattern.equals("LUNGE_UNILATERAL"))) {
+            return tr(lang,
+                    " Cuidado com o joelho: controle a descida sem quicar.",
+                    " Knee care: control the descent without bouncing.",
+                    " Cuidado de rodilla: controla la bajada sin rebotar.");
+        }
+        if (areas.contains(InjuryArea.LOWER_BACK)
+                && (subPattern.equals("HIP_HINGE") || subPattern.equals("HORIZONTAL_ROW") || subPattern.equals("SQUAT_PATTERN"))) {
+            return tr(lang,
+                    " Cuidado com a lombar: abdômen firme e coluna neutra.",
+                    " Lower-back care: brace your core with a neutral spine.",
+                    " Cuidado lumbar: abdomen firme y columna neutra.");
+        }
+        if (areas.contains(InjuryArea.HIPS)
+                && (subPattern.equals("SQUAT_PATTERN") || subPattern.equals("HIP_HINGE") || subPattern.equals("GLUTE_BRIDGE"))) {
+            return tr(lang,
+                    " Cuidado com o quadril: use amplitude confortável sem dor.",
+                    " Hip care: stay within a pain-free range of motion.",
+                    " Cuidado de cadera: usa un recorrido cómodo sin dolor.");
+        }
+        if (areas.contains(InjuryArea.WRISTS_ELBOWS)
+                && (subPattern.equals("BICEP_CURL") || subPattern.equals("TRICEP_EXT") || subPattern.contains("PRESS"))) {
+            return tr(lang,
+                    " Cuidado com punho/cotovelo: mantenha o punho neutro e carga controlada.",
+                    " Wrist/elbow care: keep wrists neutral with controlled load.",
+                    " Cuidado de muñeca/codo: muñeca neutra y carga controlada.");
+        }
+        if (areas.contains(InjuryArea.NECK_CERVICAL)
+                && (subPattern.contains("PRESS") || subPattern.equals("VERTICAL_PULL") || subPattern.equals("HORIZONTAL_ROW"))) {
+            return tr(lang,
+                    " Cuidado com a cervical: relaxe o trapézio e mantenha o olhar neutro.",
+                    " Neck care: keep traps relaxed and gaze neutral.",
+                    " Cuidado cervical: relaja el trapecio y mantén la mirada neutra.");
+        }
+        if (areas.contains(InjuryArea.ANKLES_FEET)
+                && (subPattern.equals("CALF_RAISE") || subPattern.equals("SQUAT_PATTERN"))) {
+            return tr(lang,
+                    " Cuidado com o tornozelo: evite impacto e faça amplitude controlada.",
+                    " Ankle care: avoid impact and use controlled range.",
+                    " Cuidado de tobillo: evita impacto y controla el recorrido.");
+        }
+        return "";
+    }
+
+    public static String normalize(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String decomposed = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD);
+        return decomposed.replaceAll("\\p{M}+", "").toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean containsAny(String haystack, String... needles) {
+        for (String needle : needles) {
+            if (haystack.contains(needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String tr(AppLanguage lang, String pt, String en, String es) {
+        if (lang == AppLanguage.EN) {
+            return en;
+        }
+        if (lang == AppLanguage.ES) {
+            return es;
+        }
+        return pt;
+    }
+}

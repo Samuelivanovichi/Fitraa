@@ -1,0 +1,102 @@
+package com.fitraa.web.media;
+
+import com.fitraa.application.exercise.port.MediaStoragePort;
+import com.fitraa.domain.exception.BadRequestException;
+import com.fitraa.domain.exception.ResourceNotFoundException;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import java.util.regex.Pattern;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1/media")
+@Tag(name = "Media", description = "Streaming confiável same-origin de GIFs/SVGs de exercícios e avatares de usuário")
+public class MediaController {
+
+    private static final Pattern EXERCISE_FILENAME_PATTERN = Pattern.compile(
+            "^[A-Za-z0-9_-]{2,64}\\.(gif|png|jpg|jpeg|webp|svg)$"
+    );
+    private static final Pattern UUID_PATTERN = Pattern.compile(
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    );
+    private static final Pattern AVATAR_FILENAME_PATTERN = Pattern.compile(
+            "^[a-f0-9-]{8,64}\\.(jpg|jpeg|png|webp)$"
+    );
+
+    private final MediaStoragePort mediaStoragePort;
+
+    public MediaController(MediaStoragePort mediaStoragePort) {
+        this.mediaStoragePort = mediaStoragePort;
+    }
+
+    @GetMapping("/exercises/{filename:.+}")
+    @Operation(summary = "Transmite mídia de exercício (GIF/SVG/imagem) com cache longo e cabeçalho CORP cross-origin")
+    public ResponseEntity<byte[]> getExerciseMedia(@PathVariable String filename) {
+        if (filename == null || !EXERCISE_FILENAME_PATTERN.matcher(filename).matches()) {
+            throw new BadRequestException("invalid-media-filename", "Nome de arquivo de exercício inválido.");
+        }
+
+        String objectKey = "exercises/" + filename;
+        MediaStoragePort.StoredMedia stored = mediaStoragePort.download(objectKey)
+                .orElseThrow(() -> new ResourceNotFoundException("Mídia de exercício não encontrada."));
+
+        return buildMediaResponse(stored, "public, max-age=604800, immutable");
+    }
+
+    @GetMapping("/avatars/{userId}/{filename:.+}")
+    @Operation(summary = "Transmite foto de perfil do usuário com validação estrita de UUID e nome de arquivo")
+    public ResponseEntity<byte[]> getUserAvatar(
+            @PathVariable String userId,
+            @PathVariable String filename
+    ) {
+        if (userId == null || !UUID_PATTERN.matcher(userId).matches()) {
+            throw new BadRequestException("invalid-avatar-user-id", "Identificador de usuário inválido para avatar.");
+        }
+        if (filename == null || !AVATAR_FILENAME_PATTERN.matcher(filename).matches()) {
+            throw new BadRequestException("invalid-avatar-filename", "Nome de arquivo de avatar inválido.");
+        }
+
+        String objectKey = "avatars/" + userId + "/" + filename;
+        MediaStoragePort.StoredMedia stored = mediaStoragePort.download(objectKey)
+                .orElseThrow(() -> new ResourceNotFoundException("Avatar não encontrado."));
+
+        return buildMediaResponse(stored, "private, max-age=86400, no-transform", true);
+    }
+
+    private ResponseEntity<byte[]> buildMediaResponse(MediaStoragePort.StoredMedia stored, String cacheControl) {
+        return buildMediaResponse(stored, cacheControl, false);
+    }
+
+    private ResponseEntity<byte[]> buildMediaResponse(
+            MediaStoragePort.StoredMedia stored,
+            String cacheControl,
+            boolean privateNoIndex
+    ) {
+        MediaType mediaType;
+        try {
+            mediaType = MediaType.parseMediaType(stored.contentType());
+        } catch (Exception ex) {
+            mediaType = MediaType.APPLICATION_OCTET_STREAM;
+        }
+
+        ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
+                .contentType(mediaType)
+                .contentLength(stored.content().length)
+                .header(HttpHeaders.CACHE_CONTROL, cacheControl)
+                .header("Cross-Origin-Resource-Policy", "cross-origin");
+
+        if (privateNoIndex) {
+            builder.header("X-Robots-Tag", "noindex, nofollow");
+        }
+        if (stored.eTag() != null && !stored.eTag().isBlank()) {
+            builder.eTag(stored.eTag());
+        }
+        return builder.body(stored.content());
+    }
+}

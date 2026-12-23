@@ -40,7 +40,7 @@ public class InfrastructureHealthCheckAdapter implements HealthCheckPort {
     public ComponentHealth checkDatabase() {
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement("SELECT 1")) {
-            statement.setQueryTimeout(2);
+            statement.setQueryTimeout(5);
             statement.execute();
             return ComponentHealth.up("PostgreSQL reachable");
         } catch (Exception ex) {

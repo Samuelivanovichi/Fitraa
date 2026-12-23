@@ -27,8 +27,8 @@ public class S3Config {
                         .pathStyleAccessEnabled(properties.pathStyleAccess())
                         .build())
                 .overrideConfiguration(ClientOverrideConfiguration.builder()
-                        .apiCallTimeout(Duration.ofSeconds(4))
-                        .apiCallAttemptTimeout(Duration.ofSeconds(3))
+                        .apiCallTimeout(Duration.ofSeconds(15))
+                        .apiCallAttemptTimeout(Duration.ofSeconds(10))
                         .build())
                 .build();
     }

@@ -258,8 +258,13 @@ public class IngestExercisesUseCase {
                 enriched.targetMuscle(),
                 enriched.equipment()
         );
-        mediaStorage.upload(fallbackKey, svgBytes, "image/svg+xml");
-        return new MediaOutcome(fallbackKey, "image/svg+xml", MediaSource.FALLBACK_GENERATED);
+        try {
+            mediaStorage.upload(fallbackKey, svgBytes, "image/svg+xml");
+            return new MediaOutcome(fallbackKey, "image/svg+xml", MediaSource.FALLBACK_GENERATED);
+        } catch (Exception ex) {
+            log.warn("Fallback SVG upload skipped for '{}': {}", sanitizedId, ex.getMessage());
+            return new MediaOutcome(null, null, MediaSource.FALLBACK_GENERATED);
+        }
     }
 
     private static String sanitizeKeySegment(String externalId) {

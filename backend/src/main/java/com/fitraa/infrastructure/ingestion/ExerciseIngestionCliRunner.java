@@ -47,12 +47,14 @@ public class ExerciseIngestionCliRunner implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) throws Exception {
         if (!properties.runOnStartup()) {
-            runAutoSeedIfEmpty();
-            try {
-                exerciseCatalogAuditService.runAuditIfNeeded();
-            } catch (Exception ex) {
-                log.warn("Exercise catalog deep audit skipped: {}", ex.getMessage());
-            }
+            Thread.ofVirtual().name("fitraa-catalog-seed").start(() -> {
+                runAutoSeedIfEmpty();
+                try {
+                    exerciseCatalogAuditService.runAuditIfNeeded();
+                } catch (Exception ex) {
+                    log.warn("Exercise catalog deep audit skipped: {}", ex.getMessage());
+                }
+            });
             return;
         }
 

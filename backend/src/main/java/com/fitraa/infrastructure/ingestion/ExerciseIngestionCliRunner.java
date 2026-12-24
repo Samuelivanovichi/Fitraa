@@ -54,6 +54,12 @@ public class ExerciseIngestionCliRunner implements ApplicationRunner {
                 } catch (Exception ex) {
                     log.warn("Exercise catalog deep audit skipped: {}", ex.getMessage());
                 }
+                try {
+                    int warmed = exerciseRepository.findAll().size();
+                    log.info("Exercise catalog RAM cache pre-warmed with {} exercises.", warmed);
+                } catch (Exception ex) {
+                    log.warn("Exercise catalog RAM pre-warm skipped: {}", ex.getMessage());
+                }
             });
             return;
         }

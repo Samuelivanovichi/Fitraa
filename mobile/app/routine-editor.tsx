@@ -51,9 +51,22 @@ const BODY_PART_FILTERS: { key: string; label: string }[] = [
   { key: "back", label: "Costas" },
   { key: "shoulders", label: "Ombros" },
   { key: "upper arms", label: "Braços" },
+  { key: "lower arms", label: "Antebraços" },
   { key: "upper legs", label: "Pernas" },
   { key: "lower legs", label: "Panturrilhas" },
   { key: "waist", label: "Abdômen" },
+  { key: "cardio", label: "Cardio" },
+  { key: "neck", label: "Pescoço" },
+];
+
+const EQUIPMENT_FILTERS: { key: string; label: string }[] = [
+  { key: "", label: "Qualquer equip." },
+  { key: "barbell", label: "Barra" },
+  { key: "dumbbell", label: "Halteres" },
+  { key: "cable", label: "Polia" },
+  { key: "leverage machine", label: "Máquina" },
+  { key: "smith machine", label: "Smith" },
+  { key: "body weight", label: "Peso corporal" },
 ];
 
 export default function RoutineEditorScreen() {
@@ -73,11 +86,16 @@ export default function RoutineEditorScreen() {
   const [dayNameDraft, setDayNameDraft] = useState("");
   const [dayRestDraft, setDayRestDraft] = useState(false);
 
-  // Catálogo de exercícios
+  // Catálogo completo de 1.324 exercícios com paginação
   const [exSearch, setExSearch] = useState("");
   const [exBodyPart, setExBodyPart] = useState("");
+  const [exEquipment, setExEquipment] = useState("");
   const [exResults, setExResults] = useState<ExerciseSummary[]>([]);
+  const [exPage, setExPage] = useState(0);
+  const [exTotal, setExTotal] = useState(0);
+  const [exHasNext, setExHasNext] = useState(false);
   const [exSearching, setExSearching] = useState(false);
+  const [exLoadingMore, setExLoadingMore] = useState(false);
 
   // Formulário de item
   const [selectedExercise, setSelectedExercise] = useState<ExerciseSummary | null>(null);
@@ -122,7 +140,7 @@ export default function RoutineEditorScreen() {
     void loadSplit();
   }, [loadSplit]);
 
-  // Busca na base de 1.324 exercícios (em RAM no backend)
+  // Busca na base completa de 1.324 exercícios (em RAM no backend)
   useEffect(() => {
     if (mode !== "PICKER") return;
     let active = true;
@@ -132,21 +150,55 @@ export default function RoutineEditorScreen() {
         const page = await exercisesApi.search({
           name: exSearch.trim() || undefined,
           bodyPart: exBodyPart || undefined,
-          size: 30,
+          equipment: exEquipment || undefined,
+          size: 60,
           page: 0,
         });
-        if (active) setExResults(page.content);
+        if (active) {
+          setExResults(page.content);
+          setExPage(0);
+          setExTotal(page.totalElements);
+          setExHasNext(page.hasNext);
+        }
       } catch {
-        if (active) setExResults([]);
+        if (active) {
+          setExResults([]);
+          setExTotal(0);
+          setExHasNext(false);
+        }
       } finally {
         if (active) setExSearching(false);
       }
-    }, 180);
+    }, 150);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [mode, exSearch, exBodyPart]);
+  }, [mode, exSearch, exBodyPart, exEquipment]);
+
+  const handleLoadMoreExercises = async () => {
+    if (exLoadingMore || !exHasNext) return;
+    const nextPage = exPage + 1;
+    setExLoadingMore(true);
+    try {
+      const page = await exercisesApi.search({
+        name: exSearch.trim() || undefined,
+        bodyPart: exBodyPart || undefined,
+        equipment: exEquipment || undefined,
+        size: 60,
+        page: nextPage,
+      });
+      setExResults((prev) => {
+        const seen = new Set(prev.map((e) => e.id));
+        return [...prev, ...page.content.filter((e) => !seen.has(e.id))];
+      });
+      setExPage(nextPage);
+      setExTotal(page.totalElements);
+      setExHasNext(page.hasNext);
+    } finally {
+      setExLoadingMore(false);
+    }
+  };
 
   const activeDay: SplitDayView | null = useMemo(() => {
     if (!split) return null;
@@ -223,6 +275,7 @@ export default function RoutineEditorScreen() {
     }
     setExSearch("");
     setExBodyPart("");
+    setExEquipment("");
     setMode("PICKER");
   };
 
@@ -611,6 +664,45 @@ export default function RoutineEditorScreen() {
                 })}
               </ScrollView>
 
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+              >
+                {EQUIPMENT_FILTERS.map((f) => {
+                  const active = exEquipment === f.key;
+                  return (
+                    <Pressable
+                      key={f.key || "all_eq"}
+                      onPress={() => setExEquipment(f.key)}
+                      style={[
+                        styles.filterChip,
+                        {
+                          backgroundColor: active ? colors.accentSoft : colors.surface,
+                          borderColor: active ? colors.accent : colors.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: active ? colors.accent : colors.inkMuted,
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {f.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              {!exSearching ? (
+                <Text style={{ color: colors.inkMuted, fontSize: 11.5, fontWeight: "700" }}>
+                  Mostrando {exResults.length} de {exTotal} exercícios disponíveis
+                </Text>
+              ) : null}
+
               {exSearching ? (
                 <ActivityIndicator color={colors.accent} style={{ padding: 28 }} />
               ) : exResults.length === 0 ? (
@@ -618,41 +710,67 @@ export default function RoutineEditorScreen() {
                   Nenhum exercício encontrado para esse filtro.
                 </Text>
               ) : (
-                exResults.map((ex) => (
-                  <Pressable
-                    key={ex.id}
-                    onPress={() => {
-                      setEditingItem(null);
-                      setSelectedExercise(ex);
-                      setSetsDraft("3");
-                      setRepsDraft("8-12");
-                      setRestDraft("90");
-                      setTechDraft("STRAIGHT_SETS");
-                      setCadenceDraft("");
-                      setMode("ITEM_FORM");
-                    }}
-                    style={[
-                      styles.exRow,
-                      { backgroundColor: colors.card, borderColor: colors.border },
-                    ]}
-                  >
-                    <ExerciseGif
-                      externalId={ex.externalId}
-                      mediaUrl={ex.mediaUrl}
-                      size={50}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: colors.ink, fontSize: 13.5, fontWeight: "800" }}>
-                        {ex.namePt}
-                      </Text>
-                      <Text style={{ color: colors.inkMuted, fontSize: 11.5, marginTop: 2 }}>
-                        {formatBodyPart(ex.bodyPart)} · {formatTargetMuscle(ex.targetMuscle)} ·{" "}
-                        {formatEquipment(ex.equipment)}
-                      </Text>
-                    </View>
-                    <Plus size={18} color={colors.accent} />
-                  </Pressable>
-                ))
+                <>
+                  {exResults.map((ex) => (
+                    <Pressable
+                      key={ex.id}
+                      onPress={() => {
+                        setEditingItem(null);
+                        setSelectedExercise(ex);
+                        setSetsDraft("3");
+                        setRepsDraft("8-12");
+                        setRestDraft("90");
+                        setTechDraft("STRAIGHT_SETS");
+                        setCadenceDraft("");
+                        setMode("ITEM_FORM");
+                      }}
+                      style={[
+                        styles.exRow,
+                        { backgroundColor: colors.card, borderColor: colors.border },
+                      ]}
+                    >
+                      <ExerciseGif
+                        externalId={ex.externalId}
+                        mediaUrl={ex.mediaUrl}
+                        size={50}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: colors.ink, fontSize: 13.5, fontWeight: "800" }}>
+                          {ex.namePt}
+                        </Text>
+                        <Text style={{ color: colors.inkMuted, fontSize: 11.5, marginTop: 2 }}>
+                          {formatBodyPart(ex.bodyPart)} · {formatTargetMuscle(ex.targetMuscle)} ·{" "}
+                          {formatEquipment(ex.equipment)}
+                        </Text>
+                      </View>
+                      <Plus size={18} color={colors.accent} />
+                    </Pressable>
+                  ))}
+
+                  {exHasNext ? (
+                    <Pressable
+                      onPress={handleLoadMoreExercises}
+                      disabled={exLoadingMore}
+                      style={[
+                        styles.primaryBtn,
+                        {
+                          backgroundColor: colors.surface,
+                          borderWidth: 1,
+                          borderColor: colors.accent,
+                          marginTop: 4,
+                        },
+                      ]}
+                    >
+                      {exLoadingMore ? (
+                        <ActivityIndicator size="small" color={colors.accent} />
+                      ) : (
+                        <Text style={{ color: colors.accent, fontWeight: "800", fontSize: 13 }}>
+                          Carregar mais exercícios ({exTotal - exResults.length} restantes)
+                        </Text>
+                      )}
+                    </Pressable>
+                  ) : null}
+                </>
               )}
             </View>
           ) : (

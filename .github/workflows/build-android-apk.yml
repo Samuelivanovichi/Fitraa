@@ -66,7 +66,7 @@ jobs:
           APP_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           TAG="v${APP_VERSION}"
-          NOTES="Atualizacao automatica FITRAA ${APP_VERSION} (app 100% nativo Android)."
+          NOTES="Melhorias de desempenho, correções gerais e catálogo completo de exercícios no FITRAA ${APP_VERSION}."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" FITRAA.apk --clobber
           else

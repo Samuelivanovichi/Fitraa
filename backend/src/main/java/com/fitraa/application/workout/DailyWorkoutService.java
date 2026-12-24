@@ -395,6 +395,10 @@ public class DailyWorkoutService {
         if (log.getStatus() == TrainingLogStatus.COMPLETED) {
             throw new BusinessRuleException("workout-already-completed", "Não é possível alterar um treino já concluído.");
         }
+        List<WorkoutSetLog> existingSets = workoutSetLogRepository.findByTrainingLogIdOrderByCompletedAtAsc(log.getId());
+        for (WorkoutSetLog s : existingSets) {
+            workoutSetLogRepository.deleteById(s.getId());
+        }
         HomeSwapPreview preview = buildHomeSwapForLog(authenticatedUserId, log);
         log.activateHomeCalisthenics(preview.title(), preview.customItems(), preview.howItWorks(), Instant.now());
         TrainingLog saved = trainingLogRepository.save(log);
@@ -408,11 +412,8 @@ public class DailyWorkoutService {
             throw new BusinessRuleException("workout-already-completed", "Não é possível reverter um treino já concluído.");
         }
         List<WorkoutSetLog> existingSets = workoutSetLogRepository.findByTrainingLogIdOrderByCompletedAtAsc(log.getId());
-        if (!existingSets.isEmpty()) {
-            throw new BusinessRuleException(
-                    "sets-already-logged",
-                    "Remova as séries registradas hoje antes de trocar o modo do treino."
-            );
+        for (WorkoutSetLog s : existingSets) {
+            workoutSetLogRepository.deleteById(s.getId());
         }
         SplitDay splitDay = log.getSplitDayId() != null
                 ? splitDayRepository.findById(log.getSplitDayId()).orElse(null)
@@ -670,11 +671,8 @@ public class DailyWorkoutService {
         if (log.getStatus() == TrainingLogStatus.COMPLETED && !loggedSets.isEmpty()) {
             throw new BusinessRuleException("workout-already-completed", "Este dia já possui um treino concluído.");
         }
-        if (!loggedSets.isEmpty()) {
-            throw new BusinessRuleException(
-                    "sets-already-logged",
-                    "Remova as séries registradas hoje antes de trocar o treino do dia."
-            );
+        for (WorkoutSetLog s : loggedSets) {
+            workoutSetLogRepository.deleteById(s.getId());
         }
         if (log.getStatus() == TrainingLogStatus.COMPLETED) {
             log.resetOrphanedEmptyLog(Instant.now());

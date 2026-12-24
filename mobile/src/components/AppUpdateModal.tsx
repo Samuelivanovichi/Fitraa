@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -11,7 +11,8 @@ import { useTheme } from "../contexts/ThemeContext";
 import { AppSheetModal } from "./AppModal";
 import {
   checkForAppUpdate,
-  downloadAndInstallUpdate,
+  startUpdateDownload,
+  type ActiveDownloadHandle,
   type AppUpdateInfo,
 } from "../lib/appUpdater";
 import { fitraaNative } from "../lib/nativeBridge";
@@ -36,6 +37,7 @@ export function AppUpdateModal({
   const [pendingApkUri, setPendingApkUri] = useState<string | null>(null);
   const [needsPermission, setNeedsPermission] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const downloadHandleRef = useRef<ActiveDownloadHandle | null>(null);
 
   useEffect(() => {
     if (!autoCheck) return;
@@ -44,7 +46,7 @@ export function AppUpdateModal({
       void checkForAppUpdate().then((info) => {
         if (active && info) setAutoUpdate(info);
       });
-    }, 2800);
+    }, 1500);
     return () => {
       active = false;
       clearTimeout(timer);
@@ -65,12 +67,20 @@ export function AppUpdateModal({
     }
   };
 
+  const handleCancelDownload = async () => {
+    if (downloadHandleRef.current) {
+      await downloadHandleRef.current.cancel();
+      downloadHandleRef.current = null;
+    }
+    setDownloading(false);
+    setProgressPct(0);
+  };
+
   const handleStartUpdate = async () => {
     if (!activeUpdate) return;
     setError(null);
     setNeedsPermission(false);
 
-    // If APK is already downloaded and user just granted install permission
     if (pendingApkUri) {
       try {
         const res = await fitraaNative.installApk(pendingApkUri);
@@ -98,15 +108,15 @@ export function AppUpdateModal({
         : 0
     );
 
+    const handle = startUpdateDownload(activeUpdate, (pct, dl, tot) => {
+      setProgressPct(pct);
+      setDownloadedMb(dl);
+      setTotalMb(tot);
+    });
+    downloadHandleRef.current = handle;
+
     try {
-      const res = await downloadAndInstallUpdate(
-        activeUpdate,
-        (pct, dl, tot) => {
-          setProgressPct(pct);
-          setDownloadedMb(dl);
-          setTotalMb(tot);
-        }
-      );
+      const res = await handle.promise;
       if (res.localUri) setPendingApkUri(res.localUri);
       if (res.status === "NEEDS_PERMISSION") {
         setNeedsPermission(true);
@@ -114,12 +124,15 @@ export function AppUpdateModal({
         fitraaNative.vibrate("workout_done");
       }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Erro ao baixar atualização. Tente novamente."
-      );
+      if (downloadHandleRef.current) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Erro ao baixar atualização. Tente novamente."
+        );
+      }
     } finally {
+      downloadHandleRef.current = null;
       setDownloading(false);
     }
   };
@@ -135,7 +148,7 @@ export function AppUpdateModal({
     <AppSheetModal
       visible={Boolean(activeUpdate)}
       onClose={handleClose}
-      title="Nova atualização disponível"
+      title="Nova versão disponível"
       subtitle={`Versão ${activeUpdate.currentVersion} → ${activeUpdate.latestVersion}${sizeLabel ? ` · ${sizeLabel}` : ""}`}
       centered
     >
@@ -192,10 +205,10 @@ export function AppUpdateModal({
         ) : null}
 
         {downloading ? (
-          <View style={{ gap: 8 }}>
+          <View style={{ gap: 10 }}>
             <View style={styles.progressRow}>
               <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "800" }}>
-                Baixando atualização... {progressPct}%
+                Baixando... {progressPct}%
               </Text>
               {totalMb > 0 ? (
                 <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
@@ -212,6 +225,14 @@ export function AppUpdateModal({
                   { backgroundColor: colors.accent, width: `${progressPct}%` },
                 ]}
               />
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Pressable onPress={handleCancelDownload} hitSlop={8}>
+                <Text style={{ color: colors.inkMuted, fontSize: 12, fontWeight: "700" }}>
+                  Cancelar download
+                </Text>
+              </Pressable>
             </View>
           </View>
         ) : (
@@ -267,12 +288,6 @@ export function AppUpdateModal({
             </Pressable>
           </View>
         )}
-
-        {downloading ? (
-          <View style={{ alignItems: "center" }}>
-            <ActivityIndicator size="small" color={colors.accent} />
-          </View>
-        ) : null}
       </View>
     </AppSheetModal>
   );

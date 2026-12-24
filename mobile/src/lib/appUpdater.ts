@@ -17,7 +17,7 @@ export interface AppUpdateInfo {
 }
 
 export function getInstalledAppVersion(): string {
-  return (Constants.expoConfig?.version || "2.0.2").trim();
+  return (Constants.expoConfig?.version || "2.3.0").trim();
 }
 
 export function compareSemver(a: string, b: string): number {
@@ -39,6 +39,19 @@ export function compareSemver(a: string, b: string): number {
   return 0;
 }
 
+function sanitizeReleaseNotes(raw: string | undefined, version: string): string {
+  const cleaned = (raw || "")
+    .replace(/\(?\s*app\s*100%\s*nativo\s*android\s*\)?\.?/gi, "")
+    .replace(/atualiza[cç][aã]o\s+autom[aá]tica\s+fitraa\s+[\d.]+/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^\s*[-–·.,]+\s*/g, "")
+    .trim();
+  if (!cleaned || cleaned.length < 6) {
+    return `Melhorias de desempenho e correções gerais na versão ${version}.`;
+  }
+  return cleaned;
+}
+
 interface GitHubReleaseResponse {
   tag_name?: string;
   name?: string;
@@ -56,7 +69,7 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
 
   const currentVersion = getInstalledAppVersion();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timer = setTimeout(() => controller.abort(), 8000);
 
   try {
     const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
@@ -86,8 +99,7 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
       currentVersion,
       latestVersion,
       releaseTitle: data.name?.trim() || `FITRAA ${latestVersion}`,
-      releaseNotes:
-        data.body?.trim() || "Correcoes de estabilidade e melhorias gerais.",
+      releaseNotes: sanitizeReleaseNotes(data.body, latestVersion),
       downloadUrl: apkAsset.browser_download_url,
       sizeBytes: apkAsset.size || 0,
       htmlUrl:
@@ -101,23 +113,22 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
   }
 }
 
-export async function downloadAndInstallUpdate(
+export interface ActiveDownloadHandle {
+  promise: Promise<{
+    status: "STARTED" | "NEEDS_PERMISSION" | "FALLBACK_BROWSER";
+    localUri?: string;
+  }>;
+  cancel: () => Promise<void>;
+}
+
+export function startUpdateDownload(
   update: AppUpdateInfo,
   onProgress: (pct: number, downloadedMb: number, totalMb: number) => void
-): Promise<{
-  status: "STARTED" | "NEEDS_PERMISSION" | "FALLBACK_BROWSER";
-  localUri?: string;
-}> {
+): ActiveDownloadHandle {
   const targetUri = `${FileSystem.cacheDirectory}fitraa-v${update.latestVersion}.apk`;
 
-  try {
-    const existing = await FileSystem.getInfoAsync(targetUri);
-    if (existing.exists) {
-      await FileSystem.deleteAsync(targetUri, { idempotent: true });
-    }
-  } catch {
-    /* ignore cleanup failure */
-  }
+  let lastEmitAt = 0;
+  let lastPct = -1;
 
   const downloadResumable = FileSystem.createDownloadResumable(
     update.downloadUrl,
@@ -127,23 +138,50 @@ export async function downloadAndInstallUpdate(
       const total = progress.totalBytesExpectedToWrite || update.sizeBytes || 1;
       const written = progress.totalBytesWritten || 0;
       const pct = Math.min(100, Math.max(0, Math.round((written / total) * 100)));
-      onProgress(
-        pct,
-        Math.round((written / 1048576) * 10) / 10,
-        Math.round((total / 1048576) * 10) / 10
-      );
+      const now = Date.now();
+      if (pct === 100 || pct - lastPct >= 2 || now - lastEmitAt >= 180) {
+        lastEmitAt = now;
+        lastPct = pct;
+        onProgress(
+          pct,
+          Math.round((written / 1048576) * 10) / 10,
+          Math.round((total / 1048576) * 10) / 10
+        );
+      }
     }
   );
 
-  const result = await downloadResumable.downloadAsync();
-  if (!result?.uri) {
-    throw new Error("Falha ao baixar a atualização.");
-  }
+  const promise = (async () => {
+    try {
+      const existing = await FileSystem.getInfoAsync(targetUri);
+      if (existing.exists) {
+        await FileSystem.deleteAsync(targetUri, { idempotent: true });
+      }
+    } catch {
+      /* ignore cleanup failure */
+    }
 
-  const installResult = await fitraaNative.installApk(result.uri);
-  if (installResult === "UNSUPPORTED") {
-    await Linking.openURL(update.downloadUrl);
-    return { status: "FALLBACK_BROWSER", localUri: result.uri };
-  }
-  return { status: installResult, localUri: result.uri };
+    const result = await downloadResumable.downloadAsync();
+    if (!result?.uri) {
+      throw new Error("Falha ao baixar a atualização.");
+    }
+
+    const installResult = await fitraaNative.installApk(result.uri);
+    if (installResult === "UNSUPPORTED") {
+      await Linking.openURL(update.downloadUrl);
+      return { status: "FALLBACK_BROWSER" as const, localUri: result.uri };
+    }
+    return { status: installResult, localUri: result.uri };
+  })();
+
+  return {
+    promise,
+    cancel: async () => {
+      try {
+        await downloadResumable.cancelAsync();
+      } catch {
+        /* ignore */
+      }
+    },
+  };
 }

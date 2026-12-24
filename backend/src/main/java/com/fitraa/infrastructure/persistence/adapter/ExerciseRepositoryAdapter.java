@@ -6,6 +6,7 @@ import com.fitraa.domain.repository.ExerciseRepository;
 import com.fitraa.infrastructure.persistence.entity.ExerciseJpaEntity;
 import com.fitraa.infrastructure.persistence.repository.ExerciseJpaRepository;
 import jakarta.persistence.criteria.Predicate;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -15,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -87,12 +89,22 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
         return jpaRepository.findByExternalId(externalId).map(this::toDomain);
     }
 
+    private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
+
+    private static String normalizeText(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String decomposed = Normalizer.normalize(raw.trim().toLowerCase(Locale.ROOT), Normalizer.Form.NFD);
+        return COMBINING_MARKS.matcher(decomposed).replaceAll("");
+    }
+
     @Override
     public PageResult<Exercise> search(SearchCriteria criteria) {
-        List<Exercise> snapshot = this.cachedCatalog;
+        List<Exercise> snapshot = findAll();
         if (snapshot != null && !snapshot.isEmpty()) {
             String nameFilter = criteria.name() != null && !criteria.name().isBlank()
-                    ? criteria.name().trim().toLowerCase(Locale.ROOT)
+                    ? normalizeText(criteria.name())
                     : null;
             String bpFilter = criteria.bodyPart() != null && !criteria.bodyPart().isBlank()
                     ? criteria.bodyPart().trim().toLowerCase(Locale.ROOT)
@@ -103,6 +115,8 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
             String eqFilter = criteria.equipment() != null && !criteria.equipment().isBlank()
                     ? criteria.equipment().trim().toLowerCase(Locale.ROOT)
                     : null;
+
+            String[] tokens = nameFilter != null ? nameFilter.split("\\s+") : null;
 
             List<Exercise> matched = new ArrayList<>();
             for (Exercise ex : snapshot) {
@@ -115,11 +129,22 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
                 if (eqFilter != null && (ex.getEquipment() == null || !ex.getEquipment().equalsIgnoreCase(eqFilter))) {
                     continue;
                 }
-                if (nameFilter != null) {
-                    boolean hit = (ex.getNamePt() != null && ex.getNamePt().toLowerCase(Locale.ROOT).contains(nameFilter))
-                            || (ex.getNameEn() != null && ex.getNameEn().toLowerCase(Locale.ROOT).contains(nameFilter))
-                            || (ex.getNameEs() != null && ex.getNameEs().toLowerCase(Locale.ROOT).contains(nameFilter));
-                    if (!hit) {
+                if (tokens != null && tokens.length > 0) {
+                    String haystack = normalizeText(
+                            (ex.getNamePt() != null ? ex.getNamePt() : "") + " "
+                            + (ex.getNameEn() != null ? ex.getNameEn() : "") + " "
+                            + (ex.getTargetMuscle() != null ? ex.getTargetMuscle() : "") + " "
+                            + (ex.getBodyPart() != null ? ex.getBodyPart() : "") + " "
+                            + (ex.getEquipment() != null ? ex.getEquipment() : "")
+                    );
+                    boolean allMatch = true;
+                    for (String tk : tokens) {
+                        if (!tk.isEmpty() && !haystack.contains(tk)) {
+                            allMatch = false;
+                            break;
+                        }
+                    }
+                    if (!allMatch) {
                         continue;
                     }
                 }

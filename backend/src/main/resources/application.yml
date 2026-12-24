@@ -111,7 +111,8 @@ fitraa:
     host: ${FITRAA_MAIL_HOST:}
     username: ${FITRAA_MAIL_USERNAME:}
     password: ${FITRAA_MAIL_PASSWORD:}
-    from: ${FITRAA_MAIL_FROM:FITRAA <fitraa.app.oficial@gmail.com>}
+    from: ${FITRAA_MAIL_FROM:FITRAA <fitraa.suporte.oficial@gmail.com>}
+    support-inbox: ${FITRAA_SUPPORT_EMAIL:fitraa.suporte.oficial@gmail.com}
     frontend-url: ${FITRAA_FRONTEND_URL:http://localhost:3000}
     dev-log-reset-link: ${FITRAA_MAIL_DEV_LOG_RESET_LINK:false}
   ingestion:
@@ -128,6 +129,7 @@ fitraa:
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
   security:
+    google-client-id: ${GOOGLE_CLIENT_ID:}
     jwt:
       secret: ${JWT_SECRET:change-this-to-a-strong-256-bit-random-secret-key-at-least-32-chars}
       issuer: fitraa-api

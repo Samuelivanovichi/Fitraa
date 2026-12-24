@@ -254,6 +254,7 @@ public final class DailyCustomWorkoutEngine {
                 ? EquipmentAccess.CALISTHENICS
                 : (user != null && user.getEquipmentAccess() != null ? user.getEquipmentAccess() : EquipmentAccess.FULL_GYM);
         List<String> injuries = user != null && user.getInjuriesLimitations() != null ? user.getInjuriesLimitations() : List.of();
+        Set<InjuryArea> injuryAreas = InjuryGuardrailEngine.parseFlags(injuries);
         List<Exercise> eligibleCatalog;
         if (homeOnly) {
             // STRICT zero-equipment home bodyweight filter — NEVER fall back to gym machines/weights/pull-up bars!
@@ -305,7 +306,7 @@ public final class DailyCustomWorkoutEngine {
             int want = i < slotsPerMuscle.length ? slotsPerMuscle[i] : 1;
             for (int k = 0; k < want && items.size() < exerciseTargetCount; k++) {
                 boolean preferCompound = (k == 0);
-                Exercise picked = pickBestExerciseForMuscle(bucket, eligibleCatalog, pickedIds, preferCompound, homeOnly);
+                Exercise picked = pickBestExerciseForMuscle(bucket, eligibleCatalog, pickedIds, preferCompound, homeOnly, injuryAreas);
                 if (picked == null) continue;
                 pickedIds.add(picked.getId());
 
@@ -316,12 +317,13 @@ public final class DailyCustomWorkoutEngine {
                 int rest = isCore || "calves".equals(bucket) ? 60 : baseRest;
                 BigDecimal calibratedWeight = homeOnly ? null : calibratedWeightsByExercise.get(picked.getId());
 
-                String note = switch (lang) {
-                    case EN -> "Selected by AI to reinforce " + bucketLabel(bucket, lang) + " without interfering with your weekly recovery.";
-                    case ES -> "Seleccionado por IA para reforzar " + bucketLabel(bucket, lang) + " sin perjudicar tu recuperación semanal.";
-                    case PT_BR -> "Selecionado pela IA para reforçar " + bucketLabel(bucket, lang)
-                            + " respeitando a recuperação dos seus outros treinos da semana.";
+                String baseNote = switch (lang) {
+                    case EN -> "Focused on " + bucketLabel(bucket, lang) + " while respecting your weekly recovery.";
+                    case ES -> "Foco en " + bucketLabel(bucket, lang) + " respetando tu recuperación semanal.";
+                    case PT_BR -> "Foco em " + bucketLabel(bucket, lang) + ", respeitando a recuperação da sua semana.";
                 };
+                String jointCue = InjuryGuardrailEngine.jointCareCue(injuryAreas, resolveSimpleSubPattern(picked), lang);
+                String note = baseNote + jointCue;
 
                 String cadence = homeOnly ? "3-1-1-0" : "2-0-1-0";
                 BiomechanicsProfile pickedBio = ExerciseBiomechanicsClassifier.classify(picked);
@@ -385,7 +387,8 @@ public final class DailyCustomWorkoutEngine {
             List<Exercise> catalog,
             Set<UUID> alreadyPicked,
             boolean preferCompound,
-            boolean homeOnly
+            boolean homeOnly,
+            Set<InjuryArea> injuryAreas
     ) {
         Exercise best = null;
         int bestScore = Integer.MIN_VALUE;
@@ -415,6 +418,13 @@ public final class DailyCustomWorkoutEngine {
             } else if (!preferCompound && !bio.compound()) {
                 score += 25;
             }
+            if (injuryAreas != null && !injuryAreas.isEmpty()) {
+                if (InjuryGuardrailEngine.isContraindicated(ex, bio, injuryAreas, false)) {
+                    score -= 500;
+                } else {
+                    score += InjuryGuardrailEngine.jointFriendlyBonus(ex, bio, injuryAreas);
+                }
+            }
             if (homeOnly && "body weight".equalsIgnoreCase(ex.getEquipment())) {
                 score += 60;
             } else if (!homeOnly && (nameLower.contains("barbell") || nameLower.contains("dumbbell") || nameLower.contains("cable") || nameLower.contains("lever"))) {
@@ -429,6 +439,24 @@ public final class DailyCustomWorkoutEngine {
             }
         }
         return best;
+    }
+
+    private static String resolveSimpleSubPattern(Exercise ex) {
+        String n = normalize(ex.getNameEn());
+        if (n.contains("leg press")) return "LEG_PRESS_PATTERN";
+        if (n.contains("squat") || n.contains("hack")) return "SQUAT_PATTERN";
+        if (n.contains("lunge") || n.contains("split")) return "LUNGE_UNILATERAL";
+        if (n.contains("deadlift") || n.contains("romanian") || n.contains("stiff")) return "HIP_HINGE";
+        if (n.contains("glute bridge") || n.contains("hip thrust")) return "GLUTE_BRIDGE";
+        if (n.contains("press") || n.contains("push-up")) return "HORIZONTAL_PRESS";
+        if (n.contains("fly")) return "CHEST_FLY";
+        if (n.contains("lateral raise")) return "LATERAL_RAISE";
+        if (n.contains("pulldown") || n.contains("pull-up")) return "VERTICAL_PULL";
+        if (n.contains("row")) return "HORIZONTAL_ROW";
+        if (n.contains("curl")) return "BICEP_CURL";
+        if (n.contains("tricep") || n.contains("pushdown")) return "TRICEP_EXT";
+        if (n.contains("calf")) return "CALF_RAISE";
+        return "GENERAL";
     }
 
     private static boolean isHomeBucketFallback(String wantedBucket, String candidateBucket, String rawTarget) {

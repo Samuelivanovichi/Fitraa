@@ -25,7 +25,9 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(AuthRateLimitFilter.class);
     private static final String LOGIN_PATH = "/api/v1/auth/login";
+    private static final String GOOGLE_AUTH_PATH = "/api/v1/auth/google";
     private static final String REGISTER_PATH = "/api/v1/auth/register";
+    private static final String SUPPORT_CONTACT_PATH = "/api/v1/support/contact";
     private static final String REFRESH_PATH = "/api/v1/auth/refresh";
     private static final String FORGOT_PASSWORD_PATH = "/api/v1/auth/forgot-password";
     private static final String RESET_PASSWORD_PATH = "/api/v1/auth/reset-password";
@@ -65,12 +67,14 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         String path = resolvePath(request);
         if (HttpMethod.POST.matches(request.getMethod())) {
             return !LOGIN_PATH.equals(path)
+                    && !GOOGLE_AUTH_PATH.equals(path)
                     && !REGISTER_PATH.equals(path)
                     && !REFRESH_PATH.equals(path)
                     && !FORGOT_PASSWORD_PATH.equals(path)
                     && !RESET_PASSWORD_PATH.equals(path)
                     && !CHANGE_PASSWORD_PATH.equals(path)
                     && !AVATAR_UPLOAD_PATH.equals(path)
+                    && !SUPPORT_CONTACT_PATH.equals(path)
                     && !AI_PREVIEW_PATH.equals(path)
                     && !AI_APPLY_PATH.equals(path);
         }
@@ -109,10 +113,14 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         int maxRequests;
         Duration window;
 
-        if (LOGIN_PATH.equals(path)) {
+        if (LOGIN_PATH.equals(path) || GOOGLE_AUTH_PATH.equals(path)) {
             action = "auth:login";
             maxRequests = properties.loginMaxRequests();
             window = Duration.ofSeconds(properties.loginWindowSeconds());
+        } else if (SUPPORT_CONTACT_PATH.equals(path)) {
+            action = "support:contact";
+            maxRequests = 5;
+            window = Duration.ofSeconds(900);
         } else if (REFRESH_PATH.equals(path)) {
             action = "auth:refresh";
             maxRequests = properties.refreshMaxRequests();

@@ -3,6 +3,7 @@ package com.fitraa.web.auth;
 import com.fitraa.application.auth.AuthSessionResult;
 import com.fitraa.application.auth.ChangePasswordUseCase;
 import com.fitraa.application.auth.ForgotPasswordUseCase;
+import com.fitraa.application.auth.GoogleAuthUseCase;
 import com.fitraa.application.auth.LoginUserUseCase;
 import com.fitraa.application.auth.LogoutAllSessionsUseCase;
 import com.fitraa.application.auth.LogoutUserUseCase;
@@ -40,6 +41,7 @@ public class AuthController {
 
     private final RegisterUserUseCase registerUserUseCase;
     private final LoginUserUseCase loginUserUseCase;
+    private final GoogleAuthUseCase googleAuthUseCase;
     private final RefreshSessionUseCase refreshSessionUseCase;
     private final LogoutUserUseCase logoutUserUseCase;
     private final LogoutAllSessionsUseCase logoutAllSessionsUseCase;
@@ -52,6 +54,7 @@ public class AuthController {
     public AuthController(
             RegisterUserUseCase registerUserUseCase,
             LoginUserUseCase loginUserUseCase,
+            GoogleAuthUseCase googleAuthUseCase,
             RefreshSessionUseCase refreshSessionUseCase,
             LogoutUserUseCase logoutUserUseCase,
             LogoutAllSessionsUseCase logoutAllSessionsUseCase,
@@ -63,6 +66,7 @@ public class AuthController {
     ) {
         this.registerUserUseCase = registerUserUseCase;
         this.loginUserUseCase = loginUserUseCase;
+        this.googleAuthUseCase = googleAuthUseCase;
         this.refreshSessionUseCase = refreshSessionUseCase;
         this.logoutUserUseCase = logoutUserUseCase;
         this.logoutAllSessionsUseCase = logoutAllSessionsUseCase;
@@ -105,6 +109,26 @@ public class AuthController {
         AuthSessionResult session = loginUserUseCase.execute(new LoginUserUseCase.LoginCommand(
                 request.email(),
                 request.password(),
+                httpRequest.getHeader(HttpHeaders.USER_AGENT),
+                clientIpResolver.resolve(httpRequest)
+        ));
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, cookieFactory.create(session.rawRefreshToken()).toString())
+                .header(HttpHeaders.PRAGMA, "no-cache")
+                .cacheControl(CacheControl.noStore())
+                .body(AuthResponse.from(session));
+    }
+
+    @PostMapping("/google")
+    @Operation(summary = "Autentica ou cria conta rapidamente via Google Sign-In (ID Token verificado)")
+    public ResponseEntity<AuthResponse> loginWithGoogle(
+            @Valid @RequestBody GoogleLoginRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        AuthSessionResult session = googleAuthUseCase.execute(new GoogleAuthUseCase.GoogleAuthCommand(
+                request.idToken(),
+                request.lgpdConsentAccepted(),
                 httpRequest.getHeader(HttpHeaders.USER_AGENT),
                 clientIpResolver.resolve(httpRequest)
         ));

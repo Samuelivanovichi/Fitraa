@@ -11,11 +11,23 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties(prefix = "fitraa.security")
 public record SecurityProperties(
+        String googleClientId,
         @Valid @NotNull Jwt jwt,
         @Valid @NotNull Cookie cookie,
         @Valid @NotNull Argon2 argon2,
         @Valid @NotNull RateLimit rateLimit
 ) {
+    @ConstructorBinding
+    public SecurityProperties {
+    }
+
+    public SecurityProperties(Jwt jwt, Cookie cookie, Argon2 argon2, RateLimit rateLimit) {
+        this(null, jwt, cookie, argon2, rateLimit);
+    }
+
+    public boolean isGoogleAuthConfigured() {
+        return googleClientId != null && !googleClientId.isBlank();
+    }
 
     public record Jwt(
             @NotBlank String secret,

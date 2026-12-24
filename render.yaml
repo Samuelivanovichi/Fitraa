@@ -60,6 +60,20 @@ services:
         sync: false
       - key: FITRAA_FRONTEND_URL
         sync: false
+      - key: FITRAA_MAIL_HOST
+        value: smtp.gmail.com
+      - key: FITRAA_MAIL_PORT
+        value: "587"
+      - key: FITRAA_MAIL_USERNAME
+        value: fitraa.suporte.oficial@gmail.com
+      - key: FITRAA_MAIL_PASSWORD
+        sync: false
+      - key: FITRAA_MAIL_FROM
+        value: FITRAA <fitraa.suporte.oficial@gmail.com>
+      - key: FITRAA_SUPPORT_EMAIL
+        value: fitraa.suporte.oficial@gmail.com
+      - key: GOOGLE_CLIENT_ID
+        sync: false
       - key: EXERCISE_INGESTION_SEED_WHEN_EMPTY
         value: "true"
       - key: EXERCISE_INGESTION_DOWNLOAD_MEDIA

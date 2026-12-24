@@ -6,6 +6,7 @@ import com.fitraa.infrastructure.config.MailProperties;
 import jakarta.mail.internet.MimeMessage;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -225,7 +226,122 @@ public class EmailService implements EmailSenderPort {
                 }
         );
 
-        CompletableFuture.runAsync(() -> dispatchMimeMessage("password-changed", recipientEmail, subject, plainText, htmlBody));
+        CompletableFuture.runAsync(() -> dispatchMimeMessage("password-changed", recipientEmail, subject, plainText, htmlBody, null));
+    }
+
+    @Override
+    public void sendSupportTicketEmails(
+            UUID ticketId,
+            String userEmail,
+            String userName,
+            String category,
+            String subject,
+            String message,
+            AppLanguage language
+    ) {
+        if (!mailProperties.isSmtpConfigured() || mailSender == null) {
+            log.info("SMTP not ready (configure FITRAA_MAIL_PASSWORD). Support ticket {} saved in database without email dispatch.", ticketId);
+            return;
+        }
+        AppLanguage lang = language != null ? language : AppLanguage.PT_BR;
+        String shortCode = ticketId.toString().substring(0, 8).toUpperCase();
+        String displayName = resolveDisplayName(userName);
+        String safeName = escapeHtml(displayName);
+        String safeEmail = escapeHtml(userEmail);
+        String safeCategory = escapeHtml(category);
+        String safeSubject = escapeHtml(subject);
+        String safeMessage = escapeHtml(message).replace("\n", "<br/>");
+        String supportInbox = mailProperties.resolvedSupportInbox();
+
+        String teamSubject = "[FITRAA Suporte #" + shortCode + "] (" + category + ") " + subject;
+        String teamPlain = """
+                Novo chamado de suporte FITRAA (#%s)
+
+                Usuário: %s <%s>
+                Categoria: %s
+                Assunto: %s
+
+                Mensagem:
+                %s
+
+                Responda diretamente a este e-mail para falar com o usuário (Reply-To configurado).
+                """.formatted(shortCode, displayName, userEmail, category, subject, message);
+        String teamHtml = """
+                <!DOCTYPE html>
+                <html lang="pt-BR">
+                <body style="margin:0;padding:24px;background-color:#0b0c10;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#f3f4f6;">
+                  <div style="max-width:560px;margin:0 auto;background:#14161d;border:1px solid #262936;border-radius:18px;padding:28px;">
+                    <div style="font-size:18px;font-weight:800;letter-spacing:0.12em;color:#e11d48;margin-bottom:14px;">FITRAA SUPORTE · #%s</div>
+                    <h2 style="margin:0 0 12px 0;font-size:19px;color:#ffffff;">%s</h2>
+                    <p style="margin:0 0 8px 0;font-size:13px;color:#9ca3af;"><strong>Atleta:</strong> %s (%s)</p>
+                    <p style="margin:0 0 18px 0;font-size:13px;color:#9ca3af;"><strong>Categoria:</strong> %s</p>
+                    <div style="background:#0b0c10;border:1px solid #262936;border-radius:12px;padding:16px;font-size:14px;line-height:1.6;color:#e5e7eb;">%s</div>
+                    <p style="margin:18px 0 0 0;font-size:12px;color:#9ca3af;">Clique em <strong>Responder</strong> no Gmail para responder diretamente para %s.</p>
+                  </div>
+                </body>
+                </html>
+                """.formatted(shortCode, safeSubject, safeName, safeEmail, safeCategory, safeMessage, safeEmail);
+
+        String userSubject = switch (lang) {
+            case EN -> "FITRAA Support #" + shortCode + " — We received your message";
+            case ES -> "Soporte FITRAA #" + shortCode + " — Recibimos tu mensaje";
+            case PT_BR -> "Suporte FITRAA #" + shortCode + " — Recebemos sua mensagem";
+        };
+        String userPlain = switch (lang) {
+            case EN -> """
+                    Hi %s,
+
+                    We received your support request (#%s) with subject "%s".
+                    Our team at %s will reply directly to this email as soon as possible.
+
+                    FITRAA Support
+                    """.formatted(displayName, shortCode, subject, supportInbox);
+            case ES -> """
+                    Hola %s,
+
+                    Recibimos tu solicitud de soporte (#%s) con el asunto "%s".
+                    Nuestro equipo en %s te responderá directamente a este correo lo antes posible.
+
+                    Soporte FITRAA
+                    """.formatted(displayName, shortCode, subject, supportInbox);
+            case PT_BR -> """
+                    Olá, %s!
+
+                    Recebemos sua mensagem para o suporte FITRAA (protocolo #%s) com o assunto "%s".
+                    Nossa equipe (%s) vai responder diretamente para este e-mail o quanto antes.
+
+                    Equipe FITRAA
+                    """.formatted(displayName, shortCode, subject, supportInbox);
+        };
+        String userHtml = buildBrandedHtml(
+                lang,
+                switch (lang) {
+                    case EN -> "Support request #" + shortCode + " received";
+                    case ES -> "Solicitud #" + shortCode + " recibida";
+                    case PT_BR -> "Chamado #" + shortCode + " recebido";
+                },
+                switch (lang) {
+                    case EN -> "Hi <strong>" + safeName + "</strong>, we received your message about <strong>" + safeSubject + "</strong>. Our support team will reply directly to this email.";
+                    case ES -> "Hola <strong>" + safeName + "</strong>, recibimos tu mensaje sobre <strong>" + safeSubject + "</strong>. Nuestro equipo te responderá directamente a este correo.";
+                    case PT_BR -> "Olá, <strong>" + safeName + "</strong>. Recebemos sua mensagem sobre <strong>" + safeSubject + "</strong>. Responderemos diretamente neste e-mail assim que possível.";
+                },
+                mailProperties.resolvedFrontendUrl() + "/settings",
+                switch (lang) {
+                    case EN -> "Open FITRAA";
+                    case ES -> "Abrir FITRAA";
+                    case PT_BR -> "Abrir o FITRAA";
+                },
+                switch (lang) {
+                    case EN -> "Official support channel: " + escapeHtml(supportInbox);
+                    case ES -> "Canal oficial de soporte: " + escapeHtml(supportInbox);
+                    case PT_BR -> "Canal oficial de suporte: " + escapeHtml(supportInbox);
+                }
+        );
+
+        CompletableFuture.runAsync(() -> {
+            dispatchMimeMessage("support-team", supportInbox, teamSubject, teamPlain, teamHtml, userEmail);
+            dispatchMimeMessage("support-receipt", userEmail, userSubject, userPlain, userHtml, supportInbox);
+        });
     }
 
     private void dispatchMimeMessage(
@@ -235,6 +351,17 @@ public class EmailService implements EmailSenderPort {
             String plainText,
             String htmlBody
     ) {
+        dispatchMimeMessage(emailType, recipientEmail, subject, plainText, htmlBody, null);
+    }
+
+    private void dispatchMimeMessage(
+            String emailType,
+            String recipientEmail,
+            String subject,
+            String plainText,
+            String htmlBody,
+            String replyTo
+    ) {
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
@@ -243,6 +370,9 @@ public class EmailService implements EmailSenderPort {
                 helper.setFrom(fromAddress);
             } else {
                 helper.setFrom(fromAddress, "FITRAA");
+            }
+            if (replyTo != null && !replyTo.isBlank()) {
+                helper.setReplyTo(replyTo.trim());
             }
             helper.setTo(recipientEmail);
             helper.setSubject(subject);

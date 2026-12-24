@@ -16,9 +16,12 @@ import {
   History,
   KeyRound,
   LogOut,
+  Mail,
+  MessageSquare,
   Moon,
   Palette,
   Scale,
+  Send,
   Sliders,
   Smartphone,
   Sparkles,
@@ -47,11 +50,12 @@ import {
 } from "@/contexts/AppearanceContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { authApi, profileApi } from "@/lib/api/endpoints";
+import { authApi, profileApi, supportApi } from "@/lib/api/endpoints";
 import type {
   AccentColor,
   SecurityAuditEventView,
   SoundProfile,
+  SupportTicketView,
   WeightUnit,
 } from "@/lib/api/types";
 import type { TranslationKey } from "@/lib/i18n/translations";
@@ -163,6 +167,50 @@ export default function SettingsPage() {
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [supportCategory, setSupportCategory] = useState("TREINO");
+  const [supportSubject, setSupportSubject] = useState("");
+  const [supportMessage, setSupportMessage] = useState("");
+  const [supportSending, setSupportSending] = useState(false);
+  const [supportSuccess, setSupportSuccess] = useState<string | null>(null);
+  const [supportError, setSupportError] = useState<string | null>(null);
+  const [supportTickets, setSupportTickets] = useState<SupportTicketView[]>([]);
+  const [ticketsOpen, setTicketsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!ticketsOpen || supportTickets.length > 0) return;
+    supportApi
+      .listMyTickets()
+      .then((list) => setSupportTickets(list))
+      .catch(() => {});
+  }, [ticketsOpen, supportTickets.length]);
+
+  const handleSendSupport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSupportError(null);
+    setSupportSuccess(null);
+    setSupportSending(true);
+    try {
+      const created = await supportApi.createTicket({
+        category: supportCategory,
+        subject: supportSubject.trim(),
+        message: supportMessage.trim(),
+      });
+      setSupportTickets((prev) => [created, ...prev]);
+      setSupportSubject("");
+      setSupportMessage("");
+      setSupportSuccess(
+        `Mensagem enviada! Protocolo #${created.protocol}. Responderemos no seu e-mail cadastrado.`
+      );
+    } catch (err) {
+      setSupportError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível enviar sua mensagem agora."
+      );
+    } finally {
+      setSupportSending(false);
+    }
+  };
 
   useEffect(() => {
     if (!eventsOpen || securityEvents.length > 0) return;
@@ -956,6 +1004,131 @@ export default function SettingsPage() {
           </div>
         </ModalPortal>
       )}
+
+      {/* 6.5 Real Support Channel */}
+      <section className="editorial-card p-4 space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <MessageSquare className="h-4 w-4 text-accent" />
+            <h2 className="lab-heading text-lg">Falar com o Suporte</h2>
+          </div>
+          <a
+            href="mailto:fitraa.suporte.oficial@gmail.com"
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent hover:underline"
+          >
+            <Mail className="h-3 w-3" />
+            <span>E-mail direto</span>
+          </a>
+        </div>
+        <p className="text-xs leading-relaxed text-ink-secondary">
+          Dúvidas, bugs ou sugestões? Sua mensagem vai direto para{" "}
+          <strong className="text-ink">fitraa.suporte.oficial@gmail.com</strong>{" "}
+          e respondemos no seu e-mail cadastrado.
+        </p>
+
+        <form onSubmit={(e) => void handleSendSupport(e)} className="space-y-2.5">
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: "TREINO", label: "Treino / IA" },
+                { id: "BUG", label: "Reportar erro" },
+                { id: "CONTA", label: "Conta / Acesso" },
+                { id: "SUGESTAO", label: "Sugestão" },
+                { id: "LGPD", label: "Privacidade" },
+                { id: "OUTRO", label: "Outro" },
+              ] as const
+            ).map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSupportCategory(cat.id)}
+                className={`min-h-[34px] rounded-xl border px-2 text-[11px] font-bold transition-colors ${
+                  supportCategory === cat.id
+                    ? "border-accent bg-accent text-accent-fg"
+                    : "border-hairline bg-canvas text-ink-secondary"
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="text"
+            required
+            minLength={3}
+            maxLength={160}
+            value={supportSubject}
+            onChange={(e) => setSupportSubject(e.target.value)}
+            placeholder="Assunto (ex: Dúvida sobre minha rotina)"
+            className="editorial-input text-xs"
+          />
+
+          <textarea
+            required
+            minLength={10}
+            maxLength={3000}
+            rows={3}
+            value={supportMessage}
+            onChange={(e) => setSupportMessage(e.target.value)}
+            placeholder="Descreva como podemos te ajudar..."
+            className="editorial-input resize-none text-xs"
+          />
+
+          {supportError && (
+            <p className="text-xs font-semibold text-[#EF4444]">{supportError}</p>
+          )}
+          {supportSuccess && (
+            <p className="text-xs font-semibold text-[#22C55E]">{supportSuccess}</p>
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={supportSending}
+              className="btn-primary min-h-[40px] flex-1 rounded-2xl text-xs"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{supportSending ? "Enviando..." : "Enviar ao suporte"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTicketsOpen((v) => !v)}
+              className="btn-secondary min-h-[40px] rounded-2xl px-3 text-xs"
+            >
+              {ticketsOpen ? "Ocultar" : "Meus chamados"}
+            </button>
+          </div>
+        </form>
+
+        {ticketsOpen && (
+          <div className="space-y-2 rounded-2xl border border-hairline bg-canvas p-3">
+            {supportTickets.length === 0 ? (
+              <p className="text-xs text-ink-muted">
+                Você ainda não enviou nenhum chamado de suporte.
+              </p>
+            ) : (
+              supportTickets.map((tk) => (
+                <div
+                  key={tk.id}
+                  className="rounded-xl border border-hairline bg-surface px-3 py-2 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-accent">
+                      #{tk.protocol} · {tk.category}
+                    </span>
+                    <span className="text-[10px] text-ink-muted">
+                      {new Date(tk.createdAt).toLocaleDateString("pt-BR")}
+                    </span>
+                  </div>
+                  <p className="mt-1 font-bold text-ink">{tk.subject}</p>
+                  <p className="mt-0.5 line-clamp-2 text-ink-muted">{tk.message}</p>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </section>
 
       {/* 7. Mobile Install & Share with Friends */}
       <section className="editorial-card p-4 space-y-3">

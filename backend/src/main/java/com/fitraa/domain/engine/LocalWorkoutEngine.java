@@ -875,7 +875,12 @@ public class LocalWorkoutEngine {
                     .toList();
         }
 
-        List<ClassifiedExercise> base = equipFiltered.size() >= 6 ? equipFiltered : fullCatalog;
+        List<ClassifiedExercise> cleanEquip = equipFiltered.stream()
+                .filter(this::isCleanWorkingExercise)
+                .toList();
+        List<ClassifiedExercise> base = cleanEquip.size() >= 6
+                ? cleanEquip
+                : (equipFiltered.size() >= 6 ? equipFiltered : fullCatalog);
 
         if (ctx.injuryFlags().isEmpty() && !ctx.restrictedOverhead()) {
             return base;
@@ -886,6 +891,20 @@ public class LocalWorkoutEngine {
                 .toList();
 
         return injurySafe.size() >= 6 ? injurySafe : base;
+    }
+
+    private boolean isCleanWorkingExercise(ClassifiedExercise candidate) {
+        String name = candidate.exercise().getNameEn().toLowerCase(Locale.ROOT);
+        String bp = candidate.exercise().getBodyPart().toLowerCase(Locale.ROOT);
+        if ("neck".equals(bp)) {
+            return false;
+        }
+        return !name.contains("stretch")
+                && !name.contains("foam roll")
+                && !name.contains("roller")
+                && !name.contains("mobility")
+                && !name.contains("warm-up")
+                && !name.contains("warmup");
     }
 
     private boolean matchesEquipmentAccess(String equipment, EquipmentAccess access) {
@@ -1991,6 +2010,10 @@ public class LocalWorkoutEngine {
             if (c.heavyAxialBarbell() || c.barbellSquatOrDeadlift()) {
                 continue;
             }
+            if ((!ctx.injuryFlags().isEmpty() || ctx.restrictedOverhead())
+                    && conflictsWithInjuries(c, ctx.injuryFlags(), ctx.restrictedOverhead())) {
+                continue;
+            }
             String name = c.exercise().getNameEn().toLowerCase(Locale.ROOT);
             String eq = c.exercise().getEquipment().toLowerCase(Locale.ROOT);
             String bp = c.exercise().getBodyPart().toLowerCase(Locale.ROOT);
@@ -2907,6 +2930,10 @@ public class LocalWorkoutEngine {
             if (candidate.primaryGroup() == MuscleGroup.CARDIO) {
                 continue;
             }
+            if ((!ctx.injuryFlags().isEmpty() || ctx.restrictedOverhead())
+                    && conflictsWithInjuries(candidate, ctx.injuryFlags(), ctx.restrictedOverhead())) {
+                continue;
+            }
             int score = scoreCandidate(candidate, preferCompound, profile, ctx, bmi, usedSubPatternsInDay, weeklyUsageCount);
             if (score > bestScore) {
                 bestScore = score;
@@ -3134,9 +3161,12 @@ public class LocalWorkoutEngine {
             score += 45;
         }
 
-        if ((!ctx.injuryFlags().isEmpty() || ctx.restrictedOverhead())
-                && conflictsWithInjuries(candidate, ctx.injuryFlags(), ctx.restrictedOverhead())) {
-            score -= 80;
+        if (!ctx.injuryFlags().isEmpty() || ctx.restrictedOverhead()) {
+            if (conflictsWithInjuries(candidate, ctx.injuryFlags(), ctx.restrictedOverhead())) {
+                score -= 500;
+            } else {
+                score += InjuryGuardrailEngine.jointFriendlyBonus(candidate.exercise(), bio, ctx.injuryFlags());
+            }
         }
 
         if (nameEn.contains("burpee") || nameEn.contains("jumping jack")) {
@@ -3225,20 +3255,34 @@ public class LocalWorkoutEngine {
     }
 
     private MuscleGroup resolvePrimaryGroup(String bodyPart, String target, String nameEn) {
+        if (nameEn.contains("snatch") || nameEn.contains("clean and jerk") || nameEn.contains("power clean")
+                || nameEn.contains("burpee") || nameEn.contains("jumping jack")) {
+            return MuscleGroup.CARDIO;
+        }
         if (bodyPart.equals("chest") || target.equals("pectorals")) {
             return MuscleGroup.CHEST;
         }
         if (bodyPart.equals("back")) {
-            if (target.equals("spine") && nameEn.contains("deadlift")) {
+            if (nameEn.contains("deadlift") || nameEn.contains("good morning")) {
                 return MuscleGroup.HAMSTRINGS_GLUTES;
             }
-            if (nameEn.contains("pulldown") || nameEn.contains("pull-up") || nameEn.contains("chin-up")) {
+            if (nameEn.contains("face pull") || nameEn.contains("rear delt")) {
+                return MuscleGroup.SHOULDERS_ISOLATION;
+            }
+            if (nameEn.contains("pulldown") || nameEn.contains("pull-up") || nameEn.contains("pull up")
+                    || nameEn.contains("chin-up") || nameEn.contains("chin up") || nameEn.contains("pullover")) {
                 return MuscleGroup.BACK_VERTICAL;
             }
             return MuscleGroup.BACK_HORIZONTAL;
         }
         if (bodyPart.equals("upper legs")) {
-            if (target.equals("quads")) {
+            if (nameEn.contains("leg curl") || nameEn.contains("romanian") || nameEn.contains("stiff")
+                    || nameEn.contains("deadlift") || nameEn.contains("hip thrust")
+                    || nameEn.contains("glute bridge") || nameEn.contains("glute kickback")) {
+                return MuscleGroup.HAMSTRINGS_GLUTES;
+            }
+            if (target.equals("quads") || nameEn.contains("squat") || nameEn.contains("leg press")
+                    || nameEn.contains("leg extension") || nameEn.contains("lunge") || nameEn.contains("step-up")) {
                 return MuscleGroup.QUADS;
             }
             return MuscleGroup.HAMSTRINGS_GLUTES;
@@ -3250,7 +3294,11 @@ public class LocalWorkoutEngine {
             return MuscleGroup.SHOULDERS_ISOLATION;
         }
         if (bodyPart.equals("upper arms")) {
-            if (target.equals("biceps")) {
+            if (nameEn.contains("tricep") || nameEn.contains("pushdown") || nameEn.contains("skull")
+                    || nameEn.contains("kickback") || nameEn.contains("dip") || nameEn.contains("french")) {
+                return MuscleGroup.TRICEPS;
+            }
+            if (target.equals("biceps") || nameEn.contains("curl")) {
                 return MuscleGroup.BICEPS;
             }
             return MuscleGroup.TRICEPS;

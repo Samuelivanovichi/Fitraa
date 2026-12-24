@@ -129,11 +129,19 @@ public final class InjuryGuardrailEngine {
         if (areas.contains(InjuryArea.LOWER_BACK)) {
             if (bio.heavyAxialBarbell()
                     || nameEn.contains("deadlift")
+                    || nameEn.contains("stiff")
                     || nameEn.contains("good morning")
                     || nameEn.contains("hyperextension")
+                    || nameEn.contains("back extension")
                     || nameEn.contains("sit-up")
                     || nameEn.contains("sit up")
-                    || (equipment.contains("barbell") && nameEn.contains("bent over row"))) {
+                    || nameEn.contains("t-bar")
+                    || nameEn.contains("t bar")
+                    || nameEn.contains("kettlebell swing")
+                    || nameEn.contains("snatch")
+                    || nameEn.contains("clean")
+                    || (equipment.contains("barbell") && (nameEn.contains("bent over row") || nameEn.contains("squat") || nameEn.contains("row")))
+                    || (equipment.contains("smith") && nameEn.contains("squat"))) {
                 return true;
             }
         }
@@ -141,21 +149,37 @@ public final class InjuryGuardrailEngine {
             if (nameEn.contains("jump")
                     || nameEn.contains("sissy squat")
                     || nameEn.contains("full squat")
+                    || nameEn.contains("deep squat")
+                    || nameEn.contains("front squat")
+                    || nameEn.contains("hack squat")
                     || nameEn.contains("pistol")
                     || nameEn.contains("bulgarian")
+                    || nameEn.contains("split squat")
                     || nameEn.contains("lunge")
+                    || nameEn.contains("step-up")
+                    || nameEn.contains("step up")
                     || nameEn.contains("plyo")
-                    || nameEn.contains("burpee")) {
+                    || nameEn.contains("burpee")
+                    || nameEn.contains("sprint")
+                    || (equipment.contains("barbell") && nameEn.contains("squat"))) {
                 return true;
             }
         }
         if (areas.contains(InjuryArea.SHOULDERS)) {
             if (nameEn.contains("behind neck")
+                    || nameEn.contains("behind the neck")
                     || nameEn.contains("upright row")
                     || nameEn.contains("dip")
                     || nameEn.contains("guillotine")
                     || nameEn.contains("arnold")
-                    || (equipment.contains("barbell") && nameEn.contains("overhead press"))) {
+                    || nameEn.contains("wide grip")
+                    || nameEn.contains("handstand")
+                    || nameEn.contains("muscle up")
+                    || nameEn.contains("pullover")
+                    || nameEn.contains("military press")
+                    || nameEn.contains("push press")
+                    || (equipment.contains("dumbbell") && nameEn.contains("fly") && !nameEn.contains("rear") && !nameEn.contains("reverse"))
+                    || (equipment.contains("barbell") && (nameEn.contains("overhead press") || nameEn.contains("shoulder press") || nameEn.contains("incline")))) {
                 return true;
             }
         }
@@ -165,7 +189,11 @@ public final class InjuryGuardrailEngine {
                     || nameEn.contains("french press")
                     || nameEn.contains("wrist curl")
                     || nameEn.contains("reverse curl")
-                    || (equipment.equals("barbell") && nameEn.contains("curl"))) {
+                    || nameEn.contains("dip")
+                    || nameEn.contains("chin-up")
+                    || nameEn.contains("chin up")
+                    || nameEn.contains("preacher curl")
+                    || (equipment.equals("barbell") && (nameEn.contains("curl") || nameEn.contains("extension")))) {
                 return true;
             }
         }
@@ -173,9 +201,13 @@ public final class InjuryGuardrailEngine {
             if (nameEn.contains("sumo")
                     || nameEn.contains("pistol")
                     || nameEn.contains("curtsy")
+                    || nameEn.contains("cossack")
                     || nameEn.contains("deep squat")
                     || nameEn.contains("full squat")
+                    || nameEn.contains("bulgarian")
+                    || nameEn.contains("split squat")
                     || nameEn.contains("adduction")
+                    || nameEn.contains("wide stance")
                     || nameEn.contains("jump")) {
                 return true;
             }
@@ -183,9 +215,12 @@ public final class InjuryGuardrailEngine {
         if (areas.contains(InjuryArea.NECK_CERVICAL)) {
             if ("neck".equals(bodyPart)
                     || nameEn.contains("behind neck")
+                    || nameEn.contains("behind the neck")
                     || nameEn.contains("shrug")
                     || nameEn.contains("upright row")
-                    || (equipment.contains("barbell") && nameEn.contains("back squat"))
+                    || nameEn.contains("sit-up")
+                    || nameEn.contains("sit up")
+                    || (equipment.contains("barbell") && (nameEn.contains("back squat") || nameEn.contains("full squat") || nameEn.contains("overhead press")))
                     || nameEn.contains("crunch")) {
                 return true;
             }
@@ -196,6 +231,9 @@ public final class InjuryGuardrailEngine {
                     || nameEn.contains("burpee")
                     || nameEn.contains("sprint")
                     || nameEn.contains("standing calf")
+                    || nameEn.contains("lunge")
+                    || nameEn.contains("bulgarian")
+                    || nameEn.contains("split squat")
                     || nameEn.contains("skipping")
                     || nameEn.contains("rope")) {
                 return true;
@@ -205,11 +243,144 @@ public final class InjuryGuardrailEngine {
             if (nameEn.contains("dip")
                     || nameEn.contains("guillotine")
                     || nameEn.contains("wide grip")
-                    || (nameEn.contains("fly") && equipment.contains("dumbbell"))) {
+                    || nameEn.contains("pullover")
+                    || (equipment.contains("barbell") && nameEn.contains("bench press"))
+                    || (nameEn.contains("fly") && (equipment.contains("dumbbell") || equipment.contains("cable")))) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Awards a biomechanical bonus when an exercise actively protects the user's reported
+     * injury/limitation (e.g., chest-supported rows or leg press for lumbar issues, neutral/cable
+     * pressing &amp; face pulls for shoulder issues, posterior-chain/isometric work for knees).
+     */
+    public static int jointFriendlyBonus(
+            Exercise exercise,
+            BiomechanicsProfile bio,
+            Set<InjuryArea> areas
+    ) {
+        if (exercise == null || areas == null || areas.isEmpty()) {
+            return 0;
+        }
+        String nameEn = normalize(exercise.getNameEn());
+        String equipment = normalize(exercise.getEquipment());
+        boolean machineOrCable = equipment.contains("machine")
+                || "cable".equals(equipment)
+                || "leverage machine".equals(equipment)
+                || "sled machine".equals(equipment);
+
+        int bonus = 0;
+
+        if (areas.contains(InjuryArea.LOWER_BACK)) {
+            if (nameEn.contains("chest supported")
+                    || nameEn.contains("seated")
+                    || nameEn.contains("lying")
+                    || nameEn.contains("leg press")
+                    || nameEn.contains("leg curl")
+                    || nameEn.contains("leg extension")
+                    || nameEn.contains("glute bridge")
+                    || nameEn.contains("hip thrust")
+                    || nameEn.contains("dead bug")
+                    || nameEn.contains("plank")
+                    || nameEn.contains("lat pulldown")) {
+                bonus += 45;
+            }
+            if (bio.axialFatigue() == 1 && machineOrCable) {
+                bonus += 30;
+            } else if (bio.axialFatigue() >= 2) {
+                bonus -= 45;
+            }
+        }
+
+        if (areas.contains(InjuryArea.KNEES)) {
+            if (nameEn.contains("glute bridge")
+                    || nameEn.contains("hip thrust")
+                    || nameEn.contains("leg curl")
+                    || nameEn.contains("romanian deadlift")
+                    || nameEn.contains("abduction")
+                    || nameEn.contains("calf")) {
+                bonus += 45;
+            }
+            if (nameEn.contains("leg press")) {
+                bonus += 20;
+            }
+            if (nameEn.contains("leg extension")) {
+                bonus -= 15;
+            }
+        }
+
+        if (areas.contains(InjuryArea.SHOULDERS)) {
+            if (nameEn.contains("face pull")
+                    || nameEn.contains("neutral")
+                    || nameEn.contains("hammer")
+                    || nameEn.contains("chest press")
+                    || nameEn.contains("cable lateral")
+                    || nameEn.contains("rear delt")
+                    || nameEn.contains("reverse fly")
+                    || nameEn.contains("landmine")) {
+                bonus += 42;
+            }
+            if (machineOrCable && (bio.movementPattern() == MovementPattern.HORIZONTAL_PUSH
+                    || bio.movementPattern() == MovementPattern.INCLINE_PUSH
+                    || bio.movementPattern() == MovementPattern.VERTICAL_PUSH)) {
+                bonus += 25;
+            }
+        }
+
+        if (areas.contains(InjuryArea.WRISTS_ELBOWS)) {
+            if (nameEn.contains("hammer")
+                    || nameEn.contains("neutral")
+                    || nameEn.contains("rope")
+                    || nameEn.contains("cable")
+                    || equipment.contains("machine")) {
+                bonus += 38;
+            }
+        }
+
+        if (areas.contains(InjuryArea.HIPS)) {
+            if (nameEn.contains("glute bridge")
+                    || nameEn.contains("hip thrust")
+                    || nameEn.contains("leg curl")
+                    || nameEn.contains("leg extension")
+                    || nameEn.contains("seated")) {
+                bonus += 35;
+            }
+        }
+
+        if (areas.contains(InjuryArea.NECK_CERVICAL)) {
+            if (nameEn.contains("chest supported")
+                    || nameEn.contains("seated")
+                    || nameEn.contains("dead bug")
+                    || nameEn.contains("plank")
+                    || nameEn.contains("face pull")) {
+                bonus += 35;
+            }
+        }
+
+        if (areas.contains(InjuryArea.ANKLES_FEET)) {
+            if (nameEn.contains("seated")
+                    || nameEn.contains("lying")
+                    || nameEn.contains("leg curl")
+                    || nameEn.contains("leg extension")
+                    || nameEn.contains("hip thrust")
+                    || nameEn.contains("glute bridge")) {
+                bonus += 38;
+            }
+        }
+
+        if (areas.contains(InjuryArea.CHEST_STERNUM)) {
+            if (nameEn.contains("chest press") && machineOrCable) {
+                bonus += 35;
+            }
+            if (nameEn.contains("neutral") || nameEn.contains("close grip")) {
+                bonus += 20;
+            }
+        }
+
+        return bonus;
     }
 
     /**

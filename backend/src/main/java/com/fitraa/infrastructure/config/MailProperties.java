@@ -8,6 +8,7 @@ public record MailProperties(
         String username,
         String password,
         String from,
+        String supportInbox,
         String frontendUrl,
         boolean devLogResetLink
 ) {
@@ -26,7 +27,11 @@ public record MailProperties(
     }
 
     public String resolvedFrom() {
-        return (from != null && !from.isBlank()) ? from.trim() : "FITRAA <fitraa.app.oficial@gmail.com>";
+        return (from != null && !from.isBlank()) ? from.trim() : "FITRAA <fitraa.suporte.oficial@gmail.com>";
+    }
+
+    public String resolvedSupportInbox() {
+        return (supportInbox != null && !supportInbox.isBlank()) ? supportInbox.trim() : "fitraa.suporte.oficial@gmail.com";
     }
 
     public String resolvedFrontendUrl() {

@@ -679,13 +679,37 @@ export function WorkoutShareCardModal({
   const handleDownload = () => {
     if (!canvasEl) return;
     drawCard(canvasEl);
-    const url = canvasEl.toDataURL("image/png");
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    const triggerDownload = (href: string, revokeAfter: boolean) => {
+      const a = document.createElement("a");
+      a.href = href;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (revokeAfter) {
+        setTimeout(() => URL.revokeObjectURL(href), 2000);
+      }
+    };
+    if (typeof canvasEl.toBlob === "function") {
+      canvasEl.toBlob((blob) => {
+        if (blob) {
+          const objectUrl = URL.createObjectURL(blob);
+          triggerDownload(objectUrl, true);
+        } else {
+          try {
+            triggerDownload(canvasEl.toDataURL("image/png"), false);
+          } catch {
+            // ignore tainted fallback
+          }
+        }
+      }, "image/png");
+      return;
+    }
+    try {
+      triggerDownload(canvasEl.toDataURL("image/png"), false);
+    } catch {
+      // ignore tainted fallback
+    }
   };
 
   const handleNativeShare = async () => {

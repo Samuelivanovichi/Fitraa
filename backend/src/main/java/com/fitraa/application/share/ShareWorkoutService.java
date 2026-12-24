@@ -23,6 +23,7 @@ import com.fitraa.domain.repository.WorkoutSplitRepository;
 import com.fitraa.domain.security.OwnershipGuard;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -84,7 +85,9 @@ public class ShareWorkoutService {
 
         List<SplitDay> days = splitDayRepository.findByWorkoutSplitIdOrderByDayOfWeekAsc(split.getId());
         List<UUID> dayIds = days.stream().map(SplitDay::getId).toList();
-        List<WorkoutItem> allItems = workoutItemRepository.findBySplitDayIdInOrderByOrderIndexAsc(dayIds);
+        List<WorkoutItem> allItems = dayIds.isEmpty()
+                ? List.of()
+                : workoutItemRepository.findBySplitDayIdInOrderByOrderIndexAsc(dayIds);
 
         Map<UUID, List<WorkoutItem>> itemsByDayId = new LinkedHashMap<>();
         for (WorkoutItem item : allItems) {
@@ -158,39 +161,45 @@ public class ShareWorkoutService {
         SharedWorkout shared = findActiveShareOrThrow(rawCode);
         SharedSplitSnapshot snapshot = shared.getSplitSnapshot();
 
-        String resolvedName = (command != null && command.customName() != null && !command.customName().isBlank())
+        String rawName = (command != null && command.customName() != null && !command.customName().isBlank())
                 ? command.customName().trim()
                 : shared.getSplitName();
+        String resolvedName = rawName.length() > 120 ? rawName.substring(0, 120).trim() : rawName;
         boolean activate = command != null && command.activate();
 
-        List<WorkoutSplitService.DayInput> dayInputs = snapshot.days().stream()
-                .map(day -> new WorkoutSplitService.DayInput(
-                        day.dayOfWeek(),
-                        day.name(),
-                        day.restDay(),
-                        day.notes(),
-                        day.restDay()
-                                ? List.of()
-                                : day.items().stream()
-                                        .map(item -> new WorkoutSplitService.WorkoutItemInput(
-                                                item.exerciseId(),
-                                                item.setMode(),
-                                                item.trainingTechnique() != null
-                                                        ? item.trainingTechnique()
-                                                        : TrainingTechnique.STRAIGHT_SETS,
-                                                item.cadence(),
-                                                item.supersetGroup(),
-                                                item.setsCount(),
-                                                item.repsTarget(),
-                                                item.workSeconds(),
-                                                item.restSeconds(),
-                                                item.intraRestSeconds(),
-                                                item.clustersPerSet(),
-                                                item.targetWeight(),
-                                                item.notes()
-                                        ))
-                                        .toList()
-                ))
+        List<SharedSplitSnapshot.SharedDaySnapshot> snapshotDays = snapshot.days() != null ? snapshot.days() : List.of();
+        List<WorkoutSplitService.DayInput> dayInputs = snapshotDays.stream()
+                .map(day -> {
+                    List<SharedSplitSnapshot.SharedItemSnapshot> dayItems = day.items() != null ? day.items() : List.of();
+                    return new WorkoutSplitService.DayInput(
+                            day.dayOfWeek(),
+                            day.name(),
+                            day.restDay(),
+                            day.notes(),
+                            day.restDay()
+                                    ? List.of()
+                                    : dayItems.stream()
+                                            .filter(item -> item.exerciseId() != null)
+                                            .map(item -> new WorkoutSplitService.WorkoutItemInput(
+                                                    item.exerciseId(),
+                                                    item.setMode() != null ? item.setMode() : com.fitraa.domain.model.SetMode.STANDARD,
+                                                    item.trainingTechnique() != null
+                                                            ? item.trainingTechnique()
+                                                            : TrainingTechnique.STRAIGHT_SETS,
+                                                    item.cadence(),
+                                                    item.supersetGroup(),
+                                                    Math.max(1, item.setsCount()),
+                                                    item.repsTarget() != null && !item.repsTarget().isBlank() ? item.repsTarget() : "8-12",
+                                                    item.workSeconds(),
+                                                    Math.max(15, item.restSeconds()),
+                                                    item.intraRestSeconds(),
+                                                    item.clustersPerSet(),
+                                                    item.targetWeight(),
+                                                    item.notes()
+                                            ))
+                                            .toList()
+                    );
+                })
                 .toList();
 
         WorkoutSplitService.CreateSplitCommand createCommand = new WorkoutSplitService.CreateSplitCommand(
@@ -209,10 +218,13 @@ public class ShareWorkoutService {
         shared.incrementImportCount();
         sharedWorkoutRepository.save(shared);
 
-        if (activate && command.calendarYear() != null) {
+        if (activate) {
+            int year = (command != null && command.calendarYear() != null)
+                    ? command.calendarYear()
+                    : LocalDate.now().getYear();
             annualCalendarService.generateAnnualCalendar(
                     authenticatedUserId,
-                    command.calendarYear(),
+                    year,
                     importedSplit.id()
             );
         }

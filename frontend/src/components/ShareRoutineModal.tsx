@@ -78,14 +78,36 @@ export function ShareRoutineModal({
     typeof navigator !== "undefined" && typeof navigator.share === "function";
 
   const copyText = async (value: string, field: "code" | "link") => {
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(value);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(value);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = value;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, value.length);
+        copied = document.execCommand("copy");
+        ta.remove();
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
       setCopiedField(field);
       setTimeout(() => {
         setCopiedField((cur) => (cur === field ? null : cur));
       }, 2000);
-    } catch {
-      // Fallback ignored if clipboard unavailable
     }
   };
 

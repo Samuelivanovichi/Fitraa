@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { FitraaLogo } from "@/components/FitraaLogo";
+import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -14,7 +15,7 @@ import { sanitizeNextPath } from "@/lib/format";
 function RegisterContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, register, isAuthenticated, isLoading } = useAuth();
+  const { user, register, loginWithGoogle, isAuthenticated, isLoading } = useAuth();
   const { t } = useLanguage();
 
   const nextPath = sanitizeNextPath(searchParams.get("next"));
@@ -78,6 +79,28 @@ function RegisterContent() {
         healthDataConsentAccepted: true,
       });
       router.replace(onboardingHref);
+    } catch (err) {
+      justRegisteredRef.current = false;
+      setError(err);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleCredential = async (idToken: string) => {
+    setLocalError(null);
+    setError(null);
+    if (!lgpdConsent) {
+      setLocalError(
+        "Marque o aceite da Política de Privacidade (LGPD) acima antes de continuar com Google."
+      );
+      return;
+    }
+    setSubmitting(true);
+    justRegisteredRef.current = true;
+    try {
+      const signedIn = await loginWithGoogle({ idToken, lgpdConsentAccepted: true });
+      router.replace(signedIn.onboardingCompleted ? (nextPath ?? "/today") : onboardingHref);
     } catch (err) {
       justRegisteredRef.current = false;
       setError(err);
@@ -245,6 +268,12 @@ function RegisterContent() {
               </span>
               <ArrowRight className="h-4 w-4" strokeWidth={2} />
             </button>
+
+            <GoogleSignInButton
+              onCredential={handleGoogleCredential}
+              disabled={submitting}
+              label="signup_with"
+            />
           </form>
         </div>
 

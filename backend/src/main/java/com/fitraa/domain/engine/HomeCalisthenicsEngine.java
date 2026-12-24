@@ -9,6 +9,7 @@ import com.fitraa.domain.model.SetMode;
 import com.fitraa.domain.model.TrainingTechnique;
 import com.fitraa.domain.model.WorkoutItem;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -101,11 +102,29 @@ public final class HomeCalisthenicsEngine {
             List<Exercise> fullCatalog,
             AppLanguage language
     ) {
+        return buildHomeSwap(originalDayName, gymItems, exercisesById, fullCatalog, language, List.of());
+    }
+
+    public static HomeSwapPreview buildHomeSwap(
+            String originalDayName,
+            List<WorkoutItem> gymItems,
+            Map<UUID, Exercise> exercisesById,
+            List<Exercise> fullCatalog,
+            AppLanguage language,
+            Collection<String> injuries
+    ) {
         AppLanguage lang = language != null ? language : AppLanguage.PT_BR;
-        List<Exercise> homePool = fullCatalog.stream()
+        Set<InjuryGuardrailEngine.InjuryArea> injuryAreas = InjuryGuardrailEngine.parseFlags(injuries);
+        List<Exercise> rawHomePool = fullCatalog.stream()
                 .filter(HomeCalisthenicsEngine::isZeroEquipmentHomeExercise)
                 .sorted(Comparator.comparing(Exercise::getExternalId))
                 .toList();
+        List<Exercise> safeHomePool = injuryAreas.isEmpty()
+                ? rawHomePool
+                : rawHomePool.stream()
+                        .filter(e -> !InjuryGuardrailEngine.isContraindicated(e, ExerciseBiomechanicsClassifier.classify(e), injuryAreas, false))
+                        .toList();
+        List<Exercise> homePool = safeHomePool.size() >= 4 ? safeHomePool : rawHomePool;
 
         if (homePool.isEmpty()) {
             // Minimal safe fallback only for tiny synthetic test catalogs (never gym machines/weights)

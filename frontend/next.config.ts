@@ -74,7 +74,7 @@ const nextConfig: NextConfig = {
           },
           {
             key: "Cross-Origin-Opener-Policy",
-            value: "same-origin",
+            value: "same-origin-allow-popups",
           },
           {
             key: "Strict-Transport-Security",
@@ -88,11 +88,12 @@ const nextConfig: NextConfig = {
             key: "Content-Security-Policy",
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline'",
-              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+              "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client",
+              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style",
               "font-src 'self' https://fonts.gstatic.com data:",
-              "img-src 'self' data: blob:",
-              "connect-src 'self'",
+              "img-src 'self' data: blob: https://lh3.googleusercontent.com",
+              "connect-src 'self' https://accounts.google.com/gsi/",
+              "frame-src 'self' https://accounts.google.com/gsi/",
               "frame-ancestors 'none'",
               "base-uri 'self'",
               "form-action 'self'",

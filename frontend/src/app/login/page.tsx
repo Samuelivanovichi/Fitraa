@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { FitraaLogo } from "@/components/FitraaLogo";
+import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -14,7 +15,7 @@ import { sanitizeNextPath } from "@/lib/format";
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, login, isAuthenticated, isLoading } = useAuth();
+  const { user, login, loginWithGoogle, isAuthenticated, isLoading } = useAuth();
   const { t } = useLanguage();
 
   const nextPath = sanitizeNextPath(searchParams.get("next"));
@@ -45,6 +46,19 @@ function LoginContent() {
     setSubmitting(true);
     try {
       const signedIn = await login({ email: email.trim(), password });
+      router.replace(destinationFor(signedIn.onboardingCompleted));
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleCredential = async (idToken: string) => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      const signedIn = await loginWithGoogle({ idToken, lgpdConsentAccepted: true });
       router.replace(destinationFor(signedIn.onboardingCompleted));
     } catch (err) {
       setError(err);
@@ -146,6 +160,12 @@ function LoginContent() {
               </span>
               <ArrowRight className="h-4 w-4" strokeWidth={2} />
             </button>
+
+            <GoogleSignInButton
+              onCredential={handleGoogleCredential}
+              disabled={submitting}
+              label="signin_with"
+            />
           </form>
         </div>
 

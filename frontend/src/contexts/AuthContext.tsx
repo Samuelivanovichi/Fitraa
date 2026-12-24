@@ -16,6 +16,7 @@ import {
 } from "@/lib/api/client";
 import { authApi, profileApi } from "@/lib/api/endpoints";
 import type {
+  GoogleLoginRequest,
   LoginRequest,
   RegisterRequest,
   UserProfile,
@@ -27,6 +28,7 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   login: (payload: LoginRequest) => Promise<UserProfile>;
   register: (payload: RegisterRequest) => Promise<UserProfile>;
+  loginWithGoogle: (payload: GoogleLoginRequest) => Promise<UserProfile>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<UserProfile | null>;
   setUser: React.Dispatch<React.SetStateAction<UserProfile | null>>;
@@ -93,6 +95,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return session.user;
   }, []);
 
+  const loginWithGoogle = useCallback(async (payload: GoogleLoginRequest) => {
+    const session = await authApi.loginWithGoogle(payload);
+    setUser(session.user);
+    setIsLoading(false);
+    return session.user;
+  }, []);
+
   const logout = useCallback(async () => {
     bumpSessionGeneration();
     try {
@@ -122,11 +131,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAuthenticated: Boolean(user),
       login,
       register,
+      loginWithGoogle,
       logout,
       refreshProfile,
       setUser,
     }),
-    [user, isLoading, login, register, logout, refreshProfile]
+    [user, isLoading, login, register, loginWithGoogle, logout, refreshProfile]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

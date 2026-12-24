@@ -1,10 +1,15 @@
 import type {
   AccentColor,
+  ActivityLevel,
   EquipmentAccess,
   FitnessLevel,
+  RecoveryCapacity,
   Sex,
+  SoundProfile,
   SplitType,
+  StressLevel,
   ThemeMode,
+  ThemePreset,
   TrainingGoal,
   TrainingTechnique,
   WeightUnit,
@@ -59,7 +64,8 @@ export interface ThemePalette {
 
 export function buildThemePalette(
   mode: ThemeMode,
-  accentColor: AccentColor
+  accentColor: AccentColor,
+  preset: ThemePreset = "DEFAULT"
 ): ThemePalette {
   const accentEntry = ACCENT_HEX[accentColor] ?? ACCENT_HEX.CRIMSON;
   const accent =
@@ -68,6 +74,23 @@ export function buildThemePalette(
     mode === "LIGHT" && accentColor === "WHITE"
       ? "#FFFFFF"
       : accentEntry.onAccent;
+
+  const presetDarkCanvas: Partial<Record<ThemePreset, [string, string, string, string]>> = {
+    DEFAULT: ["#08080A", "#111114", "#18181C", "#232329"],
+    DESERT_ALCHEMY: ["#0C0E0A", "#141811", "#1D2418", "#2E3826"],
+    TIME_LABYRINTH: ["#080B0E", "#10161D", "#19232E", "#2C3B4B"],
+    REACTOR_ZONE: ["#0B0E0D", "#131917", "#1C2622", "#32423C"],
+    SCARLET_DOMAIN: ["#080811", "#111121", "#1A1A33", "#2A2A4F"],
+    PHANTOM_VIOLET: ["#0C0713", "#150E22", "#201633", "#372654"],
+    STEEL_AURA: ["#070D15", "#0E1826", "#16263B", "#253B59"],
+    STELLAR_GOLD: ["#0F0A17", "#191226", "#251B38", "#3C2959"],
+    URBAN_WEB: ["#070B16", "#0F1629", "#182340", "#263763"],
+    NOCTURNE_VELVET: ["#090507", "#150C11", "#22141C", "#38202A"],
+    GILDED_ROSE: ["#080D1E", "#101936", "#192752", "#293C73"],
+    IMPERIAL_SALON: ["#080E1C", "#101B33", "#18284A", "#24365C"],
+    EMERALD_REALM: ["#06100B", "#0C1D15", "#132B20", "#21402F"],
+    DEEP_ABYSS: ["#040D16", "#091A2B", "#0F2942", "#1B3B5A"],
+  };
 
   if (mode === "LIGHT") {
     return {
@@ -89,13 +112,16 @@ export function buildThemePalette(
     };
   }
 
+  const [canvas, surface, surfaceAlt, border] =
+    presetDarkCanvas[preset] ?? presetDarkCanvas.DEFAULT!;
+
   return {
     mode: "DARK",
-    canvas: "#08080A",
-    surface: "#111114",
-    surfaceAlt: "#18181C",
-    card: "#141418",
-    border: "#232329",
+    canvas,
+    surface,
+    surfaceAlt,
+    card: surface,
+    border,
     ink: "#FAFAFA",
     inkSecondary: "#B4B4BE",
     inkMuted: "#737380",
@@ -106,6 +132,117 @@ export function buildThemePalette(
     warning: "#F59E0B",
     danger: "#EF4444",
   };
+}
+
+export const THEME_PRESET_META: {
+  key: ThemePreset;
+  label: string;
+  accent: AccentColor;
+  dots: [string, string, string];
+}[] = [
+  { key: "DEFAULT", label: "Padrao", accent: "CRIMSON", dots: ["#08080A", "#232329", "#E11D2E"] },
+  { key: "SCARLET_DOMAIN", label: "Dominio Escarlate", accent: "CRIMSON", dots: ["#080811", "#2A2A4F", "#E11D2E"] },
+  { key: "PHANTOM_VIOLET", label: "Violeta Fantasma", accent: "PURPLE", dots: ["#0C0713", "#372654", "#8B5CF6"] },
+  { key: "STEEL_AURA", label: "Aura de Aco", accent: "BLUE", dots: ["#070D15", "#253B59", "#3B82F6"] },
+  { key: "EMERALD_REALM", label: "Reino Esmeralda", accent: "EMERALD", dots: ["#06100B", "#21402F", "#10B981"] },
+  { key: "DEEP_ABYSS", label: "Abismo Profundo", accent: "TEAL", dots: ["#040D16", "#1B3B5A", "#14B8A6"] },
+  { key: "DESERT_ALCHEMY", label: "Alquimia do Deserto", accent: "GOLD", dots: ["#0C0E0A", "#2E3826", "#EAB308"] },
+  { key: "STELLAR_GOLD", label: "Ouro Estelar", accent: "GOLD", dots: ["#0F0A17", "#3C2959", "#EAB308"] },
+  { key: "NOCTURNE_VELVET", label: "Veludo Noturno", accent: "ROSE", dots: ["#090507", "#38202A", "#F43F5E"] },
+  { key: "REACTOR_ZONE", label: "Zona Reator", accent: "SAGE", dots: ["#0B0E0D", "#32423C", "#84CC16"] },
+  { key: "URBAN_WEB", label: "Urbano", accent: "CRIMSON", dots: ["#070B16", "#263763", "#E11D2E"] },
+  { key: "TIME_LABYRINTH", label: "Labirinto", accent: "GOLD", dots: ["#080B0E", "#2C3B4B", "#EAB308"] },
+  { key: "GILDED_ROSE", label: "Rosa Dourada", accent: "ROSE", dots: ["#080D1E", "#293C73", "#F43F5E"] },
+  { key: "IMPERIAL_SALON", label: "Salao Imperial", accent: "BLUE", dots: ["#080E1C", "#24365C", "#3B82F6"] },
+];
+
+export const SOUND_PROFILE_OPTIONS: { key: SoundProfile; label: string }[] = [
+  { key: "TACTICAL_BEEP", label: "Bipe Tatico" },
+  { key: "BOXING_BELL", label: "Sino de Boxe" },
+  { key: "CLEAN_DIGITAL", label: "Digital Limpo" },
+  { key: "DEEP_PULSE", label: "Pulso Grave" },
+  { key: "SOFT_CHIME", label: "Toque Suave" },
+  { key: "GYM_WHISTLE", label: "Apito de Academia" },
+  { key: "CYBER_SYNTH", label: "Synth" },
+  { key: "ZEN_GONG", label: "Gongo Zen" },
+];
+
+export const STRESS_OPTIONS: { value: StressLevel; label: string }[] = [
+  { value: "LOW", label: "Baixo" },
+  { value: "MODERATE", label: "Moderado" },
+  { value: "HIGH", label: "Alto" },
+];
+
+export const RECOVERY_OPTIONS: { value: RecoveryCapacity; label: string }[] = [
+  { value: "LOW", label: "Baixa" },
+  { value: "MODERATE", label: "Moderada" },
+  { value: "HIGH", label: "Alta" },
+];
+
+export const ACTIVITY_OPTIONS: { value: ActivityLevel; label: string }[] = [
+  { value: "SEDENTARY", label: "Sedentario" },
+  { value: "LIGHT", label: "Leve" },
+  { value: "MODERATE", label: "Moderado" },
+  { value: "ACTIVE", label: "Ativo" },
+  { value: "VERY_ACTIVE", label: "Muito ativo" },
+];
+
+export const PRIMARY_SPLIT_TYPES: SplitType[] = [
+  "FULL_BODY",
+  "AB",
+  "UPPER_LOWER",
+  "ABC",
+  "PUSH_PULL_LEGS",
+  "ABCD",
+  "ABCDE",
+  "PPLUL",
+  "ARNOLD_SPLIT",
+  "TORSO_LIMBS",
+  "CUSTOM",
+];
+
+export const COMMON_TECHNIQUES: TrainingTechnique[] = [
+  "STRAIGHT_SETS",
+  "ASCENDING_PYRAMID",
+  "REVERSE_PYRAMID",
+  "CLUSTER_SET",
+  "REST_PAUSE",
+  "MYO_REPS",
+  "DROP_SET",
+  "SUPER_SET",
+  "BI_SET",
+  "TEMPO_TRAINING",
+  "PAUSED_REPS",
+  "EMOM",
+  "AMRAP",
+  "FST_7",
+  "GVT",
+];
+
+export function calculateBmi(
+  weightKg: number | null | undefined,
+  heightCm: number | null | undefined
+): { value: number; category: string } | null {
+  if (!weightKg || !heightCm || weightKg <= 0 || heightCm <= 0) return null;
+  const hm = heightCm / 100;
+  const val = weightKg / (hm * hm);
+  let category = "Peso adequado";
+  if (val < 18.5) category = "Abaixo do peso";
+  else if (val >= 30) category = "Obesidade";
+  else if (val >= 25) category = "Sobrepeso";
+  return { value: Math.round(val * 10) / 10, category };
+}
+
+export function decodeCadence(cadence: string | null | undefined): string | null {
+  if (!cadence) return null;
+  const parts = cadence.trim().split("-").map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 3) return cadence.trim() || null;
+  const [ecc, bot, con, top] = parts;
+  const chunks = [`DESCIDA ${ecc}s`];
+  if (bot && bot !== "0") chunks.push(`PAUSA ${bot}s`);
+  chunks.push(`SUBIDA ${con.toUpperCase() === "X" ? "EXPLOSIVA" : `${con}s`}`);
+  if (top && top !== "0") chunks.push(`TOPO ${top}s`);
+  return chunks.join(" · ");
 }
 
 export const INJURY_OPTIONS: { value: string; label: string }[] = [

@@ -13,7 +13,9 @@ import type {
   CreateSupportTicketRequest,
   CustomDailyWorkoutPreviewView,
   DailyWorkoutView,
+  DuplicateSplitRequest,
   ExerciseDetail,
+  ExerciseFiltersResponse,
   ExercisePageResponse,
   ExerciseProgressDetailResponse,
   ExerciseSearchParams,
@@ -24,6 +26,7 @@ import type {
   ImportSharedWorkoutRequest,
   JointInviteView,
   JointWorkoutMode,
+  LoadRiskAssessment,
   LocalAiAppliedPlanView,
   LocalAiApplyRequest,
   LocalAiPlanPreviewView,
@@ -35,15 +38,21 @@ import type {
   ReactionEmoji,
   RecordSetLogRequest,
   RegisterRequest,
+  SecurityAuditEventView,
   SharedWorkoutDetailView,
   SharedWorkoutSummaryView,
   SkipWorkoutRequest,
   SocialOverviewView,
+  SplitDayView,
   SupportTicketView,
   SystemicCoachOverview,
   UpdateProfileRequest,
+  UpdateSplitRequest,
+  UpsertDayRequest,
   UserProfile,
   UserSearchResultView,
+  WorkoutItemRequest,
+  WorkoutItemView,
   WorkoutPostType,
   WorkoutPostView,
   WorkoutSetLogView,
@@ -108,6 +117,16 @@ export const authApi = {
     }
   },
 
+  async logoutAll(): Promise<{ message: string }> {
+    try {
+      return await apiRequest<{ message: string }>("/api/v1/auth/logout-all", {
+        method: "POST",
+      });
+    } finally {
+      await applySession(null);
+    }
+  },
+
   forgotPassword(email: string): Promise<{ message: string }> {
     return apiRequest<{ message: string }>("/api/v1/auth/forgot-password", {
       method: "POST",
@@ -162,6 +181,10 @@ export const profileApi = {
     return apiRequest<Record<string, unknown>>("/api/v1/me/export");
   },
 
+  getSecurityEvents(): Promise<SecurityAuditEventView[]> {
+    return apiRequest<SecurityAuditEventView[]>("/api/v1/me/security-events");
+  },
+
   async deleteAccount(currentPassword: string): Promise<{ message: string }> {
     const res = await apiRequest<{ message: string }>("/api/v1/me", {
       method: "DELETE",
@@ -189,6 +212,10 @@ export const exercisesApi = {
   getById(id: string): Promise<ExerciseDetail> {
     return apiRequest<ExerciseDetail>(`/api/v1/exercises/${id}`);
   },
+
+  getFilters(): Promise<ExerciseFiltersResponse> {
+    return apiRequest<ExerciseFiltersResponse>("/api/v1/exercises/filters");
+  },
 };
 
 export const splitsApi = {
@@ -207,6 +234,26 @@ export const splitsApi = {
     });
   },
 
+  update(
+    splitId: string,
+    payload: UpdateSplitRequest
+  ): Promise<WorkoutSplitDetailView> {
+    return apiRequest<WorkoutSplitDetailView>(`/api/v1/splits/${splitId}`, {
+      method: "PUT",
+      body: payload,
+    });
+  },
+
+  duplicate(
+    splitId: string,
+    payload?: DuplicateSplitRequest
+  ): Promise<WorkoutSplitDetailView> {
+    return apiRequest<WorkoutSplitDetailView>(
+      `/api/v1/splits/${splitId}/duplicate`,
+      { method: "POST", body: payload ?? {} }
+    );
+  },
+
   activate(splitId: string): Promise<WorkoutSplitDetailView> {
     return apiRequest<WorkoutSplitDetailView>(
       `/api/v1/splits/${splitId}/activate`,
@@ -218,6 +265,47 @@ export const splitsApi = {
     return apiRequest<void>(`/api/v1/splits/${splitId}`, {
       method: "DELETE",
     });
+  },
+
+  upsertDay(
+    splitId: string,
+    dayOfWeek: number,
+    payload: UpsertDayRequest
+  ): Promise<SplitDayView> {
+    return apiRequest<SplitDayView>(
+      `/api/v1/splits/${splitId}/days/${dayOfWeek}`,
+      { method: "PUT", body: payload }
+    );
+  },
+
+  addItem(
+    splitId: string,
+    dayId: string,
+    payload: WorkoutItemRequest
+  ): Promise<WorkoutItemView> {
+    return apiRequest<WorkoutItemView>(
+      `/api/v1/splits/${splitId}/days/${dayId}/items`,
+      { method: "POST", body: payload }
+    );
+  },
+
+  updateItem(
+    splitId: string,
+    dayId: string,
+    itemId: string,
+    payload: WorkoutItemRequest
+  ): Promise<WorkoutItemView> {
+    return apiRequest<WorkoutItemView>(
+      `/api/v1/splits/${splitId}/days/${dayId}/items/${itemId}`,
+      { method: "PUT", body: payload }
+    );
+  },
+
+  deleteItem(splitId: string, dayId: string, itemId: string): Promise<void> {
+    return apiRequest<void>(
+      `/api/v1/splits/${splitId}/days/${dayId}/items/${itemId}`,
+      { method: "DELETE" }
+    );
   },
 };
 
@@ -426,6 +514,16 @@ export const progressApi = {
   ): Promise<ExerciseProgressDetailResponse> {
     return apiRequest<ExerciseProgressDetailResponse>(
       `/api/v1/progress/exercises/${exerciseId}`
+    );
+  },
+
+  evaluateExerciseLoad(
+    exerciseId: string,
+    weight: number
+  ): Promise<LoadRiskAssessment> {
+    return apiRequest<LoadRiskAssessment>(
+      `/api/v1/progress/exercises/${exerciseId}/evaluate-load`,
+      { method: "POST", body: { weight } }
     );
   },
 };

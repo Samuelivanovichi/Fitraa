@@ -11,6 +11,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -48,32 +49,35 @@ public class SecurityAuditService {
             String rawUserAgent,
             Map<String, Object> details
     ) {
-        try {
-            String subjectHash = sha256Hex(subjectIdentifier != null && !subjectIdentifier.isBlank()
-                    ? subjectIdentifier
-                    : (userId != null ? userId.toString() : "anonymous"));
-            String maskedIp = maskIpAddress(rawIp);
-            String uaSummary = summarizeUserAgent(rawUserAgent);
-            String json = toSafeJson(details);
+        String subjectHash = sha256Hex(subjectIdentifier != null && !subjectIdentifier.isBlank()
+                ? subjectIdentifier
+                : (userId != null ? userId.toString() : "anonymous"));
+        String maskedIp = maskIpAddress(rawIp);
+        String uaSummary = summarizeUserAgent(rawUserAgent);
+        String json = toSafeJson(details);
+        Timestamp nowTs = Timestamp.from(Instant.now());
 
-            jdbcTemplate.update("""
-                    INSERT INTO security_audit_logs
-                        (id, user_id, subject_hash, event_type, outcome, masked_ip, user_agent_summary, details_json, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?)
-                    """,
-                    UUID.randomUUID(),
-                    userId,
-                    subjectHash,
-                    truncate(eventType, 64),
-                    truncate(outcome, 24),
-                    maskedIp,
-                    uaSummary,
-                    json,
-                    Timestamp.from(Instant.now())
-            );
-        } catch (Exception ex) {
-            log.warn("Could not persist security audit event type={}: {}", eventType, ex.getMessage());
-        }
+        CompletableFuture.runAsync(() -> {
+            try {
+                jdbcTemplate.update("""
+                        INSERT INTO security_audit_logs
+                            (id, user_id, subject_hash, event_type, outcome, masked_ip, user_agent_summary, details_json, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?)
+                        """,
+                        UUID.randomUUID(),
+                        userId,
+                        subjectHash,
+                        truncate(eventType, 64),
+                        truncate(outcome, 24),
+                        maskedIp,
+                        uaSummary,
+                        json,
+                        nowTs
+                );
+            } catch (Exception ex) {
+                log.warn("Could not persist security audit event type={}: {}", eventType, ex.getMessage());
+            }
+        });
     }
 
     public List<SecurityAuditEventView> listRecentForUser(UUID userId, int limit) {

@@ -144,7 +144,7 @@ fitraa:
       salt-length: 16
       hash-length: 32
       parallelism: 1
-      memory-kb: 19456
+      memory-kb: 12288
       iterations: 2
     rate-limit:
       enabled: ${AUTH_RATE_LIMIT_ENABLED:true}

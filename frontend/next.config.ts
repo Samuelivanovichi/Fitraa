@@ -6,8 +6,17 @@ const BACKEND_INTERNAL_URL = (
   "http://backend:8080"
 ).replace(/\/+$/, "");
 
+const APP_BUILD_ID = (
+  process.env.VERCEL_GIT_COMMIT_SHA ||
+  process.env.NEXT_PUBLIC_APP_BUILD_ID ||
+  `build-${Date.now()}`
+).slice(0, 16);
+
 const nextConfig: NextConfig = {
   output: process.env.VERCEL ? undefined : "standalone",
+  env: {
+    NEXT_PUBLIC_APP_BUILD_ID: APP_BUILD_ID,
+  },
   compress: true,
   poweredByHeader: false,
   reactStrictMode: true,

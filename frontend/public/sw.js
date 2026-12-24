@@ -1,4 +1,4 @@
-const STATIC_CACHE = "fitraa-static-v4";
+const STATIC_CACHE = "fitraa-static-v5";
 const MEDIA_CACHE = "fitraa-media-v4";
 const MAX_MEDIA_CACHE_ENTRIES = 60;
 const MAX_STATIC_CACHE_ENTRIES = 45;
@@ -92,6 +92,12 @@ async function staleWhileRevalidateSafe(request, cacheName, maxEntries) {
   });
 }
 
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
 
@@ -105,8 +111,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Security: NEVER cache any API requests
-  if (url.pathname.startsWith("/api/")) {
+  // Security & live updates: NEVER cache API requests or app-version checks
+  if (url.pathname.startsWith("/api/") || url.pathname === "/app-version") {
     return;
   }
 

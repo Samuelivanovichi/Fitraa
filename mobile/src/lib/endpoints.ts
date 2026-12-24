@@ -58,6 +58,7 @@ export const authApi = {
       body: payload,
       auth: false,
       retryOnUnauthorized: false,
+      timeoutMs: 120000,
     });
     await applySession(session);
     return session;
@@ -69,6 +70,7 @@ export const authApi = {
       body: payload,
       auth: false,
       retryOnUnauthorized: false,
+      timeoutMs: 120000,
     });
     await applySession(session);
     return session;
@@ -80,6 +82,7 @@ export const authApi = {
       body: payload,
       auth: false,
       retryOnUnauthorized: false,
+      timeoutMs: 120000,
     });
     await applySession(session);
     return session;

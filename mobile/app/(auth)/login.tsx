@@ -51,6 +51,7 @@ export default function LoginScreen() {
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [slowHint, setSlowHint] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,6 +67,8 @@ export default function LoginScreen() {
       return;
     }
     setBusy(true);
+    setSlowHint(false);
+    const slowTimer = setTimeout(() => setSlowHint(true), 4500);
     try {
       const signed = await login({ email: trimmed, password });
       fitraaNative.vibrate("tap");
@@ -73,6 +76,8 @@ export default function LoginScreen() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao entrar.");
     } finally {
+      clearTimeout(slowTimer);
+      setSlowHint(false);
       setBusy(false);
     }
   };
@@ -148,43 +153,6 @@ export default function LoginScreen() {
                 </Text>
               </View>
             ) : null}
-
-            <Pressable
-              onPress={handleGoogle}
-              disabled={disabled}
-              style={[
-                styles.googleBtn,
-                {
-                  backgroundColor: colors.mode === "DARK" ? "#FFFFFF" : "#09090B",
-                  opacity: disabled ? 0.6 : 1,
-                },
-              ]}
-            >
-              {googleBusy ? (
-                <ActivityIndicator
-                  size="small"
-                  color={colors.mode === "DARK" ? "#09090B" : "#FFFFFF"}
-                />
-              ) : (
-                <GoogleLogoSvg />
-              )}
-              <Text
-                style={[
-                  styles.googleText,
-                  { color: colors.mode === "DARK" ? "#09090B" : "#FFFFFF" },
-                ]}
-              >
-                {googleBusy ? "Conectando Google..." : "Continuar com Google"}
-              </Text>
-            </Pressable>
-
-            <View style={styles.dividerRow}>
-              <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
-              <Text style={[styles.dividerLabel, { color: colors.inkMuted }]}>
-                ou com e-mail
-              </Text>
-              <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
-            </View>
 
             <View style={styles.field}>
               <Text style={[styles.label, { color: colors.inkSecondary }]}>
@@ -273,6 +241,49 @@ export default function LoginScreen() {
                   <ArrowRight size={18} color={colors.onAccent} />
                 </>
               )}
+            </Pressable>
+
+            {slowHint ? (
+              <Text style={[styles.slowHintText, { color: colors.inkMuted }]}>
+                Iniciando servidor, aguarde alguns segundos...
+              </Text>
+            ) : null}
+
+            <View style={styles.dividerRow}>
+              <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+              <Text style={[styles.dividerLabel, { color: colors.inkMuted }]}>
+                ou
+              </Text>
+              <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+            </View>
+
+            <Pressable
+              onPress={handleGoogle}
+              disabled={disabled}
+              style={[
+                styles.googleBtn,
+                {
+                  backgroundColor: colors.mode === "DARK" ? "#FFFFFF" : "#09090B",
+                  opacity: disabled ? 0.6 : 1,
+                },
+              ]}
+            >
+              {googleBusy ? (
+                <ActivityIndicator
+                  size="small"
+                  color={colors.mode === "DARK" ? "#09090B" : "#FFFFFF"}
+                />
+              ) : (
+                <GoogleLogoSvg />
+              )}
+              <Text
+                style={[
+                  styles.googleText,
+                  { color: colors.mode === "DARK" ? "#09090B" : "#FFFFFF" },
+                ]}
+              >
+                {googleBusy ? "Conectando Google..." : "Continuar com Google"}
+              </Text>
             </Pressable>
           </View>
 
@@ -411,6 +422,11 @@ const styles = StyleSheet.create({
   primaryText: {
     fontSize: 15,
     fontWeight: "800",
+  },
+  slowHintText: {
+    fontSize: 12,
+    textAlign: "center",
+    fontWeight: "600",
   },
   footerRow: {
     flexDirection: "row",

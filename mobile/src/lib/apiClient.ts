@@ -159,6 +159,14 @@ async function fetchWithTimeout(
   }
 }
 
+export function warmUpBackend() {
+  void fetchWithTimeout(
+    `${API_BASE_URL}/api/v1/health`,
+    { method: "GET", headers: { Accept: "application/json" } },
+    90000
+  ).catch(() => undefined);
+}
+
 export async function refreshSessionToken(): Promise<AuthResponse | null> {
   if (refreshPromise) return refreshPromise;
   const startGen = sessionGeneration;

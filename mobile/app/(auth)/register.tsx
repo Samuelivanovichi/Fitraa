@@ -65,6 +65,7 @@ export default function RegisterScreen() {
   const [lgpdAccepted, setLgpdAccepted] = useState(false);
   const [lgpdModalOpen, setLgpdModalOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [slowHint, setSlowHint] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -92,6 +93,8 @@ export default function RegisterScreen() {
     }
 
     setBusy(true);
+    setSlowHint(false);
+    const slowTimer = setTimeout(() => setSlowHint(true), 4500);
     try {
       await register({
         fullName: fullName.trim(),
@@ -105,6 +108,8 @@ export default function RegisterScreen() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao criar conta.");
     } finally {
+      clearTimeout(slowTimer);
+      setSlowHint(false);
       setBusy(false);
     }
   };
@@ -336,6 +341,19 @@ export default function RegisterScreen() {
                 </>
               )}
             </Pressable>
+
+            {slowHint ? (
+              <Text
+                style={{
+                  color: colors.inkMuted,
+                  fontSize: 12,
+                  textAlign: "center",
+                  fontWeight: "600",
+                }}
+              >
+                Iniciando servidor, aguarde alguns segundos...
+              </Text>
+            ) : null}
 
             <View style={styles.dividerRow}>
               <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />

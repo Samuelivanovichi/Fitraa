@@ -17,6 +17,7 @@ import {
   getSessionGeneration,
   GOOGLE_WEB_CLIENT_ID,
   registerSessionInvalidatedHandler,
+  warmUpBackend,
 } from "../lib/apiClient";
 import { authApi, profileApi } from "../lib/endpoints";
 import type {
@@ -60,6 +61,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     ensureGoogleConfigured();
+    warmUpBackend();
     registerSessionInvalidatedHandler(() => {
       setUser(null);
     });

@@ -54,7 +54,9 @@
         }
       ],
       "@react-native-google-signin/google-signin",
-      "./plugins/withFitraaNative"
+      "./plugins/withFitraaNative",
+      "expo-asset",
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": true

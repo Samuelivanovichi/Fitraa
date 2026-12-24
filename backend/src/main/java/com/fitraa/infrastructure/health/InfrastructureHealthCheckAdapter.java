@@ -58,7 +58,12 @@ public class InfrastructureHealthCheckAdapter implements HealthCheckPort {
             }
             return ComponentHealth.down("Unexpected Redis ping response");
         } catch (Exception ex) {
-            log.warn("Redis health check failed: {}", ex.getMessage());
+            Throwable root = ex;
+            while (root.getCause() != null && root.getCause() != root) {
+                root = root.getCause();
+            }
+            log.warn("Redis health check failed: {} (root cause: {}: {})",
+                    ex.getMessage(), root.getClass().getSimpleName(), root.getMessage());
             return ComponentHealth.down("Redis unavailable");
         }
     }

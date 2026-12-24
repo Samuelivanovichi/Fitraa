@@ -83,6 +83,10 @@ management:
     health:
       show-details: never
 
+logging:
+  level:
+    org.apache.http.client.protocol.ResponseProcessCookies: ERROR
+
 springdoc:
   api-docs:
     enabled: ${FITRAA_SWAGGER_ENABLED:false}

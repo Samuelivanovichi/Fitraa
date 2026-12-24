@@ -1,0 +1,67 @@
+{
+  "expo": {
+    "name": "FITRAA",
+    "slug": "fitraa",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "scheme": "fitraa",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#08080A",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#08080A"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.fitraa.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "O FITRAA usa a camera para registrar fotos e stories dos seus treinos.",
+        "NSPhotoLibraryUsageDescription": "O FITRAA acessa sua galeria para escolher foto de perfil e fotos de treino."
+      }
+    },
+    "android": {
+      "package": "com.fitraa.app",
+      "versionCode": 4,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#08080A"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.VIBRATE",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.READ_MEDIA_IMAGES"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-sqlite",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Permita o acesso a camera para registrar stories e fotos de treino no FITRAA."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Permita o acesso a galeria para escolher sua foto de perfil e publicar fotos de treino.",
+          "cameraPermission": "Permita o acesso a camera para tirar fotos do seu treino."
+        }
+      ],
+      "@react-native-google-signin/google-signin",
+      "./plugins/withFitraaNative"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "apiUrl": "https://fitraa-backend-dzrg.onrender.com",
+      "googleWebClientId": "761733851958-3gbea1anmiojck7rq8eqqj6p76gh5tpp.apps.googleusercontent.com"
+    }
+  }
+}

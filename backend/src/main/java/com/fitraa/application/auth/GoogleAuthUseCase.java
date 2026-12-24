@@ -200,7 +200,16 @@ public class GoogleAuthUseCase {
             long expEpoch = node.path("exp").asLong(0L);
             String name = node.path("name").asText("");
 
-            if (!expectedClientId.equals(aud)) {
+            boolean audienceMatches = false;
+            if (expectedClientId != null && !expectedClientId.isBlank()) {
+                for (String candidate : expectedClientId.split(",")) {
+                    if (!candidate.isBlank() && candidate.trim().equals(aud)) {
+                        audienceMatches = true;
+                        break;
+                    }
+                }
+            }
+            if (!audienceMatches) {
                 throw new UnauthorizedException("Token Google inválido para este aplicativo.");
             }
             if (!"https://accounts.google.com".equals(iss) && !"accounts.google.com".equals(iss)) {

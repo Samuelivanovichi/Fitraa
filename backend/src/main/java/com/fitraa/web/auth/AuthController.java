@@ -38,6 +38,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private static final String BEARER_PREFIX = "Bearer ";
+    private static final String MOBILE_CLIENT_HEADER = "X-Fitraa-Client";
+    private static final String REFRESH_TOKEN_HEADER = "X-Refresh-Token";
 
     private final RegisterUserUseCase registerUserUseCase;
     private final LoginUserUseCase loginUserUseCase;
@@ -97,7 +99,7 @@ public class AuthController {
                 .header(HttpHeaders.SET_COOKIE, cookieFactory.create(session.rawRefreshToken()).toString())
                 .header(HttpHeaders.PRAGMA, "no-cache")
                 .cacheControl(CacheControl.noStore())
-                .body(AuthResponse.from(session));
+                .body(AuthResponse.from(session, isMobileClient(httpRequest)));
     }
 
     @PostMapping("/login")
@@ -117,7 +119,7 @@ public class AuthController {
                 .header(HttpHeaders.SET_COOKIE, cookieFactory.create(session.rawRefreshToken()).toString())
                 .header(HttpHeaders.PRAGMA, "no-cache")
                 .cacheControl(CacheControl.noStore())
-                .body(AuthResponse.from(session));
+                .body(AuthResponse.from(session, isMobileClient(httpRequest)));
     }
 
     @PostMapping("/google")
@@ -137,16 +139,16 @@ public class AuthController {
                 .header(HttpHeaders.SET_COOKIE, cookieFactory.create(session.rawRefreshToken()).toString())
                 .header(HttpHeaders.PRAGMA, "no-cache")
                 .cacheControl(CacheControl.noStore())
-                .body(AuthResponse.from(session));
+                .body(AuthResponse.from(session, isMobileClient(httpRequest)));
     }
 
     @PostMapping("/refresh")
-    @Operation(summary = "Rotaciona o Refresh Token do cookie HttpOnly e emite novo Access Token JWT")
+    @Operation(summary = "Rotaciona o Refresh Token do cookie HttpOnly ou header mobile e emite novo Access Token JWT")
     public ResponseEntity<AuthResponse> refresh(
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse
     ) {
-        String rawRefreshToken = extractRefreshCookie(httpRequest);
+        String rawRefreshToken = extractRefreshToken(httpRequest);
         try {
             AuthSessionResult session = refreshSessionUseCase.execute(new RefreshSessionUseCase.RefreshCommand(
                     rawRefreshToken,
@@ -158,7 +160,7 @@ public class AuthController {
                     .header(HttpHeaders.SET_COOKIE, cookieFactory.create(session.rawRefreshToken()).toString())
                     .header(HttpHeaders.PRAGMA, "no-cache")
                     .cacheControl(CacheControl.noStore())
-                    .body(AuthResponse.from(session));
+                    .body(AuthResponse.from(session, isMobileClient(httpRequest)));
         } catch (UnauthorizedException ex) {
             httpResponse.addHeader(HttpHeaders.SET_COOKIE, cookieFactory.clear().toString());
             throw ex;
@@ -168,7 +170,7 @@ public class AuthController {
     @PostMapping("/logout")
     @Operation(summary = "Revoga Refresh Token persistido, invalida Access Token no Redis e limpa o cookie")
     public ResponseEntity<Void> logout(HttpServletRequest httpRequest) {
-        String rawRefreshToken = extractRefreshCookie(httpRequest);
+        String rawRefreshToken = extractRefreshToken(httpRequest);
         String rawAccessToken = extractBearerToken(httpRequest);
 
         logoutUserUseCase.execute(new LogoutUserUseCase.LogoutCommand(rawRefreshToken, rawAccessToken));
@@ -235,6 +237,20 @@ public class AuthController {
                 .header(HttpHeaders.PRAGMA, "no-cache")
                 .cacheControl(CacheControl.noStore())
                 .body(new MessageResponse("Senha atualizada com sucesso. Faça login novamente."));
+    }
+
+    private boolean isMobileClient(HttpServletRequest request) {
+        String client = request.getHeader(MOBILE_CLIENT_HEADER);
+        return client != null && client.trim().equalsIgnoreCase("mobile");
+    }
+
+    private String extractRefreshToken(HttpServletRequest request) {
+        String cookieToken = extractRefreshCookie(request);
+        if (cookieToken != null && !cookieToken.isBlank()) {
+            return cookieToken;
+        }
+        String headerToken = request.getHeader(REFRESH_TOKEN_HEADER);
+        return (headerToken != null && !headerToken.isBlank()) ? headerToken.trim() : null;
     }
 
     private String extractRefreshCookie(HttpServletRequest request) {

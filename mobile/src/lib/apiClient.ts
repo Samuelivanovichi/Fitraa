@@ -1,0 +1,324 @@
+import Constants from "expo-constants";
+import * as SecureStore from "expo-secure-store";
+import type { AuthResponse, ProblemDetail } from "./types";
+import { clearAllCache, setCacheOwner } from "./sqliteCache";
+
+const extra = (Constants.expoConfig?.extra ?? {}) as {
+  apiUrl?: string;
+  googleWebClientId?: string;
+};
+
+export const API_BASE_URL = (
+  extra.apiUrl || "https://fitraa-backend-dzrg.onrender.com"
+).replace(/\/+$/, "");
+
+export const GOOGLE_WEB_CLIENT_ID = (
+  extra.googleWebClientId ||
+  "761733851958-3gbea1anmiojck7rq8eqqj6p76gh5tpp.apps.googleusercontent.com"
+).trim();
+
+const REFRESH_TOKEN_STORE_KEY = "fitraa_native_refresh_token_v1";
+
+let accessToken: string | null = null;
+let sessionGeneration = 0;
+let refreshPromise: Promise<AuthResponse | null> | null = null;
+let onSessionInvalidated: (() => void) | null = null;
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly detail: string;
+  readonly fieldErrors?: Record<string, string>;
+
+  constructor(
+    status: number,
+    message: string,
+    fieldErrors?: Record<string, string>
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = message;
+    this.fieldErrors = fieldErrors;
+  }
+}
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+export function getSessionGeneration(): number {
+  return sessionGeneration;
+}
+
+export function bumpSessionGeneration(): number {
+  sessionGeneration += 1;
+  return sessionGeneration;
+}
+
+export function registerSessionInvalidatedHandler(fn: (() => void) | null) {
+  onSessionInvalidated = fn;
+}
+
+export async function saveRefreshToken(token: string | null | undefined) {
+  try {
+    if (token && token.trim()) {
+      await SecureStore.setItemAsync(REFRESH_TOKEN_STORE_KEY, token.trim());
+    } else {
+      await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORE_KEY);
+    }
+  } catch {
+    /* ignore secure store failure */
+  }
+}
+
+export async function readRefreshToken(): Promise<string | null> {
+  try {
+    return await SecureStore.getItemAsync(REFRESH_TOKEN_STORE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export async function applySession(
+  session: AuthResponse | null,
+  options?: { bumpGeneration?: boolean }
+) {
+  if (options?.bumpGeneration !== false) {
+    sessionGeneration += 1;
+  }
+  accessToken = session?.accessToken ?? null;
+  if (session?.user?.id) {
+    setCacheOwner(session.user.id);
+  } else {
+    setCacheOwner(null);
+  }
+  if (session === null) {
+    await saveRefreshToken(null);
+    await clearAllCache();
+  } else if (session.refreshToken) {
+    await saveRefreshToken(session.refreshToken);
+  }
+}
+
+export function resolveMediaUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl || !rawUrl.trim()) return null;
+  const trimmed = rawUrl.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith("/api/")) return `${API_BASE_URL}${trimmed}`;
+  if (trimmed.startsWith("/media/")) {
+    return `${API_BASE_URL}/api/v1/media/${trimmed.slice("/media/".length)}`;
+  }
+  return `${API_BASE_URL}${trimmed.startsWith("/") ? "" : "/"}${trimmed}`;
+}
+
+export function resolveExerciseGifUrls(
+  externalId: string | null | undefined,
+  mediaUrl: string | null | undefined
+): string[] {
+  const urls: string[] = [];
+  if (externalId && externalId.trim()) {
+    urls.push(`https://static.exercisedb.dev/media/${externalId.trim()}.gif`);
+    urls.push(
+      `${API_BASE_URL}/api/v1/media/exercises/${encodeURIComponent(externalId.trim())}.gif`
+    );
+  }
+  const resolved = resolveMediaUrl(mediaUrl);
+  if (resolved && !urls.includes(resolved)) {
+    urls.push(resolved);
+  }
+  return urls;
+}
+
+function buildUrl(
+  path: string,
+  query?: Record<string, string | number | boolean | null | undefined>
+): string {
+  const base = `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+  if (!query) return base;
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v !== undefined && v !== null && String(v) !== "") {
+      params.append(k, String(v));
+    }
+  }
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 25000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function refreshSessionToken(): Promise<AuthResponse | null> {
+  if (refreshPromise) return refreshPromise;
+  const startGen = sessionGeneration;
+
+  refreshPromise = (async () => {
+    const storedRefresh = await readRefreshToken();
+    if (!storedRefresh) {
+      return null;
+    }
+    try {
+      const res = await fetchWithTimeout(
+        `${API_BASE_URL}/api/v1/auth/refresh`,
+        {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "X-Fitraa-Client": "mobile",
+            "X-Refresh-Token": storedRefresh,
+          },
+        },
+        30000
+      );
+
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          if (sessionGeneration === startGen) {
+            await applySession(null, { bumpGeneration: false });
+          }
+        }
+        return null;
+      }
+
+      const data = (await res.json()) as AuthResponse;
+      if (sessionGeneration !== startGen) {
+        return null;
+      }
+      await applySession(data, { bumpGeneration: false });
+      return data;
+    } catch {
+      return null;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+}
+
+export interface ApiRequestOptions {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  body?: unknown;
+  query?: Record<string, string | number | boolean | null | undefined>;
+  auth?: boolean;
+  retryOnUnauthorized?: boolean;
+  timeoutMs?: number;
+  extraHeaders?: Record<string, string>;
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: ApiRequestOptions = {}
+): Promise<T> {
+  const {
+    method = "GET",
+    body,
+    query,
+    auth = true,
+    retryOnUnauthorized = true,
+    timeoutMs = 25000,
+    extraHeaders,
+  } = options;
+
+  const url = buildUrl(path, query);
+  const isFormData = body instanceof FormData;
+
+  const buildHeaders = (token: string | null): Record<string, string> => {
+    const h: Record<string, string> = {
+      Accept: "application/json",
+      "X-Fitraa-Client": "mobile",
+      ...(extraHeaders ?? {}),
+    };
+    if (!isFormData && body !== undefined) {
+      h["Content-Type"] = "application/json";
+    }
+    if (auth && token) {
+      h.Authorization = `Bearer ${token}`;
+    }
+    return h;
+  };
+
+  const execute = async (token: string | null): Promise<Response> => {
+    const init: RequestInit = {
+      method,
+      headers: buildHeaders(token),
+      body:
+        body === undefined
+          ? undefined
+          : isFormData
+            ? body
+            : JSON.stringify(body),
+    };
+    try {
+      return await fetchWithTimeout(url, init, timeoutMs);
+    } catch (err) {
+      if (method === "GET") {
+        // Automatic single retry on GET for cold-start / flaky gym 4G
+        return fetchWithTimeout(url, init, Math.max(timeoutMs, 30000));
+      }
+      throw err;
+    }
+  };
+
+  let res: Response;
+  try {
+    res = await execute(accessToken);
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === "AbortError";
+    throw new ApiError(
+      0,
+      isAbort
+        ? "Servidor demorou para responder. Verifique sua conexao e tente novamente."
+        : "Sem conexao com o servidor. Tente novamente em instantes."
+    );
+  }
+
+  if (res.status === 401 && auth && retryOnUnauthorized) {
+    const refreshed = await refreshSessionToken();
+    if (refreshed?.accessToken) {
+      res = await execute(refreshed.accessToken);
+    } else {
+      await applySession(null);
+      onSessionInvalidated?.();
+      throw new ApiError(401, "Sua sessao expirou. Faca login novamente.");
+    }
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  const text = await res.text();
+  let json: unknown = null;
+  if (text) {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+  }
+
+  if (!res.ok) {
+    const pd = (json && typeof json === "object" ? json : {}) as ProblemDetail;
+    const msg =
+      pd.detail ||
+      pd.title ||
+      (res.status >= 500
+        ? "Servidor temporariamente indisponivel. Tente novamente."
+        : "Nao foi possivel concluir a solicitacao.");
+    throw new ApiError(res.status, msg, pd.errors);
+  }
+
+  return json as T;
+}

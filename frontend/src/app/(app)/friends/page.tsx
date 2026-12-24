@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   Camera,
   Check,
+  Copy,
   Crown,
   Dumbbell,
   Flame,
@@ -26,6 +27,7 @@ import { ModalPortal } from "@/components/ModalPortal";
 import { normalizeMediaUrl } from "@/components/ExerciseMedia";
 import { socialApi } from "@/lib/api/endpoints";
 import type {
+  FriendProfileView,
   FriendSummaryView,
   JointInviteView,
   JointWorkoutMode,
@@ -125,6 +127,12 @@ export default function FriendsPage() {
   const [searchResults, setSearchResults] = useState<UserSearchResultView[]>([]);
   const [searching, setSearching] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  // Friend profile modal
+  const [friendProfile, setFriendProfile] = useState<FriendProfileView | null>(null);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   // Confirm remove friend modal (zero native window.confirm!)
   const [confirmRemove, setConfirmRemove] = useState<FriendSummaryView | null>(null);
@@ -178,6 +186,56 @@ export default function FriendsPage() {
     setTimeout(() => setBanner((cur) => (cur === msg ? null : cur)), 4000);
   };
 
+  const copyMyFriendCode = async () => {
+    const code = overview?.myFriendCode;
+    if (!code) return;
+    let ok = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(code);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = code;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        ta.remove();
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      triggerHaptic(12);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2000);
+    }
+  };
+
+  const openFriendProfile = async (friendUserId: string) => {
+    setProfileModalOpen(true);
+    setLoadingProfile(true);
+    setFriendProfile(null);
+    setError(null);
+    try {
+      const data = await socialApi.getFriendProfile(friendUserId);
+      setFriendProfile(data);
+    } catch (err) {
+      setProfileModalOpen(false);
+      setError(err);
+    } finally {
+      setLoadingProfile(false);
+    }
+  };
+
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchQuery.trim();
@@ -187,10 +245,32 @@ export default function FriendsPage() {
     try {
       const res = await socialApi.searchUsers(q);
       setSearchResults(res);
+      if (res.length === 0) {
+        showToast("Nenhum atleta encontrado com esse nome ou código.");
+      }
     } catch (err) {
       setError(err);
     } finally {
       setSearching(false);
+    }
+  };
+
+  const handleAddByCodeDirectly = async () => {
+    const code = searchQuery.trim();
+    if (code.length < 4) return;
+    setBusyId("by-code");
+    setError(null);
+    try {
+      await socialApi.sendFriendRequest({ friendCode: code });
+      triggerHaptic(15);
+      showToast("Convite enviado pelo código de amizade!");
+      setSearchQuery("");
+      setSearchResults([]);
+      await loadOverview();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -483,7 +563,11 @@ export default function FriendsPage() {
                 className="overflow-hidden rounded-3xl border border-hairline bg-surface shadow-sm"
               >
                 <div className="flex items-center justify-between gap-2 px-4 py-3">
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void openFriendProfile(post.userId)}
+                    className="flex min-w-0 items-center gap-2.5 text-left"
+                  >
                     <AvatarCircle
                       name={post.authorName}
                       avatarUrl={post.authorAvatarUrl}
@@ -497,7 +581,7 @@ export default function FriendsPage() {
                         {post.workoutTitle || "Treino do Dia"} · {formatRelativeTime(post.createdAt)}
                       </p>
                     </div>
-                  </div>
+                  </button>
                   <div className="flex items-center gap-2">
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#F97316]/15 px-2.5 py-1 text-[11px] font-bold text-[#F97316]">
                       <Flame className="h-3 w-3 fill-current" />
@@ -589,25 +673,71 @@ export default function FriendsPage() {
       {/* TAB 2: AMIGOS */}
       {tab === "FRIENDS" && (
         <section className="space-y-4">
-          {/* Search box */}
-          <form onSubmit={handleSearch} className="flex gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar amigo por nome ou e-mail..."
-                className="editorial-input min-h-[44px] pl-10 text-xs"
-              />
+          {/* My Friend Code Card */}
+          {overview?.myFriendCode && (
+            <div className="flex items-center justify-between gap-3 rounded-3xl border border-accent-border bg-accent-soft/40 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-ink-secondary">
+                  Seu código de amizade
+                </p>
+                <p className="mt-0.5 select-all font-mono text-base font-extrabold tracking-wider text-accent">
+                  {overview.myFriendCode}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void copyMyFriendCode()}
+                className="btn-secondary min-h-[38px] shrink-0 rounded-2xl px-3.5 text-xs"
+              >
+                {copiedCode ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#22C55E]" />
+                    <span>Copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5 text-accent" />
+                    <span>Copiar</span>
+                  </>
+                )}
+              </button>
             </div>
-            <button
-              type="submit"
-              disabled={searching || searchQuery.trim().length < 2}
-              className="btn-primary min-h-[44px] rounded-2xl px-4 text-xs"
-            >
-              {searching ? "..." : "Buscar"}
-            </button>
+          )}
+
+          {/* Search box (Name or Friend Code ONLY) */}
+          <form onSubmit={handleSearch} className="space-y-2">
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Nome ou código (ex: FIT-A7K9M2)..."
+                  className="editorial-input min-h-[44px] pl-10 text-xs"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={searching || searchQuery.trim().length < 2}
+                className="btn-primary min-h-[44px] rounded-2xl px-4 text-xs"
+              >
+                {searching ? "..." : "Buscar"}
+              </button>
+            </div>
+            {/^(fit-?)?[a-z0-9]{6}$/i.test(searchQuery.trim()) && (
+              <button
+                type="button"
+                disabled={busyId === "by-code"}
+                onClick={() => void handleAddByCodeDirectly()}
+                className="btn-secondary min-h-[38px] w-full rounded-2xl text-xs"
+              >
+                <UserPlus className="h-3.5 w-3.5 text-accent" />
+                <span>
+                  Adicionar direto pelo código {searchQuery.trim().toUpperCase()}
+                </span>
+              </button>
+            )}
           </form>
 
           {/* Search results */}
@@ -634,14 +764,18 @@ export default function FriendsPage() {
                     <AvatarCircle name={u.fullName} avatarUrl={u.avatarUrl} size="sm" />
                     <div className="min-w-0">
                       <p className="truncate text-sm font-bold text-ink">{u.fullName}</p>
-                      <p className="truncate text-[11px] text-ink-muted">{u.maskedEmail}</p>
+                      <p className="truncate font-mono text-[11px] text-ink-muted">{u.friendCode}</p>
                     </div>
                   </div>
                   {u.relationshipStatus === "FRIENDS" ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#22C55E]/15 px-2.5 py-1 text-[11px] font-bold text-[#22C55E]">
+                    <button
+                      type="button"
+                      onClick={() => void openFriendProfile(u.userId)}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#22C55E]/15 px-2.5 py-1 text-[11px] font-bold text-[#22C55E]"
+                    >
                       <UserCheck className="h-3.5 w-3.5" />
-                      Amigo
-                    </span>
+                      Ver perfil
+                    </button>
                   ) : u.relationshipStatus === "PENDING_SENT" ? (
                     <span className="rounded-full border border-hairline bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink-muted">
                       Enviado
@@ -718,7 +852,11 @@ export default function FriendsPage() {
                   className="rounded-3xl border border-hairline bg-surface p-3.5 space-y-3"
                 >
                   <div className="flex items-center justify-between gap-2.5">
-                    <div className="flex min-w-0 items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void openFriendProfile(friend.userId)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    >
                       <AvatarCircle
                         name={friend.fullName}
                         avatarUrl={friend.avatarUrl}
@@ -748,7 +886,7 @@ export default function FriendsPage() {
                           </span>
                         </div>
                       </div>
-                    </div>
+                    </button>
 
                     <button
                       type="button"
@@ -760,18 +898,27 @@ export default function FriendsPage() {
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInviteTarget(friend);
-                      setInviteMode("SENDER_WORKOUT");
-                      setInviteNote("");
-                    }}
-                    className="btn-secondary min-h-[38px] w-full rounded-2xl text-xs"
-                  >
-                    <Dumbbell className="h-3.5 w-3.5 text-accent" />
-                    <span>Convidar para treinar hoje</span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void openFriendProfile(friend.userId)}
+                      className="btn-secondary min-h-[38px] rounded-2xl text-xs"
+                    >
+                      <span>Ver perfil</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInviteTarget(friend);
+                        setInviteMode("SENDER_WORKOUT");
+                        setInviteNote("");
+                      }}
+                      className="btn-secondary min-h-[38px] rounded-2xl text-xs"
+                    >
+                      <Dumbbell className="h-3.5 w-3.5 text-accent" />
+                      <span>Treinar junto</span>
+                    </button>
+                  </div>
                 </div>
               ))
             ) : (
@@ -779,7 +926,7 @@ export default function FriendsPage() {
                 <Users className="mx-auto h-9 w-9 text-ink-muted" />
                 <p className="text-sm font-bold text-ink">Nenhum amigo adicionado ainda</p>
                 <p className="text-xs text-ink-muted">
-                  Busque seus amigos pelo nome ou e-mail cadastrado acima para comparar sequências, treinar juntos e disputar evolução!
+                  Busque seus amigos pelo nome ou código de amizade acima para ver o perfil deles, comparar sequências, treinar juntos e disputar evolução!
                 </p>
               </div>
             )}
@@ -929,12 +1076,14 @@ export default function FriendsPage() {
 
             <div className="space-y-2">
               {overview?.leaderboard.map((entry) => (
-                <div
+                <button
                   key={entry.userId}
-                  className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5 ${
+                  type="button"
+                  onClick={() => void openFriendProfile(entry.userId)}
+                  className={`flex w-full items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5 text-left transition-colors ${
                     entry.isMe
                       ? "border-accent/50 bg-accent-soft/40"
-                      : "border-hairline bg-canvas"
+                      : "border-hairline bg-canvas hover:border-hairline-strong"
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -971,7 +1120,7 @@ export default function FriendsPage() {
                       </p>
                     )}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -1318,6 +1467,200 @@ export default function FriendsPage() {
                     );
                   })}
                 </div>
+              </div>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
+
+      {/* MODAL: Perfil do Amigo */}
+      {profileModalOpen && (
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
+            onClick={() => setProfileModalOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="animate-sheet-up sm:animate-modal-in flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] border border-hairline-strong bg-surface shadow-2xl sm:rounded-3xl"
+            >
+              <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
+                <div className="h-1 w-10 rounded-full bg-hairline-strong" />
+              </div>
+
+              <div className="flex items-center justify-between border-b border-hairline px-5 py-3.5">
+                <h3 className="text-base font-bold text-ink">Perfil do atleta</h3>
+                <button
+                  type="button"
+                  onClick={() => setProfileModalOpen(false)}
+                  className="rounded-full p-1 text-ink-muted hover:bg-elevated hover:text-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-4 overflow-y-auto p-5">
+                {loadingProfile || !friendProfile ? (
+                  <div className="flex flex-col items-center gap-3 py-12 text-center">
+                    <div className="h-6 w-6 animate-spin rounded-full border-2 border-hairline border-t-accent" />
+                    <p className="text-xs text-ink-muted">Carregando perfil...</p>
+                  </div>
+                ) : (
+                  <>
+                    {/* Header identity */}
+                    <div className="flex items-center gap-3.5">
+                      <AvatarCircle
+                        name={friendProfile.fullName}
+                        avatarUrl={friendProfile.avatarUrl}
+                        size="lg"
+                        ring={friendProfile.trainedToday}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <h4 className="truncate text-lg font-extrabold text-ink">
+                            {friendProfile.fullName}
+                          </h4>
+                          {friendProfile.trainedToday && (
+                            <span className="shrink-0 rounded-full bg-[#22C55E]/15 px-2 py-0.5 text-[10px] font-bold text-[#22C55E]">
+                              Treinou hoje ✓
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-mono text-xs font-bold text-accent">
+                          {friendProfile.friendCode}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-ink-muted">
+                          No FITRAA desde{" "}
+                          {new Date(friendProfile.memberSince).toLocaleDateString("pt-BR", {
+                            month: "short",
+                            year: "numeric",
+                          })}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Active routine pill */}
+                    {friendProfile.activeSplitName && (
+                      <div className="rounded-2xl border border-hairline bg-canvas px-3.5 py-2.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                          Rotina atual
+                        </p>
+                        <p className="mt-0.5 text-sm font-bold text-ink">
+                          {friendProfile.activeSplitName}
+                          {friendProfile.daysPerWeek ? ` · ${friendProfile.daysPerWeek}x/sem` : ""}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* 4 KPI tiles */}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="rounded-2xl border border-hairline bg-canvas p-3">
+                        <p className="text-[11px] text-ink-muted">Sequência atual</p>
+                        <p className="mt-0.5 text-lg font-extrabold text-ink">
+                          🔥 {friendProfile.streakDays}d
+                        </p>
+                        <p className="text-[10px] text-ink-muted">
+                          recorde {friendProfile.longestStreakDays}d
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-hairline bg-canvas p-3">
+                        <p className="text-[11px] text-ink-muted">Sequência juntos</p>
+                        <p className="mt-0.5 text-lg font-extrabold text-accent">
+                          🤝 {friendProfile.sharedStreakDays}d
+                        </p>
+                        <p className="text-[10px] text-ink-muted">
+                          {friendProfile.totalWorkoutsCompleted} treinos totais
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-hairline bg-canvas p-3">
+                        <p className="text-[11px] text-ink-muted">Últimos 28 dias</p>
+                        <p className="mt-0.5 text-lg font-extrabold text-ink">
+                          {friendProfile.completedWorkouts28d} treinos
+                        </p>
+                        <p className="text-[10px] text-ink-muted">
+                          {friendProfile.totalSets28d} séries
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-hairline bg-canvas p-3">
+                        <p className="text-[11px] text-ink-muted">Volume 28d</p>
+                        <p className="mt-0.5 font-mono text-base font-extrabold text-ink">
+                          {Math.round(friendProfile.totalVolume28dKg).toLocaleString("pt-BR")} kg
+                        </p>
+                        <p className="text-[10px] text-ink-muted">carga × reps</p>
+                      </div>
+                    </div>
+
+                    {/* Top exercises */}
+                    {friendProfile.topExercises.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-bold text-ink">Melhores marcas</p>
+                        <div className="space-y-1.5">
+                          {friendProfile.topExercises.map((ex) => (
+                            <div
+                              key={ex.exerciseId}
+                              className="flex items-center justify-between gap-2 rounded-2xl bg-canvas px-3 py-2 text-xs"
+                            >
+                              <span className="truncate font-semibold text-ink">
+                                {ex.exerciseName}
+                              </span>
+                              <span className="shrink-0 font-mono font-bold text-accent">
+                                {ex.bestWeightKg} kg × {ex.repsAtBest}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Recent workout photos */}
+                    {friendProfile.recentPosts.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-bold text-ink">Fotos de treino</p>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {friendProfile.recentPosts.slice(0, 6).map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setProfileModalOpen(false);
+                                setActiveStory(p);
+                              }}
+                              className="aspect-square overflow-hidden rounded-xl bg-black"
+                            >
+                              <img
+                                src={normalizeMediaUrl(p.mediaUrl) ?? p.mediaUrl}
+                                alt={p.workoutTitle || "Foto"}
+                                className="h-full w-full object-cover"
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Quick invite CTA if it's a friend */}
+                    {overview?.friends.find((f) => f.userId === friendProfile.userId) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const matched = overview.friends.find(
+                            (f) => f.userId === friendProfile.userId
+                          );
+                          if (matched) {
+                            setProfileModalOpen(false);
+                            setInviteTarget(matched);
+                            setInviteMode("SENDER_WORKOUT");
+                            setInviteNote("");
+                          }
+                        }}
+                        className="btn-primary min-h-[44px] w-full rounded-2xl text-xs"
+                      >
+                        <Dumbbell className="h-4 w-4" />
+                        <span>Convidar para treinar hoje</span>
+                      </button>
+                    )}
+                  </>
+                )}
               </div>
             </div>
           </div>

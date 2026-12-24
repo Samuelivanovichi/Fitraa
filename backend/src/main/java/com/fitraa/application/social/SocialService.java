@@ -229,6 +229,8 @@ public class SocialService {
         }
 
         MemberStats myStats = statsByUser.getOrDefault(meId, MemberStats.empty());
+        UserJpaEntity meEntity = usersById.get(meId);
+        String myFriendCode = ensureFriendCode(meEntity);
 
         List<FriendSummaryView> friendViews = accepted.stream()
                 .map(f -> {
@@ -239,6 +241,7 @@ public class SocialService {
                             f.getId(),
                             fid,
                             u != null ? u.getFullName() : "Atleta",
+                            ensureFriendCode(u),
                             resolveAvatar(u),
                             st.streakDays(),
                             f.getSharedStreakDays(),
@@ -341,6 +344,7 @@ public class SocialService {
         List<ExerciseDuelView> duels = buildExerciseDuels(meId, circleIds, usersById, setsByUser, logDateByUserAndLogId, since60);
 
         return new SocialOverviewView(
+                myFriendCode,
                 myStats.streakDays(),
                 myStats.trainedToday(),
                 friendViews,
@@ -351,6 +355,150 @@ public class SocialService {
                 feedPosts,
                 leaderboard,
                 duels
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public FriendProfileView getFriendProfile(UUID meId, UUID friendUserId) {
+        if (friendUserId == null) {
+            throw new BadRequestException("invalid-friend", "Amigo inválido.");
+        }
+        boolean isSelf = meId.equals(friendUserId);
+        FriendshipJpaEntity friendship = null;
+        if (!isSelf) {
+            friendship = friendshipRepository.findBetween(meId, friendUserId)
+                    .filter(f -> "ACCEPTED".equals(f.getStatus()))
+                    .orElseThrow(() -> new ForbiddenOperationException("Você só pode ver o perfil de amigos confirmados."));
+        }
+
+        UserJpaEntity friend = userJpaRepository.findById(friendUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Perfil não encontrado."));
+
+        LocalDate today = LocalDate.now();
+        Instant now = Instant.now();
+        LocalDate since28 = today.minusDays(27);
+
+        List<TrainingLog> allLogs = trainingLogRepository.findByUserIdAndDateRange(friendUserId, today.minusYears(3), today);
+        StreakResult streak = UserProgressService.calculateStreaks(allLogs, today);
+
+        boolean trainedToday = false;
+        LocalDate lastTrained = null;
+        int totalCompleted = 0;
+        int completed28 = 0;
+        Map<UUID, LocalDate> logDates = new HashMap<>();
+
+        for (TrainingLog log : allLogs) {
+            logDates.put(log.getId(), log.getScheduledDate());
+            if (log.getStatus() == TrainingLogStatus.COMPLETED) {
+                totalCompleted++;
+                if (log.getScheduledDate().equals(today)) {
+                    trainedToday = true;
+                }
+                if (lastTrained == null || log.getScheduledDate().isAfter(lastTrained)) {
+                    lastTrained = log.getScheduledDate();
+                }
+                if (!log.getScheduledDate().isBefore(since28)) {
+                    completed28++;
+                }
+            }
+        }
+
+        List<WorkoutSetLog> allSets = workoutSetLogRepository.findAllByUserIdOrdered(friendUserId);
+        BigDecimal volume28 = BigDecimal.ZERO;
+        int sets28 = 0;
+        Map<UUID, DuelPerformance> bestByExercise = new HashMap<>();
+
+        for (WorkoutSetLog s : allSets) {
+            LocalDate d = logDates.get(s.getTrainingLogId());
+            if (d != null && !d.isBefore(since28)) {
+                sets28++;
+                if (s.getWeightUsed() != null && s.getRepsCompleted() != null && s.getRepsCompleted() > 0) {
+                    volume28 = volume28.add(s.getWeightUsed().multiply(BigDecimal.valueOf(s.getRepsCompleted())));
+                }
+            }
+            if (s.getWeightUsed() != null && s.getWeightUsed().compareTo(BigDecimal.ZERO) > 0
+                    && s.getRepsCompleted() != null && s.getRepsCompleted() > 0) {
+                BigDecimal e1rm = UserProgressService.calculateEstimated1Rm(s.getWeightUsed(), s.getRepsCompleted());
+                if (e1rm == null) e1rm = s.getWeightUsed();
+                DuelPerformance prev = bestByExercise.get(s.getExerciseId());
+                if (prev == null || e1rm.compareTo(prev.estimated1Rm()) > 0) {
+                    bestByExercise.put(
+                            s.getExerciseId(),
+                            new DuelPerformance(
+                                    s.getWeightUsed().setScale(1, RoundingMode.HALF_UP),
+                                    s.getRepsCompleted(),
+                                    e1rm.setScale(1, RoundingMode.HALF_UP)
+                            )
+                    );
+                }
+            }
+        }
+
+        List<Map.Entry<UUID, DuelPerformance>> topEntries = bestByExercise.entrySet().stream()
+                .sorted((a, b) -> b.getValue().estimated1Rm().compareTo(a.getValue().estimated1Rm()))
+                .limit(5)
+                .toList();
+        Set<UUID> topExIds = topEntries.stream().map(Map.Entry::getKey).collect(Collectors.toSet());
+        Map<UUID, Exercise> exMap = topExIds.isEmpty()
+                ? Map.of()
+                : exerciseRepository.findAllById(topExIds).stream()
+                        .collect(Collectors.toMap(Exercise::getId, Function.identity()));
+
+        List<FriendTopExerciseView> topExercises = new ArrayList<>();
+        for (Map.Entry<UUID, DuelPerformance> entry : topEntries) {
+            Exercise ex = exMap.get(entry.getKey());
+            if (ex == null) continue;
+            DuelPerformance p = entry.getValue();
+            topExercises.add(new FriendTopExerciseView(
+                    ex.getId(),
+                    ex.getNamePt() != null && !ex.getNamePt().isBlank() ? ex.getNamePt() : ex.getNameEn(),
+                    ex.getTargetMuscle(),
+                    p.bestWeightKg(),
+                    p.repsAtBest(),
+                    p.estimated1Rm()
+            ));
+        }
+
+        Optional<WorkoutSplit> activeSplitOpt = splitRepository.findActiveByUserId(friendUserId);
+        String activeSplitName = activeSplitOpt.map(WorkoutSplit::getName).orElse(null);
+        String activeSplitType = activeSplitOpt.map(s -> s.getSplitType() != null ? s.getSplitType().name() : null).orElse(null);
+        Integer daysPerWeek = activeSplitOpt.map(WorkoutSplit::getDaysPerWeek).orElse(null);
+
+        List<WorkoutPostJpaEntity> friendPosts = new ArrayList<>();
+        friendPosts.addAll(postRepository.findActiveStories(List.of(friendUserId), now));
+        friendPosts.addAll(postRepository.findFeedPosts(List.of(friendUserId)).stream().limit(12).toList());
+        List<UUID> postIds = friendPosts.stream().map(WorkoutPostJpaEntity::getId).toList();
+        Map<UUID, List<WorkoutPostReactionJpaEntity>> reactionsByPost = postIds.isEmpty()
+                ? Map.of()
+                : reactionRepository.findByPostIdIn(postIds).stream()
+                        .collect(Collectors.groupingBy(WorkoutPostReactionJpaEntity::getPostId));
+
+        List<WorkoutPostView> recentPosts = friendPosts.stream()
+                .map(p -> toPostView(p, friend, reactionsByPost.getOrDefault(p.getId(), List.of()), meId))
+                .toList();
+
+        return new FriendProfileView(
+                friend.getId(),
+                friend.getFullName(),
+                ensureFriendCode(friend),
+                resolveAvatar(friend),
+                friend.getCreatedAt(),
+                friend.getFitnessLevel() != null ? friend.getFitnessLevel().name() : null,
+                friend.getPrimaryGoal() != null ? friend.getPrimaryGoal().name() : null,
+                activeSplitName,
+                activeSplitType,
+                daysPerWeek,
+                streak.currentStreakDays(),
+                streak.longestStreakDays(),
+                friendship != null ? friendship.getSharedStreakDays() : 0,
+                trainedToday,
+                lastTrained,
+                totalCompleted,
+                completed28,
+                volume28.setScale(1, RoundingMode.HALF_UP),
+                sets28,
+                topExercises,
+                recentPosts
         );
     }
 
@@ -387,7 +535,7 @@ public class SocialService {
             return new UserSearchResultView(
                     u.getId(),
                     u.getFullName(),
-                    maskEmail(u.getEmail()),
+                    ensureFriendCode(u),
                     resolveAvatar(u),
                     relStatus,
                     friendshipId
@@ -396,16 +544,17 @@ public class SocialService {
     }
 
     @Transactional
-    public FriendRequestView sendFriendRequest(UUID meId, UUID targetUserId, String rawEmail) {
+    public FriendRequestView sendFriendRequest(UUID meId, UUID targetUserId, String rawFriendCode) {
         UserJpaEntity target = null;
         if (targetUserId != null) {
             target = userJpaRepository.findById(targetUserId)
                     .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado."));
-        } else if (rawEmail != null && !rawEmail.isBlank()) {
-            target = userJpaRepository.findByEmail(rawEmail.trim().toLowerCase())
-                    .orElseThrow(() -> new ResourceNotFoundException("Nenhuma conta cadastrada encontrada com este e-mail."));
+        } else if (rawFriendCode != null && !rawFriendCode.isBlank()) {
+            String normalizedCode = normalizeFriendCode(rawFriendCode);
+            target = userJpaRepository.findByFriendCodeIgnoreCase(normalizedCode)
+                    .orElseThrow(() -> new ResourceNotFoundException("Nenhum atleta encontrado com o código " + normalizedCode + "."));
         } else {
-            throw new BadRequestException("missing-friend-target", "Informe o usuário ou e-mail do amigo.");
+            throw new BadRequestException("missing-friend-target", "Informe o nome na busca ou o código de amizade.");
         }
 
         if (target.getId().equals(meId)) {
@@ -1131,12 +1280,23 @@ public class SocialService {
         return fullName.trim().split("\\s+")[0];
     }
 
-    private static String maskEmail(String email) {
-        if (email == null || !email.contains("@")) return "";
-        String[] parts = email.split("@", 2);
-        String local = parts[0];
-        String visible = local.length() <= 2 ? local.substring(0, 1) : local.substring(0, 2);
-        return visible + "***@" + parts[1];
+    private static String ensureFriendCode(UserJpaEntity u) {
+        if (u == null) return "FIT-000000";
+        if (u.getFriendCode() != null && !u.getFriendCode().isBlank()) {
+            return u.getFriendCode().trim().toUpperCase();
+        }
+        return "FIT-" + u.getId().toString().replace("-", "").substring(0, 6).toUpperCase();
+    }
+
+    private static String normalizeFriendCode(String raw) {
+        String cleaned = raw.trim().toUpperCase().replaceAll("[^A-Z0-9-]", "");
+        if (cleaned.startsWith("FIT-")) {
+            return cleaned;
+        }
+        if (cleaned.startsWith("FIT") && cleaned.length() == 9) {
+            return "FIT-" + cleaned.substring(3);
+        }
+        return "FIT-" + cleaned;
     }
 
     private record MemberStats(
@@ -1161,6 +1321,7 @@ public class SocialService {
     // -------------------------------------------------------------------------
 
     public record SocialOverviewView(
+            String myFriendCode,
             int myStreakDays,
             boolean myTrainedToday,
             List<FriendSummaryView> friends,
@@ -1178,6 +1339,7 @@ public class SocialService {
             UUID friendshipId,
             UUID userId,
             String fullName,
+            String friendCode,
             String avatarUrl,
             int streakDays,
             int sharedStreakDays,
@@ -1199,10 +1361,45 @@ public class SocialService {
     public record UserSearchResultView(
             UUID userId,
             String fullName,
-            String maskedEmail,
+            String friendCode,
             String avatarUrl,
             String relationshipStatus,
             UUID friendshipId
+    ) {
+    }
+
+    public record FriendTopExerciseView(
+            UUID exerciseId,
+            String exerciseName,
+            String targetMuscle,
+            BigDecimal bestWeightKg,
+            int repsAtBest,
+            BigDecimal estimated1RmKg
+    ) {
+    }
+
+    public record FriendProfileView(
+            UUID userId,
+            String fullName,
+            String friendCode,
+            String avatarUrl,
+            Instant memberSince,
+            String fitnessLevel,
+            String primaryGoal,
+            String activeSplitName,
+            String activeSplitType,
+            Integer daysPerWeek,
+            int streakDays,
+            int longestStreakDays,
+            int sharedStreakDays,
+            boolean trainedToday,
+            LocalDate lastTrainedDate,
+            int totalWorkoutsCompleted,
+            int completedWorkouts28d,
+            BigDecimal totalVolume28dKg,
+            int totalSets28d,
+            List<FriendTopExerciseView> topExercises,
+            List<WorkoutPostView> recentPosts
     ) {
     }
 

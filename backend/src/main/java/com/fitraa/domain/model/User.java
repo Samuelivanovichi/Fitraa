@@ -43,6 +43,7 @@ public class User {
     private Instant lgpdConsentAcceptedAt;
     private String lgpdConsentVersion;
     private Instant healthDataConsentAcceptedAt;
+    private String friendCode;
     private final Instant createdAt;
     private Instant updatedAt;
 
@@ -768,6 +769,14 @@ public class User {
         this.lgpdConsentAcceptedAt = lgpdConsentAcceptedAt;
         this.lgpdConsentVersion = lgpdConsentVersion;
         this.healthDataConsentAcceptedAt = healthDataConsentAcceptedAt;
+    }
+
+    public void restoreFriendCode(String friendCode) {
+        this.friendCode = (friendCode != null && !friendCode.isBlank()) ? friendCode.trim().toUpperCase() : null;
+    }
+
+    public String getFriendCode() {
+        return friendCode;
     }
 
     public void updatePrivacyConsent(

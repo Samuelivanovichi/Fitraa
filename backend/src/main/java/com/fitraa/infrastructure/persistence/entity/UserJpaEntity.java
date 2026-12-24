@@ -155,6 +155,9 @@ public class UserJpaEntity {
     @Column(name = "health_data_consent_accepted_at")
     private Instant healthDataConsentAcceptedAt;
 
+    @Column(name = "friend_code", unique = true, length = 16)
+    private String friendCode;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

@@ -1189,6 +1189,7 @@ export interface FriendSummaryView {
   friendshipId: string;
   userId: string;
   fullName: string;
+  friendCode: string;
   avatarUrl: string | null;
   streakDays: number;
   sharedStreakDays: number;
@@ -1208,10 +1209,43 @@ export interface FriendRequestView {
 export interface UserSearchResultView {
   userId: string;
   fullName: string;
-  maskedEmail: string;
+  friendCode: string;
   avatarUrl: string | null;
   relationshipStatus: "NONE" | "PENDING_SENT" | "PENDING_RECEIVED" | "FRIENDS";
   friendshipId: string | null;
+}
+
+export interface FriendTopExerciseView {
+  exerciseId: string;
+  exerciseName: string;
+  targetMuscle: string;
+  bestWeightKg: number;
+  repsAtBest: number;
+  estimated1RmKg: number;
+}
+
+export interface FriendProfileView {
+  userId: string;
+  fullName: string;
+  friendCode: string;
+  avatarUrl: string | null;
+  memberSince: string;
+  fitnessLevel: string | null;
+  primaryGoal: string | null;
+  activeSplitName: string | null;
+  activeSplitType: string | null;
+  daysPerWeek: number | null;
+  streakDays: number;
+  longestStreakDays: number;
+  sharedStreakDays: number;
+  trainedToday: boolean;
+  lastTrainedDate: string | null;
+  totalWorkoutsCompleted: number;
+  completedWorkouts28d: number;
+  totalVolume28dKg: number;
+  totalSets28d: number;
+  topExercises: FriendTopExerciseView[];
+  recentPosts: WorkoutPostView[];
 }
 
 export interface JointInviteView {
@@ -1280,6 +1314,7 @@ export interface ExerciseDuelView {
 }
 
 export interface SocialOverviewView {
+  myFriendCode: string;
   myStreakDays: number;
   myTrainedToday: boolean;
   friends: FriendSummaryView[];

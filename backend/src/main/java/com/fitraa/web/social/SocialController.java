@@ -1,6 +1,7 @@
 package com.fitraa.web.social;
 
 import com.fitraa.application.social.SocialService;
+import com.fitraa.application.social.SocialService.FriendProfileView;
 import com.fitraa.application.social.SocialService.FriendRequestView;
 import com.fitraa.application.social.SocialService.JointInviteView;
 import com.fitraa.application.social.SocialService.SocialOverviewView;
@@ -52,7 +53,7 @@ public class SocialController {
     }
 
     @GetMapping("/search")
-    @Operation(summary = "Busca usuários cadastrados por nome ou e-mail para adicionar como amigo")
+    @Operation(summary = "Busca atletas cadastrados por nome ou código de amizade")
     public ResponseEntity<List<UserSearchResultView>> searchUsers(
             @AuthenticationPrincipal AuthenticatedUser currentUser,
             @RequestParam("q") String query
@@ -60,13 +61,22 @@ public class SocialController {
         return ResponseEntity.ok(socialService.searchUsers(currentUser.userId(), query));
     }
 
+    @GetMapping("/friends/{friendUserId}/profile")
+    @Operation(summary = "Carrega o perfil fitness de um amigo confirmado (sem dados privados/e-mail)")
+    public ResponseEntity<FriendProfileView> getFriendProfile(
+            @AuthenticationPrincipal AuthenticatedUser currentUser,
+            @PathVariable UUID friendUserId
+    ) {
+        return ResponseEntity.ok(socialService.getFriendProfile(currentUser.userId(), friendUserId));
+    }
+
     @PostMapping("/friends/request")
-    @Operation(summary = "Envia um convite de amizade por ID de usuário ou e-mail")
+    @Operation(summary = "Envia um convite de amizade por ID de usuário ou código de amizade")
     public ResponseEntity<FriendRequestView> sendFriendRequest(
             @AuthenticationPrincipal AuthenticatedUser currentUser,
             @Valid @RequestBody FriendRequestBody body
     ) {
-        FriendRequestView view = socialService.sendFriendRequest(currentUser.userId(), body.targetUserId(), body.email());
+        FriendRequestView view = socialService.sendFriendRequest(currentUser.userId(), body.targetUserId(), body.friendCode());
         return ResponseEntity.status(HttpStatus.CREATED).body(view);
     }
 
@@ -150,7 +160,7 @@ public class SocialController {
 
     public record FriendRequestBody(
             UUID targetUserId,
-            @Size(max = 255) String email
+            @Size(max = 24) String friendCode
     ) {
     }
 

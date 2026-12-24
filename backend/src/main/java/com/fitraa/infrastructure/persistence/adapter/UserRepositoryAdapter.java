@@ -4,6 +4,7 @@ import com.fitraa.domain.model.User;
 import com.fitraa.domain.repository.UserRepository;
 import com.fitraa.infrastructure.persistence.entity.UserJpaEntity;
 import com.fitraa.infrastructure.persistence.repository.UserJpaRepository;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -12,6 +13,9 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class UserRepositoryAdapter implements UserRepository {
+
+    private static final String FRIEND_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final SecureRandom FRIEND_CODE_RANDOM = new SecureRandom();
 
     private final UserJpaRepository jpaRepository;
 
@@ -88,9 +92,31 @@ public class UserRepositoryAdapter implements UserRepository {
         entity.setLgpdConsentAcceptedAt(user.getLgpdConsentAcceptedAt());
         entity.setLgpdConsentVersion(user.getLgpdConsentVersion());
         entity.setHealthDataConsentAcceptedAt(user.getHealthDataConsentAcceptedAt());
+        String resolvedCode = user.getFriendCode();
+        if (resolvedCode == null || resolvedCode.isBlank()) {
+            resolvedCode = jpaRepository.findById(user.getId())
+                    .map(UserJpaEntity::getFriendCode)
+                    .filter(c -> c != null && !c.isBlank())
+                    .orElseGet(this::generateUniqueFriendCode);
+        }
+        entity.setFriendCode(resolvedCode);
         entity.setCreatedAt(user.getCreatedAt());
         entity.setUpdatedAt(user.getUpdatedAt());
         return entity;
+    }
+
+    private String generateUniqueFriendCode() {
+        for (int attempt = 0; attempt < 12; attempt++) {
+            StringBuilder sb = new StringBuilder("FIT-");
+            for (int i = 0; i < 6; i++) {
+                sb.append(FRIEND_CODE_ALPHABET.charAt(FRIEND_CODE_RANDOM.nextInt(FRIEND_CODE_ALPHABET.length())));
+            }
+            String candidate = sb.toString();
+            if (!jpaRepository.existsByFriendCodeIgnoreCase(candidate)) {
+                return candidate;
+            }
+        }
+        return "FIT-" + UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
     }
 
     private User toDomain(UserJpaEntity entity) {
@@ -134,6 +160,7 @@ public class UserRepositoryAdapter implements UserRepository {
                 entity.getLgpdConsentVersion(),
                 entity.getHealthDataConsentAcceptedAt()
         );
+        domain.restoreFriendCode(entity.getFriendCode());
         return domain;
     }
 }

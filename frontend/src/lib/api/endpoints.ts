@@ -16,6 +16,7 @@ import type {
   ExercisePageResponse,
   ExerciseProgressDetailResponse,
   ExerciseSearchParams,
+  FriendProfileView,
   FriendRequestView,
   GoogleLoginRequest,
   HomeSwapPreview,
@@ -666,9 +667,15 @@ export const socialApi = {
     });
   },
 
+  getFriendProfile(friendUserId: string): Promise<FriendProfileView> {
+    return apiRequest<FriendProfileView>(
+      `/api/v1/social/friends/${friendUserId}/profile`
+    );
+  },
+
   sendFriendRequest(payload: {
     targetUserId?: string;
-    email?: string;
+    friendCode?: string;
   }): Promise<FriendRequestView> {
     return apiRequest<FriendRequestView>("/api/v1/social/friends/request", {
       method: "POST",

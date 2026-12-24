@@ -77,6 +77,10 @@ const nextConfig: NextConfig = {
             value: "same-origin",
           },
           {
+            key: "Strict-Transport-Security",
+            value: "max-age=63072000; includeSubDomains; preload",
+          },
+          {
             key: "X-DNS-Prefetch-Control",
             value: "off",
           },

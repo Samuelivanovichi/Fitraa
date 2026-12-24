@@ -1,6 +1,8 @@
 package com.fitraa.domain.engine;
 
 import com.fitraa.domain.engine.LoadSafetyEvaluator.LoadSafetyProfile;
+import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.BiomechanicsProfile;
+import com.fitraa.domain.engine.InjuryGuardrailEngine.InjuryArea;
 import com.fitraa.domain.model.AppLanguage;
 import com.fitraa.domain.model.Exercise;
 import com.fitraa.domain.model.TrainingGoal;
@@ -20,6 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -442,18 +445,31 @@ public final class ProgressionCoachEngine {
                     || (latest.avgReps().doubleValue() >= repRange.maxReps() && latest.avgRpe() != null && latest.avgRpe().doubleValue() <= 7.5));
 
         if (!repRange.timeBased() && (ceilingStreak >= 2 || fastTrackEasy)) {
-            BigDecimal nextWeight = computeSafeProgressionWeight(lastWeight, safety, weightUnit);
+            Set<InjuryArea> userInjuries = InjuryGuardrailEngine.parseFlags(
+                    user != null ? user.getInjuriesLimitations() : List.of()
+            );
+            BiomechanicsProfile bio = ExerciseBiomechanicsClassifier.classify(exercise);
+            boolean jointSensitive = !userInjuries.isEmpty()
+                    && InjuryGuardrailEngine.affectsJoint(exercise, bio, userInjuries);
+
+            BigDecimal nextWeight = jointSensitive
+                    ? computeMicroLoadWeight(lastWeight, safety, weightUnit)
+                    : computeSafeProgressionWeight(lastWeight, safety, weightUnit);
             BigDecimal delta = nextWeight.subtract(lastWeight);
             if (delta.compareTo(BigDecimal.ZERO) > 0) {
-                String triggerPt = ceilingStreak >= 2
+                String jointNotePt = jointSensitive ? " Aumento suave selecionado para proteger sua região sensível da ficha." : "";
+                String jointNoteEn = jointSensitive ? " Conservative jump applied to protect your sensitive joint." : "";
+                String jointNoteEs = jointSensitive ? " Subida gradual aplicada para proteger tu articulación sensible." : "";
+
+                String triggerPt = (ceilingStreak >= 2
                         ? "Você dominou o teto de " + repRange.maxReps() + " repetições com controle por " + ceilingStreak + " sessões seguidas com " + formatWeight(lastWeight, unitLabel) + "."
-                        : "Você superou com folga a faixa de " + rangeLabel + " repetições na última sessão (" + formatNumber(latest.avgReps()) + " reps de média) com " + formatWeight(lastWeight, unitLabel) + ".";
-                String triggerEn = ceilingStreak >= 2
+                        : "Você superou com folga a faixa de " + rangeLabel + " repetições na última sessão (" + formatNumber(latest.avgReps()) + " reps de média) com " + formatWeight(lastWeight, unitLabel) + ".") + jointNotePt;
+                String triggerEn = (ceilingStreak >= 2
                         ? "You mastered the " + repRange.maxReps() + "-rep ceiling cleanly for " + ceilingStreak + " consecutive sessions at " + formatWeight(lastWeight, unitLabel) + "."
-                        : "You comfortably exceeded the " + rangeLabel + " rep target last session (" + formatNumber(latest.avgReps()) + " avg reps) at " + formatWeight(lastWeight, unitLabel) + ".";
-                String triggerEs = ceilingStreak >= 2
+                        : "You comfortably exceeded the " + rangeLabel + " rep target last session (" + formatNumber(latest.avgReps()) + " avg reps) at " + formatWeight(lastWeight, unitLabel) + ".") + jointNoteEn;
+                String triggerEs = (ceilingStreak >= 2
                         ? "Dominaste el techo de " + repRange.maxReps() + " repeticiones con control durante " + ceilingStreak + " sesiones seguidas con " + formatWeight(lastWeight, unitLabel) + "."
-                        : "Superaste con margen el rango de " + rangeLabel + " repeticiones en tu última sesión (" + formatNumber(latest.avgReps()) + " reps promedio) con " + formatWeight(lastWeight, unitLabel) + ".";
+                        : "Superaste con margen el rango de " + rangeLabel + " repeticiones en tu última sesión (" + formatNumber(latest.avgReps()) + " reps promedio) con " + formatWeight(lastWeight, unitLabel) + ".") + jointNoteEs;
 
                 return new ExerciseCoachRecommendation(
                         exercise.getId(),
@@ -518,15 +534,32 @@ public final class ProgressionCoachEngine {
             );
         }
 
-        // 6. Default Healthy State: ACCUMULATE REPS inside target zone
+        // 6. Default Healthy State: ACCUMULATE REPS inside target zone (celebrating rep/tonnage momentum!)
         int nextRepTarget = latest.avgReps() != null
                 ? Math.min(repRange.maxReps(), (int) Math.floor(latest.avgReps().doubleValue()) + 1)
                 : repRange.maxReps();
+        boolean improvedRepsRecently = sessions.size() >= 2
+                && latest.avgReps() != null
+                && sessions.get(sessions.size() - 2).avgReps() != null
+                && latest.maxWeight() != null
+                && sessions.get(sessions.size() - 2).maxWeight() != null
+                && latest.maxWeight().compareTo(sessions.get(sessions.size() - 2).maxWeight()) >= 0
+                && latest.avgReps().doubleValue() >= sessions.get(sessions.size() - 2).avgReps().doubleValue() + 0.5;
+        String momentumPt = improvedRepsRecently
+                ? "Boa evolução! Você subiu de " + formatNumber(sessions.get(sessions.size() - 2).avgReps()) + " para " + formatNumber(latest.avgReps()) + " reps com " + formatWeight(lastWeight, unitLabel) + ". Feche todas as séries em " + repRange.maxReps() + " reps para subir carga."
+                : "Sua média recente (" + formatNumber(recentAvgReps) + " repetições) está dentro da meta (" + rangeLabel + "). Complete todas as séries em " + repRange.maxReps() + " repetições para destravar o próximo aumento de carga.";
+        String momentumEn = improvedRepsRecently
+                ? "Nice momentum! You jumped from " + formatNumber(sessions.get(sessions.size() - 2).avgReps()) + " to " + formatNumber(latest.avgReps()) + " reps at " + formatWeight(lastWeight, unitLabel) + ". Hit " + repRange.maxReps() + " reps across all sets to unlock the next load jump."
+                : "Your recent average (" + formatNumber(recentAvgReps) + " reps) sits squarely inside " + rangeLabel + ". Lock in " + repRange.maxReps() + " reps across all working sets to unlock your next load jump.";
+        String momentumEs = improvedRepsRecently
+                ? "¡Buena evolución! Subiste de " + formatNumber(sessions.get(sessions.size() - 2).avgReps()) + " a " + formatNumber(latest.avgReps()) + " reps con " + formatWeight(lastWeight, unitLabel) + ". Completa " + repRange.maxReps() + " reps para subir carga."
+                : "Tu promedio reciente (" + formatNumber(recentAvgReps) + " repeticiones) está dentro de la meta (" + rangeLabel + "). Completa todas las series en " + repRange.maxReps() + " repeticiones para subir la carga.";
+
         return new ExerciseCoachRecommendation(
                 exercise.getId(),
                 exName,
                 CoachAction.ACCUMULATE_REPS,
-                CoachSeverity.INFO,
+                improvedRepsRecently ? CoachSeverity.POSITIVE : CoachSeverity.INFO,
                 lastWeight,
                 lastWeight,
                 BigDecimal.ZERO,
@@ -542,13 +575,7 @@ public final class ProgressionCoachEngine {
                         "Zona ideal — mantenha " + formatWeight(lastWeight, unitLabel) + " e busque +" + (nextRepTarget > (latest.avgReps() != null ? latest.avgReps().intValue() : 0) ? "1 rep" : "controle"),
                         "In the sweet spot — hold " + formatWeight(lastWeight, unitLabel) + " and aim for " + nextRepTarget + " reps",
                         "Zona ideal — mantén " + formatWeight(lastWeight, unitLabel) + " y busca " + nextRepTarget + " repeticiones"),
-                localize(lang,
-                        "Sua média recente (" + formatNumber(recentAvgReps) + " repetições) está dentro da meta (" + rangeLabel
-                                + "). Complete todas as séries em " + repRange.maxReps() + " repetições para destravar o próximo aumento de carga.",
-                        "Your recent average (" + formatNumber(recentAvgReps) + " reps) sits squarely inside " + rangeLabel
-                                + ". Lock in " + repRange.maxReps() + " reps across all working sets to unlock your next load jump.",
-                        "Tu promedio reciente (" + formatNumber(recentAvgReps) + " repeticiones) está dentro de la meta (" + rangeLabel
-                                + "). Completa todas las series en " + repRange.maxReps() + " repeticiones para subir la carga."),
+                localize(lang, momentumPt, momentumEn, momentumEs),
                 localize(lang,
                         "Mire em " + nextRepTarget + " repetições limpas na próxima sessão.",
                         "Aim for " + nextRepTarget + " clean reps next session.",

@@ -1046,6 +1046,102 @@ export function tick(
   return { state: current, events };
 }
 
+export interface WarmupRampSet {
+  setIndex: number;
+  pct: number;
+  weight: number;
+  reps: number;
+}
+
+/**
+ * Generates progressive warm-up sets (Strong/Hevy style) rounded to real gym
+ * increments (2.5 kg or 5 lb). Skips light isolation/bodyweight lifts automatically.
+ */
+export function computeWarmupRampSets(
+  workingWeight: number | null | undefined,
+  unit: "KG" | "LB" = "KG"
+): WarmupRampSet[] {
+  if (workingWeight == null || !Number.isFinite(workingWeight)) return [];
+  const minThreshold = unit === "LB" ? 55 : 25;
+  if (workingWeight < minThreshold) return [];
+
+  const step = unit === "LB" ? 5 : 2.5;
+  const heavyThreshold = unit === "LB" ? 135 : 60;
+  const roundToStep = (w: number) => Math.max(step, Math.round(w / step) * step);
+
+  const scheme =
+    workingWeight >= heavyThreshold
+      ? [
+          { pct: 50, reps: 8 },
+          { pct: 70, reps: 5 },
+          { pct: 85, reps: 2 },
+        ]
+      : [
+          { pct: 55, reps: 8 },
+          { pct: 80, reps: 3 },
+        ];
+
+  const out: WarmupRampSet[] = [];
+  let prevWeight = 0;
+  for (let i = 0; i < scheme.length; i++) {
+    const w = roundToStep((workingWeight * scheme[i].pct) / 100);
+    if (w < workingWeight && w > prevWeight) {
+      out.push({
+        setIndex: out.length + 1,
+        pct: scheme[i].pct,
+        weight: w,
+        reps: scheme[i].reps,
+      });
+      prevWeight = w;
+    }
+  }
+  return out;
+}
+
+/**
+ * Live +/- seconds adjuster for the currently active countdown phase (e.g. -15s / +15s during REST).
+ */
+export function adjustCurrentPhaseSeconds(
+  state: AdaptiveTimerState,
+  deltaSeconds: number,
+  nowMs: number
+): AdaptiveTimerState {
+  if (
+    (state.status !== "RUNNING" && state.status !== "PAUSED") ||
+    (state.phase !== "REST" && state.phase !== "INTRA_REST" && state.phase !== "WORK")
+  ) {
+    return state;
+  }
+
+  const deltaMs = Math.round(deltaSeconds * 1000);
+  if (deltaMs === 0) return state;
+
+  if (state.status === "PAUSED") {
+    if (state.pausedRemainingMs === null) return state;
+    const nextRemaining = clampInt(state.pausedRemainingMs + deltaMs, 5_000, 1_800_000);
+    return {
+      ...state,
+      pausedRemainingMs: nextRemaining,
+      phaseDurationMs: Math.max(state.phaseDurationMs, nextRemaining + state.pausedElapsedMs),
+      lastCountdownSpoken: nextRemaining > 3_500 ? null : state.lastCountdownSpoken,
+    };
+  }
+
+  if (state.phaseTargetEndMs === null) return state;
+  const currentRemaining = Math.max(0, state.phaseTargetEndMs - nowMs);
+  const nextRemaining = clampInt(currentRemaining + deltaMs, 5_000, 1_800_000);
+  const nextTargetEndMs = nowMs + nextRemaining;
+  const elapsedSoFar =
+    state.phaseStartedAtMs !== null ? Math.max(0, nowMs - state.phaseStartedAtMs) : 0;
+
+  return {
+    ...state,
+    phaseTargetEndMs: nextTargetEndMs,
+    phaseDurationMs: Math.max(state.phaseDurationMs, elapsedSoFar + nextRemaining),
+    lastCountdownSpoken: nextRemaining > 3_500 ? null : state.lastCountdownSpoken,
+  };
+}
+
 export function advancePhase(
   state: AdaptiveTimerState,
   nowMs: number

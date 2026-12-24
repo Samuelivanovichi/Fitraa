@@ -445,6 +445,45 @@ public final class AdaptiveRoutineIntelligenceEngine {
             }
         }
 
+        // Structural Push vs Pull Balance Check (protects shoulder health & posture)
+        double pushSets = plannedWeeklyByMuscle.getOrDefault("pectorals", 0.0)
+                + plannedWeeklyByMuscle.getOrDefault("delts", 0.0) * 0.5;
+        double pullSets = plannedWeeklyByMuscle.getOrDefault("lats", 0.0)
+                + plannedWeeklyByMuscle.getOrDefault("upper back", 0.0);
+        if (pushSets >= 10.0 && pullSets > 0 && pushSets > pullSets * 1.65) {
+            alerts.add(new RoutineAssistanceAlert(
+                    "PUSH_PULL_IMBALANCE",
+                    "WARNING",
+                    tr(lang, "Mais volume de empurrar do que de puxar", "More pushing volume than pulling", "Más volumen de empuje que de tirón"),
+                    tr(lang,
+                            "Sua rotina tem cerca de " + Math.round(pushSets) + " séries semanais de empurrar para " + Math.round(pullSets)
+                                    + " de costas/puxar. Equilibrar essa proporção protege os ombros e melhora a postura.",
+                            "Your routine schedules ~" + Math.round(pushSets) + " weekly pushing sets vs " + Math.round(pullSets)
+                                    + " pulling sets. Balancing this ratio protects shoulder health.",
+                            "Tu rutina tiene ~" + Math.round(pushSets) + " series de empuje frente a " + Math.round(pullSets) + " de tirón."),
+                    tr(lang,
+                            "Adicione 2–3 séries semanais de remada ou face pull para equilibrar a linha dos ombros.",
+                            "Add 2–3 weekly sets of rows or face pulls to keep shoulders balanced.",
+                            "Añade 2–3 series semanales de remo o face pull para cuidar tus hombros.")
+            ));
+        }
+
+        if (alerts.isEmpty() && adherencePct >= 85 && completed28 >= 6) {
+            alerts.add(new RoutineAssistanceAlert(
+                    "HIGH_CONSISTENCY",
+                    "INFO",
+                    tr(lang, "Ritmo excelente nas últimas semanas", "Great consistency over recent weeks", "Excelente constancia reciente"),
+                    tr(lang,
+                            "Você concluiu " + completed28 + " treinos nos últimos 28 dias (" + adherencePct + "% de aderência). Esse é o principal fator para ganhar força e massa muscular.",
+                            "You completed " + completed28 + " workouts over the last 28 days (" + adherencePct + "% adherence). Consistency is your strongest driver of progress.",
+                            "Completaste " + completed28 + " entrenos en 28 días (" + adherencePct + "% de adherencia)."),
+                    tr(lang,
+                            "Mantenha o foco em adicionar repetições limpas ou pequenas cargas a cada semana.",
+                            "Keep focusing on adding clean reps or small load jumps week by week.",
+                            "Sigue sumando repeticiones limpias o pequeños aumentos de carga.")
+            ));
+        }
+
         // 6. Determine Mesocycle Phase & Routine Evolution trigger
         int plateauCount = coachOverview != null ? coachOverview.exercisesPlateauedCount() : 0;
         boolean deloadNeeded = coachOverview != null && coachOverview.readiness() == ProgressionCoachEngine.SystemicReadiness.DELOAD_RECOMMENDED;

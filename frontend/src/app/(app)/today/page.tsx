@@ -78,6 +78,13 @@ const WorkoutShareCardModal = dynamic(
     ),
   { ssr: false }
 );
+const WorkoutCelebrationModal = dynamic(
+  () =>
+    import("@/components/WorkoutCelebrationModal").then(
+      (m) => m.WorkoutCelebrationModal
+    ),
+  { ssr: false }
+);
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { workoutsApi } from "@/lib/api/endpoints";
@@ -121,6 +128,7 @@ function TodayWorkoutContent() {
   const [timerItem, setTimerItem] = useState<WorkoutItemView | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [shareCardOpen, setShareCardOpen] = useState(false);
+  const [celebrationOpen, setCelebrationOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [homeModalOpen, setHomeModalOpen] = useState(false);
   const [customDayModalOpen, setCustomDayModalOpen] = useState(false);
@@ -237,7 +245,7 @@ function TodayWorkoutContent() {
     try {
       const updated = await workoutsApi.complete(workout.logId);
       setWorkout(updated);
-      setShareCardOpen(true);
+      setCelebrationOpen(true);
     } catch (err) {
       setError(err);
     } finally {
@@ -910,6 +918,15 @@ function TodayWorkoutContent() {
         workout={workout}
         weightUnit={weightUnit}
         onClose={() => setShareCardOpen(false)}
+      />
+
+      {/* Post-Workout Completion Celebration Modal */}
+      <WorkoutCelebrationModal
+        open={celebrationOpen}
+        workout={workout}
+        weightUnit={weightUnit}
+        onClose={() => setCelebrationOpen(false)}
+        onShare={() => setShareCardOpen(true)}
       />
 
       {/* Pro Gym Tools Modal (Plate Calculator, 1RM Zones, Quick Rest) */}

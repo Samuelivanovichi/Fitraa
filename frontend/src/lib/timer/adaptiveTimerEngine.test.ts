@@ -4,8 +4,10 @@ import {
   type AdaptiveTimerConfig,
   type AdaptiveTimerState,
   type TimerEvent,
+  adjustCurrentPhaseSeconds,
   advancePhase,
   computeCadenceWorkSeconds,
+  computeWarmupRampSets,
   createConfigFromWorkoutItem,
   createInitialState,
   decodeCadenceText,
@@ -518,5 +520,36 @@ describe("AdaptiveTimerEngine", () => {
       restSeconds: 60,
     });
     assert.equal(isoPlank, 55);
+  });
+
+  it("supports live -15s/+15s rest adjustments and progressive warm-up ramps", () => {
+    const cfg = createConfigFromWorkoutItem({
+      setMode: "STANDARD",
+      setsCount: 2,
+      workSeconds: 10,
+      restSeconds: 60,
+      intraRestSeconds: null,
+      clustersPerSet: null,
+    });
+    let state = start(createInitialState(cfg), 0).state;
+    // PREPARE 3s -> WORK 10s -> REST 60s (starts at 13_000, ends at 73_000)
+    state = tick(state, 13_000).state;
+    assert.equal(state.phase, "REST");
+
+    // Add +15s at t=23_000 (remaining was 50s -> becomes 65s)
+    const extended = adjustCurrentPhaseSeconds(state, 15, 23_000);
+    assert.equal(extended.phaseTargetEndMs, 88_000);
+
+    // Subtract -15s at t=23_000 -> back to 50s
+    const trimmed = adjustCurrentPhaseSeconds(extended, -15, 23_000);
+    assert.equal(trimmed.phaseTargetEndMs, 73_000);
+
+    // Warm-up ramps
+    assert.equal(computeWarmupRampSets(15, "KG").length, 0);
+    const heavyRamp = computeWarmupRampSets(80, "KG");
+    assert.equal(heavyRamp.length, 3);
+    assert.equal(heavyRamp[0].weight, 40);
+    assert.equal(heavyRamp[1].weight, 55);
+    assert.equal(heavyRamp[2].weight, 67.5);
   });
 });

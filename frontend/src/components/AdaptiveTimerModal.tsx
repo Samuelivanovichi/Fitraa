@@ -53,7 +53,9 @@ import {
   type AdaptiveTimerState,
   type TimerEvent,
   type TimerPhase,
+  adjustCurrentPhaseSeconds,
   advancePhase,
+  computeWarmupRampSets,
   createConfigFromWorkoutItem,
   createInitialState,
   formatTimerClock,
@@ -257,6 +259,8 @@ export function AdaptiveTimerModal({
   const [deleteError, setDeleteError] = useState<unknown>(null);
   const [instantFeedback, setInstantFeedback] =
     useState<InstantSetFeedback | null>(null);
+  const [warmupOpen, setWarmupOpen] = useState(false);
+  const [completedWarmups, setCompletedWarmups] = useState<number[]>([]);
 
   const stateRef = useRef<AdaptiveTimerState>(timerState);
   const weightRef = useRef<string>(weightInput);
@@ -354,6 +358,8 @@ export function AdaptiveTimerModal({
     setPopupRpe(null);
     setFailedSyncs([]);
     setDeleteError(null);
+    setWarmupOpen(false);
+    setCompletedWarmups([]);
 
     const sorted = [...loggedSetsRef.current].sort(
       (a, b) => a.setNumber - b.setNumber
@@ -1281,6 +1287,51 @@ export function AdaptiveTimerModal({
                 {snapshot.nextPhaseLabel}
               </span>
             </p>
+
+            {/* Quick live rest tuning (-15s / +15s) during REST & INTRA_REST */}
+            {(timerState.phase === "REST" ||
+              timerState.phase === "INTRA_REST") &&
+              (timerState.status === "RUNNING" ||
+                timerState.status === "PAUSED") && (
+                <div className="mt-2.5 flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = Date.now();
+                      const next = adjustCurrentPhaseSeconds(
+                        stateRef.current,
+                        -15,
+                        now
+                      );
+                      stateRef.current = next;
+                      setTimerState(next);
+                      setNowMs(now);
+                      triggerHaptic(15);
+                    }}
+                    className="rounded-xl border border-hairline-strong bg-elevated px-3 py-1.5 font-mono text-xs font-bold text-ink-secondary transition-colors hover:border-accent hover:text-ink"
+                  >
+                    -15s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = Date.now();
+                      const next = adjustCurrentPhaseSeconds(
+                        stateRef.current,
+                        15,
+                        now
+                      );
+                      stateRef.current = next;
+                      setTimerState(next);
+                      setNowMs(now);
+                      triggerHaptic(15);
+                    }}
+                    className="rounded-xl border border-hairline-strong bg-elevated px-3 py-1.5 font-mono text-xs font-bold text-ink-secondary transition-colors hover:border-accent hover:text-ink"
+                  >
+                    +15s
+                  </button>
+                </div>
+              )}
           </div>
 
           {/* Primary Playback Controls */}
@@ -1416,6 +1467,77 @@ export function AdaptiveTimerModal({
               bestWeight={history?.personalRecordWeight}
               unitLabel={unitLabel}
             />
+
+            {/* Progressive Warm-Up Ramp (auto-calculated from working weight) */}
+            {(() => {
+              const effectiveWeight =
+                mainWeightNumeric ??
+                item.targetWeight ??
+                history?.lastWeight ??
+                null;
+              const rampSets = computeWarmupRampSets(
+                effectiveWeight,
+                weightUnit
+              );
+              if (rampSets.length === 0) return null;
+              return (
+                <div className="mt-2.5 border-t border-hairline pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setWarmupOpen((v) => !v)}
+                    className="flex w-full items-center justify-between text-left text-[11px] font-semibold text-ink-secondary hover:text-ink"
+                  >
+                    <span>
+                      {language === "en"
+                        ? `Suggested warm-up (${rampSets.length} sets)`
+                        : language === "es"
+                          ? `Calentamiento sugerido (${rampSets.length} series)`
+                          : `Aquecimento sugerido (${rampSets.length} séries)`}
+                    </span>
+                    <span className="font-mono text-[10px] text-accent">
+                      {warmupOpen
+                        ? language === "en"
+                          ? "Hide"
+                          : "Ocultar"
+                        : `${completedWarmups.length}/${rampSets.length}`}
+                    </span>
+                  </button>
+                  {warmupOpen && (
+                    <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                      {rampSets.map((ws) => {
+                        const checked = completedWarmups.includes(ws.setIndex);
+                        return (
+                          <button
+                            key={ws.setIndex}
+                            type="button"
+                            onClick={() => {
+                              setCompletedWarmups((prev) =>
+                                prev.includes(ws.setIndex)
+                                  ? prev.filter((x) => x !== ws.setIndex)
+                                  : [...prev, ws.setIndex]
+                              );
+                              triggerHaptic(15);
+                            }}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left font-mono text-[11px] transition-colors ${
+                              checked
+                                ? "border-[#1B432C] bg-[#0E2417] text-[#22C55E]"
+                                : "border-hairline bg-surface text-ink"
+                            }`}
+                          >
+                            <span className="font-bold tabular-nums">
+                              {ws.weight} {unitLabel} × {ws.reps}
+                            </span>
+                            <span className="text-[10px] opacity-75">
+                              {checked ? "✓" : `${ws.pct}%`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </section>
 
           {/* Failed Sync Retries */}

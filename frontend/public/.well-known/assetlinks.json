@@ -3,9 +3,9 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "app.fitraa.twa",
+      "package_name": "app.vercel.fitraa_app.twa",
       "sha256_cert_fingerprints": [
-        "REPLACE_WITH_YOUR_ANDROID_SIGNING_KEY_SHA256_FINGERPRINT"
+        "A1:E9:6B:ED:0B:12:FA:6A:05:1A:AD:36:AC:EF:D5:FC:57:13:D6:F2:6A:88:57:4C:AE:44:3F:08:FC:24:C8:D2"
       ]
     }
   }

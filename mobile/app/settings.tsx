@@ -14,6 +14,7 @@ import { useRouter } from "expo-router";
 import {
   ArrowLeft,
   Check,
+  Download,
   LogOut,
   Mail,
   Moon,
@@ -25,8 +26,14 @@ import {
 import { useAuth } from "../src/contexts/AuthContext";
 import { useTheme } from "../src/contexts/ThemeContext";
 import { AppSheetModal, ConfirmDialog } from "../src/components/AppModal";
+import { AppUpdateModal } from "../src/components/AppUpdateModal";
 import { profileApi, supportApi } from "../src/lib/endpoints";
 import { ACCENT_HEX, ACCENT_LIST } from "../src/lib/format";
+import {
+  checkForAppUpdate,
+  getInstalledAppVersion,
+  type AppUpdateInfo,
+} from "../src/lib/appUpdater";
 import { fitraaNative } from "../src/lib/nativeBridge";
 import type { SupportTicketView } from "../src/lib/types";
 
@@ -58,6 +65,24 @@ export default function SettingsScreen() {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [manualUpdate, setManualUpdate] = useState<AppUpdateInfo | null>(null);
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const info = await checkForAppUpdate();
+      if (info) {
+        setManualUpdate(info);
+      } else {
+        setNotice(`Seu FITRAA (${getInstalledAppVersion()}) ja esta na versao mais recente.`);
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   useEffect(() => {
     void supportApi
@@ -410,6 +435,26 @@ export default function SettingsScreen() {
           </View>
 
           <Pressable
+            onPress={handleCheckUpdate}
+            disabled={checkingUpdate}
+            style={[
+              styles.secondaryBtn,
+              { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+            ]}
+          >
+            {checkingUpdate ? (
+              <ActivityIndicator size="small" color={colors.accent} />
+            ) : (
+              <>
+                <Download size={16} color={colors.accent} />
+                <Text style={{ color: colors.accent, fontWeight: "800", fontSize: 14 }}>
+                  Verificar atualizacoes
+                </Text>
+              </>
+            )}
+          </Pressable>
+
+          <Pressable
             onPress={() => setLogoutConfirm(true)}
             style={[
               styles.secondaryBtn,
@@ -436,7 +481,7 @@ export default function SettingsScreen() {
           </Pressable>
 
           <Text style={{ color: colors.inkMuted, fontSize: 11, textAlign: "center", marginTop: 4 }}>
-            FITRAA 2.0.0 · App Nativo
+            FITRAA {getInstalledAppVersion()} · App Nativo
           </Text>
         </View>
       </ScrollView>
@@ -484,6 +529,10 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
       </AppSheetModal>
+      <AppUpdateModal
+        externalUpdate={manualUpdate}
+        onDismissExternal={() => setManualUpdate(null)}
+      />
     </SafeAreaView>
   );
 }

@@ -6,6 +6,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as SplashScreen from "expo-splash-screen";
 import { AuthProvider, useAuth } from "../src/contexts/AuthContext";
 import { ThemeProvider, useTheme } from "../src/contexts/ThemeContext";
+import { AppUpdateModal } from "../src/components/AppUpdateModal";
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -42,6 +43,7 @@ function RootNavigator() {
         />
         <Stack.Screen name="ai-builder" />
       </Stack>
+      <AppUpdateModal autoCheck />
     </>
   );
 }

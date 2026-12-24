@@ -5,6 +5,8 @@ interface FitraaNativeInterface {
   vibratePattern(kind: "tick" | "rest_end" | "workout_done" | "tap"): void;
   playGymCue(kind: "countdown" | "rest_end" | "workout_done" | "prompt"): void;
   saveImageToGallery(localFileUri: string, filename: string): Promise<string>;
+  canInstallPackages(): Promise<boolean>;
+  installApk(localFileUri: string): Promise<"STARTED" | "NEEDS_PERMISSION">;
   getDeviceTier(): Promise<{
     totalRamGb: number;
     sdkInt: number;
@@ -57,6 +59,22 @@ export const fitraaNative = {
       return nativeMod.saveImageToGallery(localFileUri, filename);
     }
     return null;
+  },
+
+  async canInstallPackages(): Promise<boolean> {
+    if (Platform.OS === "android" && nativeMod?.canInstallPackages) {
+      return nativeMod.canInstallPackages();
+    }
+    return false;
+  },
+
+  async installApk(
+    localFileUri: string
+  ): Promise<"STARTED" | "NEEDS_PERMISSION" | "UNSUPPORTED"> {
+    if (Platform.OS === "android" && nativeMod?.installApk) {
+      return nativeMod.installApk(localFileUri);
+    }
+    return "UNSUPPORTED";
   },
 
   async getDeviceTier() {

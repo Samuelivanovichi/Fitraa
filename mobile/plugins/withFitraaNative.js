@@ -1,23 +1,35 @@
 const {
+  withAndroidManifest,
   withMainApplication,
   withDangerousMod,
 } = require("@expo/config-plugins");
 const fs = require("fs");
 const path = require("path");
 
+const FILE_PROVIDER_PATHS_XML = `<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="apk_cache" path="." />
+    <files-path name="apk_files" path="." />
+</paths>
+`;
+
 const KOTLIN_MODULE_SOURCE = `package com.fitraa.app.nativebridge
 
 import android.app.ActivityManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -129,6 +141,59 @@ class FitraaNativeModule(private val ctx: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun canInstallPackages(promise: Promise) {
+        try {
+            val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                ctx.packageManager.canRequestPackageInstalls()
+            promise.resolve(allowed)
+        } catch (e: Exception) {
+            promise.reject("INSTALL_CHECK_ERROR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun installApk(localFileUri: String, promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !ctx.packageManager.canRequestPackageInstalls()
+            ) {
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + ctx.packageName)
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(settingsIntent)
+                promise.resolve("NEEDS_PERMISSION")
+                return
+            }
+
+            val cleanPath = Uri.parse(localFileUri).path ?: localFileUri.removePrefix("file://")
+            val apkFile = File(cleanPath)
+            if (!apkFile.exists()) {
+                promise.reject("APK_NOT_FOUND", "Arquivo APK nao encontrado no cache.")
+                return
+            }
+
+            val contentUri = FileProvider.getUriForFile(
+                ctx,
+                ctx.packageName + ".fitraaupdater",
+                apkFile
+            )
+
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            ctx.startActivity(installIntent)
+            promise.resolve("STARTED")
+        } catch (e: Exception) {
+            promise.reject("APK_INSTALL_ERROR", e.message, e)
+        }
+    }
+
+    @ReactMethod
     fun getDeviceTier(promise: Promise) {
         try {
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -170,8 +235,9 @@ function withFitraaNative(config) {
   config = withDangerousMod(config, [
     "android",
     async (modConfig) => {
+      const platformRoot = modConfig.modRequest.platformProjectRoot;
       const targetDir = path.join(
-        modConfig.modRequest.platformProjectRoot,
+        platformRoot,
         "app/src/main/java/com/fitraa/app/nativebridge"
       );
       fs.mkdirSync(targetDir, { recursive: true });
@@ -183,9 +249,47 @@ function withFitraaNative(config) {
         path.join(targetDir, "FitraaNativePackage.kt"),
         KOTLIN_PACKAGE_SOURCE
       );
+
+      const xmlDir = path.join(platformRoot, "app/src/main/res/xml");
+      fs.mkdirSync(xmlDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(xmlDir, "fitraa_updater_paths.xml"),
+        FILE_PROVIDER_PATHS_XML
+      );
       return modConfig;
     },
   ]);
+
+  config = withAndroidManifest(config, (modConfig) => {
+    const manifest = modConfig.modResults;
+    const app = manifest.manifest.application?.[0];
+    if (app) {
+      if (!app.provider) app.provider = [];
+      const authority = "${applicationId}.fitraaupdater";
+      const alreadyExists = app.provider.some(
+        (p) => p.$?.["android:authorities"] === authority
+      );
+      if (!alreadyExists) {
+        app.provider.push({
+          $: {
+            "android:name": "androidx.core.content.FileProvider",
+            "android:authorities": authority,
+            "android:exported": "false",
+            "android:grantUriPermissions": "true",
+          },
+          "meta-data": [
+            {
+              $: {
+                "android:name": "android.support.FILE_PROVIDER_PATHS",
+                "android:resource": "@xml/fitraa_updater_paths",
+              },
+            },
+          ],
+        });
+      }
+    }
+    return modConfig;
+  });
 
   config = withMainApplication(config, (modConfig) => {
     let src = modConfig.modResults.contents;

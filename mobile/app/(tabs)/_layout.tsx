@@ -49,7 +49,7 @@ export default function TabsLayout() {
         name="calendar"
         listeners={{ tabPress: onTabPress }}
         options={{
-          title: "Calendario",
+          title: "Calendário",
           tabBarIcon: ({ color, size }) => (
             <CalendarDays size={size - 2} color={color} strokeWidth={2.2} />
           ),

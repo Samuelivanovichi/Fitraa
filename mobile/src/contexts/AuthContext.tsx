@@ -128,7 +128,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const idToken = response.data?.idToken;
         if (!idToken) {
           throw new Error(
-            "Nao foi possivel obter o token da conta Google. Tente novamente."
+            "Não foi possível obter o token da conta Google. Tente novamente."
           );
         }
         const session = await authApi.loginWithGoogle({
@@ -147,7 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             throw new Error("CANCELLED");
           }
           if (err.code === statusCodes.IN_PROGRESS) {
-            throw new Error("Login com Google ja esta em andamento.");
+            throw new Error("Login com Google já está em andamento.");
           }
           if (err.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
             throw new Error(

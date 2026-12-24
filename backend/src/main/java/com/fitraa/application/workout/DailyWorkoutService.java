@@ -417,6 +417,14 @@ public class DailyWorkoutService {
         SplitDay splitDay = log.getSplitDayId() != null
                 ? splitDayRepository.findById(log.getSplitDayId()).orElse(null)
                 : null;
+        if (splitDay == null && log.getWorkoutSplitId() != null) {
+            int dow = log.getScheduledDate().getDayOfWeek().getValue();
+            splitDay = splitDayRepository.findByWorkoutSplitIdOrderByDayOfWeekAsc(log.getWorkoutSplitId())
+                    .stream()
+                    .filter(d -> d.getDayOfWeek() == dow)
+                    .findFirst()
+                    .orElse(null);
+        }
         TrainingLogStatus restored = (splitDay == null || splitDay.isRestDay())
                 ? TrainingLogStatus.REST
                 : TrainingLogStatus.PLANNED;
@@ -429,13 +437,45 @@ public class DailyWorkoutService {
         SplitDay splitDay = log.getSplitDayId() != null
                 ? splitDayRepository.findById(log.getSplitDayId()).orElse(null)
                 : null;
-        if (splitDay == null || splitDay.isRestDay()) {
+
+        String title;
+        List<WorkoutItem> gymItems;
+        if (splitDay != null && !splitDay.isRestDay()) {
+            title = splitDay.getName();
+            gymItems = workoutItemRepository.findBySplitDayIdOrderByOrderIndexAsc(splitDay.getId());
+        } else if (log.getCustomItems() != null && !log.getCustomItems().isEmpty()) {
+            title = log.getCustomTitle() != null && !log.getCustomTitle().isBlank()
+                    ? log.getCustomTitle()
+                    : "Treino de hoje";
+            Instant now = Instant.now();
+            gymItems = log.getCustomItems().stream()
+                    .map(spec -> new WorkoutItem(
+                            spec.itemId() != null ? spec.itemId() : UUID.randomUUID(),
+                            log.getId(),
+                            spec.exerciseId(),
+                            spec.orderIndex(),
+                            spec.setMode() != null ? spec.setMode() : SetMode.STANDARD,
+                            spec.trainingTechnique() != null ? spec.trainingTechnique() : TrainingTechnique.STRAIGHT_SETS,
+                            spec.cadence(),
+                            spec.supersetGroup(),
+                            spec.setsCount(),
+                            spec.repsTarget(),
+                            spec.workSeconds(),
+                            spec.restSeconds(),
+                            spec.intraRestSeconds(),
+                            spec.clustersPerSet(),
+                            spec.targetWeight(),
+                            spec.notes(),
+                            now,
+                            now
+                    ))
+                    .toList();
+        } else {
             throw new BusinessRuleException(
                     "rest-day-no-home-swap",
-                    "Este dia é de descanso. Use 'Treino do Dia Personalizado' para gerar um treino sob medida."
+                    "Este dia é de descanso. Use 'Trocar treino' para montar um treino sob medida."
             );
         }
-        List<WorkoutItem> gymItems = workoutItemRepository.findBySplitDayIdOrderByOrderIndexAsc(splitDay.getId());
         if (gymItems.isEmpty()) {
             throw new BusinessRuleException("empty-day", "Este dia não possui exercícios para adaptar para casa.");
         }
@@ -445,7 +485,7 @@ public class DailyWorkoutService {
         Map<UUID, Exercise> byId = fullCatalog.stream()
                 .collect(Collectors.toMap(Exercise::getId, Function.identity()));
         return HomeCalisthenicsEngine.buildHomeSwap(
-                splitDay.getName(),
+                title,
                 gymItems,
                 byId,
                 fullCatalog,

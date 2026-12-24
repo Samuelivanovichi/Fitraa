@@ -16,6 +16,7 @@ import { Image } from "expo-image";
 import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
+import { CameraView, useCameraPermissions } from "expo-camera";
 import {
   Award,
   Camera,
@@ -25,6 +26,7 @@ import {
   Flame,
   Image as ImageIcon,
   Plus,
+  QrCode,
   Search,
   Send,
   Swords,
@@ -47,7 +49,12 @@ import {
   formatRelativeTime,
   formatVolume,
 } from "../../src/lib/format";
-import { getCached, invalidateCachePrefix, setCached } from "../../src/lib/sqliteCache";
+import {
+  getCached,
+  getCachedSync,
+  invalidateCachePrefix,
+  setCached,
+} from "../../src/lib/sqliteCache";
 import { fitraaNative } from "../../src/lib/nativeBridge";
 import type {
   FriendProfileView,
@@ -77,11 +84,20 @@ export default function FriendsScreen() {
   const { colors } = useTheme();
 
   const [tab, setTab] = useState<SocialTab>("FEED");
-  const [overview, setOverview] = useState<SocialOverviewView | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [overview, setOverview] = useState<SocialOverviewView | null>(() =>
+    getCachedSync<SocialOverviewView>("social_overview")
+  );
+  const [loading, setLoading] = useState(
+    () => !getCachedSync<SocialOverviewView>("social_overview")
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Leitor de QR Code para adicionar amigos
+  const [camPerm, requestCamPerm] = useCameraPermissions();
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [qrScanned, setQrScanned] = useState(false);
 
   // Story full-screen viewer
   const [storyIndex, setStoryIndex] = useState<number | null>(null);
@@ -166,7 +182,7 @@ export default function FriendsScreen() {
     setErrorMsg(null);
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      setErrorMsg("Permita acesso a galeria para escolher uma foto.");
+      setErrorMsg("Permita acesso à galeria para escolher uma foto.");
       return;
     }
     const res = await ImagePicker.launchImageLibraryAsync({
@@ -226,15 +242,55 @@ export default function FriendsScreen() {
     }
   };
 
+  const handleOpenQrScanner = async () => {
+    setErrorMsg(null);
+    const perm = camPerm?.granted ? camPerm : await requestCamPerm();
+    if (!perm?.granted) {
+      setErrorMsg("Permita acesso à câmera para escanear o QR Code.");
+      return;
+    }
+    setQrScanned(false);
+    setQrScannerOpen(true);
+  };
+
+  const handleQrBarcodeScanned = async (rawData: string) => {
+    if (qrScanned) return;
+    setQrScanned(true);
+    setQrScannerOpen(false);
+    const cleaned = rawData.trim().replace(/^FITRAA:/i, "").trim().toUpperCase();
+    if (!cleaned || cleaned.length < 4) {
+      setErrorMsg("QR Code inválido.");
+      return;
+    }
+    setSearchQuery(cleaned);
+    setActionBusy(true);
+    setErrorMsg(null);
+    try {
+      await socialApi.sendFriendRequest({ friendCode: cleaned });
+      setStatusMsg(`Pedido de amizade enviado para ${cleaned}.`);
+      await loadOverview(true);
+      fitraaNative.vibrate("workout_done");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Não foi possível adicionar este código."
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const handleDeletePost = async () => {
     if (!deletePostTarget) return;
     setActionBusy(true);
+    setErrorMsg(null);
     try {
       await socialApi.deletePost(deletePostTarget.id);
       setDeletePostTarget(null);
       setStoryIndex(null);
       await invalidateCachePrefix("social_");
       await loadOverview(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Erro ao excluir publicação.");
     } finally {
       setActionBusy(false);
     }
@@ -242,6 +298,7 @@ export default function FriendsScreen() {
 
   const handleSendFriendRequest = async (targetUserId: string) => {
     setActionBusy(true);
+    setErrorMsg(null);
     try {
       await socialApi.sendFriendRequest({ targetUserId });
       setStatusMsg("Pedido de amizade enviado.");
@@ -263,10 +320,13 @@ export default function FriendsScreen() {
 
   const handleRespondFriend = async (friendshipId: string, accept: boolean) => {
     setActionBusy(true);
+    setErrorMsg(null);
     try {
       await socialApi.respondFriendRequest(friendshipId, accept);
       await loadOverview(true);
       fitraaNative.vibrate("tap");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Erro ao responder pedido.");
     } finally {
       setActionBusy(false);
     }
@@ -275,10 +335,13 @@ export default function FriendsScreen() {
   const handleRemoveFriend = async () => {
     if (!removeFriendTarget) return;
     setActionBusy(true);
+    setErrorMsg(null);
     try {
       await socialApi.removeFriendship(removeFriendTarget.friendshipId);
       setRemoveFriendTarget(null);
       await loadOverview(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Erro ao remover amigo.");
     } finally {
       setActionBusy(false);
     }
@@ -286,9 +349,12 @@ export default function FriendsScreen() {
 
   const handleCancelOutgoing = async (friendshipId: string) => {
     setActionBusy(true);
+    setErrorMsg(null);
     try {
       await socialApi.removeFriendship(friendshipId);
       await loadOverview(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Erro ao cancelar pedido.");
     } finally {
       setActionBusy(false);
     }
@@ -301,7 +367,7 @@ export default function FriendsScreen() {
       setFriendProfile(prof);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Nao foi possivel abrir o perfil."
+        err instanceof Error ? err.message : "Não foi possível abrir o perfil."
       );
     } finally {
       setLoadingProfile(false);
@@ -311,6 +377,7 @@ export default function FriendsScreen() {
   const handleSendJointInvite = async () => {
     if (!jointTarget) return;
     setSendingJoint(true);
+    setErrorMsg(null);
     try {
       await socialApi.inviteJointWorkout({
         friendUserId: jointTarget.userId,
@@ -331,6 +398,7 @@ export default function FriendsScreen() {
 
   const handleRespondJoint = async (inviteId: string, accept: boolean) => {
     setActionBusy(true);
+    setErrorMsg(null);
     try {
       await socialApi.respondJointWorkout(inviteId, accept);
       if (accept) {
@@ -339,6 +407,8 @@ export default function FriendsScreen() {
       }
       await loadOverview(true);
       fitraaNative.vibrate("tap");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Erro ao responder convite.");
     } finally {
       setActionBusy(false);
     }
@@ -562,7 +632,7 @@ export default function FriendsScreen() {
                           ? "Treino do remetente"
                           : inv.mode === "RECEIVER_WORKOUT"
                             ? "Seu treino"
-                            : "Treino hibrido"}
+                            : "Treino híbrido"}
                         {inv.note ? ` · ${inv.note}` : ""}
                       </Text>
                     </View>
@@ -779,7 +849,7 @@ export default function FriendsScreen() {
               ]}
             >
               <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
-                SEU CODIGO DE AMIZADE
+                SEU CÓDIGO DE AMIZADE
               </Text>
               <View style={styles.codeRow}>
                 <Text
@@ -810,29 +880,46 @@ export default function FriendsScreen() {
               </View>
             </View>
 
-            {/* Search by Name or Friend Code */}
-            <View
-              style={[
-                styles.searchWrap,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-            >
-              <Search size={17} color={colors.inkMuted} />
-              <TextInput
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="Buscar por nome ou codigo FIT-..."
-                placeholderTextColor={colors.inkMuted}
-                autoCapitalize="none"
-                style={{ flex: 1, color: colors.ink, fontSize: 14 }}
-              />
-              {searching ? (
-                <ActivityIndicator size="small" color={colors.accent} />
-              ) : searchQuery.length > 0 ? (
-                <Pressable onPress={() => setSearchQuery("")}>
-                  <X size={16} color={colors.inkMuted} />
-                </Pressable>
-              ) : null}
+            {/* Buscar por Nome, Código ou QR Code */}
+            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+              <View
+                style={[
+                  styles.searchWrap,
+                  { flex: 1, backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <Search size={17} color={colors.inkMuted} />
+                <TextInput
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  placeholder="Buscar por nome ou código FIT-..."
+                  placeholderTextColor={colors.inkMuted}
+                  autoCapitalize="none"
+                  style={{ flex: 1, color: colors.ink, fontSize: 14 }}
+                />
+                {searching ? (
+                  <ActivityIndicator size="small" color={colors.accent} />
+                ) : searchQuery.length > 0 ? (
+                  <Pressable onPress={() => setSearchQuery("")}>
+                    <X size={16} color={colors.inkMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+              <Pressable
+                onPress={handleOpenQrScanner}
+                style={[
+                  styles.searchWrap,
+                  {
+                    width: 48,
+                    paddingHorizontal: 0,
+                    justifyContent: "center",
+                    backgroundColor: colors.accentSoft,
+                    borderColor: colors.accent,
+                  },
+                ]}
+              >
+                <QrCode size={19} color={colors.accent} />
+              </Pressable>
             </View>
 
             {searchResults.length > 0 ? (
@@ -967,7 +1054,7 @@ export default function FriendsScreen() {
                 ]}
               >
                 <Text style={{ color: colors.inkSecondary, fontSize: 13, textAlign: "center" }}>
-                  Busque um amigo pelo nome ou compartilhe seu codigo {overview?.myFriendCode}.
+                  Busque um amigo pelo nome, escaneie o QR Code ou compartilhe seu código {overview?.myFriendCode}.
                 </Text>
               </View>
             ) : (
@@ -994,7 +1081,7 @@ export default function FriendsScreen() {
                         {fr.fullName}
                       </Text>
                       <Text style={{ color: colors.inkMuted, fontSize: 12, marginTop: 2 }}>
-                        {fr.streakDays}d sequencia · {fr.sharedStreakDays}d em dupla
+                        {fr.streakDays}d sequência · {fr.sharedStreakDays}d em dupla
                       </Text>
                     </View>
                     {fr.trainedToday ? (
@@ -1082,10 +1169,10 @@ export default function FriendsScreen() {
                   <AvatarView name={entry.fullName} avatarUrl={entry.avatarUrl} size={34} />
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "800" }}>
-                      {entry.fullName} {entry.isMe ? "(Voce)" : ""}
+                      {entry.fullName} {entry.isMe ? "(Você)" : ""}
                     </Text>
                     <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                      {entry.completedWorkouts28d} treinos · {entry.streakDays}d sequencia
+                      {entry.completedWorkouts28d} treinos · {entry.streakDays}d sequência
                     </Text>
                   </View>
                   <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "900" }}>
@@ -1104,12 +1191,12 @@ export default function FriendsScreen() {
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Swords size={16} color={colors.accent} />
                 <Text style={[styles.eyebrow, { color: colors.ink }]}>
-                  DISPUTA POR EXERCICIO
+                  DISPUTA POR EXERCÍCIO
                 </Text>
               </View>
               {(overview?.exerciseDuels?.length ?? 0) === 0 ? (
                 <Text style={{ color: colors.inkMuted, fontSize: 13 }}>
-                  Quando voce e seus amigos registrarem cargas no mesmo exercicio, a disputa aparece aqui.
+                  Quando você e seus amigos registrarem cargas no mesmo exercício, a disputa aparece aqui.
                 </Text>
               ) : (
                 overview!.exerciseDuels.map((duel) => (
@@ -1189,13 +1276,19 @@ export default function FriendsScreen() {
                     {activeStory.authorName}
                   </Text>
                   <Text style={{ color: "#D4D4D8", fontSize: 11 }}>
-                    {formatRelativeTime(activeStory.createdAt)} · {activeStory.streakDays}d sequencia
+                    {formatRelativeTime(activeStory.createdAt)} · {activeStory.streakDays}d sequência
                   </Text>
                 </View>
               </View>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                 {activeStory.isMine ? (
-                  <Pressable onPress={() => setDeletePostTarget(activeStory)}>
+                  <Pressable
+                    onPress={() => {
+                      const target = activeStory;
+                      setStoryIndex(null);
+                      setTimeout(() => setDeletePostTarget(target), 80);
+                    }}
+                  >
                     <Trash2 size={19} color="#FCA5A5" />
                   </Pressable>
                 ) : null}
@@ -1270,7 +1363,7 @@ export default function FriendsScreen() {
         visible={Boolean(galleryPreviewUri)}
         onClose={() => setGalleryPreviewUri(null)}
         title="Publicar no feed"
-        subtitle="Visivel apenas para seus amigos"
+        subtitle="Visível apenas para seus amigos"
       >
         {galleryPreviewUri ? (
           <View style={{ gap: 14 }}>
@@ -1360,7 +1453,7 @@ export default function FriendsScreen() {
                 <Text style={{ color: colors.accent, fontSize: 18, fontWeight: "900" }}>
                   {friendProfile.streakDays}d
                 </Text>
-                <Text style={{ color: colors.inkMuted, fontSize: 11 }}>Sequencia</Text>
+                <Text style={{ color: colors.inkMuted, fontSize: 11 }}>Sequência</Text>
               </View>
               <View
                 style={[
@@ -1418,7 +1511,7 @@ export default function FriendsScreen() {
         visible={Boolean(jointTarget)}
         onClose={() => setJointTarget(null)}
         title={`Treinar com ${jointTarget?.fullName || ""}`}
-        subtitle="Escolha qual treino voces farao juntos hoje"
+        subtitle="Escolha qual treino vocês farão juntos hoje"
         centered
       >
         <View style={{ gap: 10 }}>
@@ -1426,7 +1519,7 @@ export default function FriendsScreen() {
             [
               { key: "SENDER_WORKOUT", label: "Meu treino de hoje" },
               { key: "RECEIVER_WORKOUT", label: "Treino do meu amigo" },
-              { key: "HYBRID", label: "Treino hibrido (combinado)" },
+              { key: "HYBRID", label: "Treino híbrido (combinado)" },
             ] as { key: JointWorkoutMode; label: string }[]
           ).map((opt) => {
             const active = jointMode === opt.key;
@@ -1458,7 +1551,7 @@ export default function FriendsScreen() {
           <TextInput
             value={jointNote}
             onChangeText={setJointNote}
-            placeholder="Horario ou academia (opcional)"
+            placeholder="Horário ou academia (opcional)"
             placeholderTextColor={colors.inkMuted}
             style={[
               styles.modalInput,
@@ -1499,14 +1592,60 @@ export default function FriendsScreen() {
 
       <ConfirmDialog
         visible={Boolean(deletePostTarget)}
-        title="Excluir publicacao"
-        message="Esta foto sera removida do feed e dos stories."
+        title="Excluir publicação"
+        message="Esta foto será removida do feed e dos stories."
         confirmLabel="Excluir"
         destructive
         busy={actionBusy}
         onConfirm={handleDeletePost}
         onCancel={() => setDeletePostTarget(null)}
       />
+
+      {/* Leitor de QR Code para adicionar amigo */}
+      <Modal
+        visible={qrScannerOpen}
+        animationType="slide"
+        statusBarTranslucent
+        onRequestClose={() => setQrScannerOpen(false)}
+      >
+        <SafeAreaView style={{ flex: 1, backgroundColor: "#000000" }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingHorizontal: 16,
+              paddingVertical: 14,
+            }}
+          >
+            <Text style={{ color: "#FFFFFF", fontSize: 17, fontWeight: "800" }}>
+              Escanear QR Code do amigo
+            </Text>
+            <Pressable onPress={() => setQrScannerOpen(false)} hitSlop={12}>
+              <X size={24} color="#FFFFFF" />
+            </Pressable>
+          </View>
+          <View style={{ flex: 1, overflow: "hidden", borderRadius: 20, margin: 16 }}>
+            <CameraView
+              style={StyleSheet.absoluteFill}
+              facing="back"
+              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+              onBarcodeScanned={({ data }) => void handleQrBarcodeScanned(data)}
+            />
+          </View>
+          <Text
+            style={{
+              color: "#D4D4D8",
+              fontSize: 13,
+              textAlign: "center",
+              paddingHorizontal: 24,
+              paddingBottom: 28,
+            }}
+          >
+            Aponte a câmera para o QR Code na aba Perfil → Compartilhar do seu amigo.
+          </Text>
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }

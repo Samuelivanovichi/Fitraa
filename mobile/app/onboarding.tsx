@@ -19,6 +19,7 @@ import {
   GOAL_OPTIONS,
   INJURY_OPTIONS,
   LEVEL_OPTIONS,
+  MAX_PRIORITY_MUSCLES,
   PRIORITY_MUSCLE_OPTIONS,
   SEX_OPTIONS,
 } from "../src/lib/format";
@@ -183,7 +184,7 @@ export default function OnboardingScreen() {
         {step === 1 && (
           <View style={styles.section}>
             <Text style={[styles.title, { color: colors.ink }]}>
-              Seus dados fisicos
+              Seus dados físicos
             </Text>
             <Text style={[styles.sub, { color: colors.inkSecondary }]}>
               Base para calibrar cargas e volume.
@@ -316,7 +317,7 @@ export default function OnboardingScreen() {
               Rotina e objetivo
             </Text>
             <Text style={[styles.sub, { color: colors.inkSecondary }]}>
-              Define divisao semanal e selecao de exercicios.
+              Define divisão semanal e seleção de exercícios.
             </Text>
 
             <Text style={[styles.label, { color: colors.inkSecondary }]}>
@@ -383,7 +384,7 @@ export default function OnboardingScreen() {
             </View>
 
             <Text style={[styles.label, { color: colors.inkSecondary }]}>
-              DURACAO MEDIA DO TREINO
+              DURAÇÃO MÉDIA DO TREINO
             </Text>
             <View style={styles.rowDays}>
               {[35, 45, 60, 75, 90].map((m) => {
@@ -450,29 +451,35 @@ export default function OnboardingScreen() {
         {step === 3 && (
           <View style={styles.section}>
             <Text style={[styles.title, { color: colors.ink }]}>
-              Foco e protecao articular
+              Foco e proteção articular
             </Text>
             <Text style={[styles.sub, { color: colors.inkSecondary }]}>
-              Opcional. Ajuda o motor de treino a evitar movimentos lesivos.
+              Opcional. Ajuda a montar treinos evitando movimentos que sobrecarregam suas articulações.
             </Text>
 
             <Text style={[styles.label, { color: colors.inkSecondary }]}>
-              GRUPOS PRIORITARIOS (ATE 10)
+              GRUPOS PRIORITÁRIOS (ATÉ {MAX_PRIORITY_MUSCLES}) · {priorityMuscles.length}/{MAX_PRIORITY_MUSCLES}
             </Text>
             <View style={styles.chipGrid}>
               {PRIORITY_MUSCLE_OPTIONS.map((opt) => {
                 const active = priorityMuscles.includes(opt.value);
+                const blocked =
+                  !active && priorityMuscles.length >= MAX_PRIORITY_MUSCLES;
                 return (
                   <Pressable
                     key={opt.value}
-                    onPress={() =>
-                      toggleItem(priorityMuscles, setPriorityMuscles, opt.value)
-                    }
+                    onPress={() => {
+                      if (!active && priorityMuscles.length >= MAX_PRIORITY_MUSCLES) {
+                        return;
+                      }
+                      toggleItem(priorityMuscles, setPriorityMuscles, opt.value);
+                    }}
                     style={[
                       styles.chip,
                       {
                         backgroundColor: active ? colors.accentSoft : colors.surface,
                         borderColor: active ? colors.accent : colors.border,
+                        opacity: blocked ? 0.45 : 1,
                       },
                     ]}
                   >
@@ -490,7 +497,7 @@ export default function OnboardingScreen() {
             </View>
 
             <Text style={[styles.label, { color: colors.inkSecondary }]}>
-              LESOES OU LIMITACOES (SELECIONE SE HOUVER)
+              LESÕES OU LIMITAÇÕES (SELECIONE SE HOUVER)
             </Text>
             <View style={styles.chipGrid}>
               {INJURY_OPTIONS.map((opt) => {

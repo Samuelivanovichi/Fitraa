@@ -71,7 +71,7 @@ export function TrainingToolsModal({ visible, onClose }: TrainingToolsModalProps
       visible={visible}
       onClose={onClose}
       title="Ferramentas de treino"
-      subtitle="Anilhas, calculo de 1RM e cronometro livre"
+      subtitle="Anilhas, cálculo de 1RM e cronômetro livre"
     >
       <View style={styles.tabs}>
         {(

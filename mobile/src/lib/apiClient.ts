@@ -287,8 +287,8 @@ export async function apiRequest<T>(
     throw new ApiError(
       0,
       isAbort
-        ? "Servidor demorou para responder. Verifique sua conexao e tente novamente."
-        : "Sem conexao com o servidor. Tente novamente em instantes."
+        ? "Servidor demorou para responder. Verifique sua conexão e tente novamente."
+        : "Sem conexão com o servidor. Tente novamente em instantes."
     );
   }
 
@@ -299,7 +299,7 @@ export async function apiRequest<T>(
     } else {
       await applySession(null);
       onSessionInvalidated?.();
-      throw new ApiError(401, "Sua sessao expirou. Faca login novamente.");
+      throw new ApiError(401, "Sua sessão expirou. Faça login novamente.");
     }
   }
 
@@ -323,8 +323,8 @@ export async function apiRequest<T>(
       pd.detail ||
       pd.title ||
       (res.status >= 500
-        ? "Servidor temporariamente indisponivel. Tente novamente."
-        : "Nao foi possivel concluir a solicitacao.");
+        ? "Servidor temporariamente indisponível. Tente novamente."
+        : "Não foi possível concluir a solicitação.");
     throw new ApiError(res.status, msg, pd.errors);
   }
 

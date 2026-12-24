@@ -342,7 +342,7 @@ export function AdaptiveTimerModal({
       if (hapticsEnabled) fitraaNative.vibrate("tap");
     } catch (err) {
       setSaveError(
-        err instanceof Error ? err.message : "Erro ao salvar serie."
+        err instanceof Error ? err.message : "Erro ao salvar série."
       );
     } finally {
       setSavingSet(false);
@@ -428,7 +428,7 @@ export function AdaptiveTimerModal({
     if (candidate >= safety.cautionThresholdWeight) {
       return {
         level: "CAUTION" as const,
-        text: `Zona de atencao (acima de ${safety.cautionThresholdWeight} ${unitLabel}). Mantenha tecnica rigorosa.`,
+        text: `Zona de atenção (acima de ${safety.cautionThresholdWeight} ${unitLabel}). Mantenha técnica rigorosa.`,
       };
     }
     return null;
@@ -473,7 +473,7 @@ export function AdaptiveTimerModal({
               style={{ color: colors.ink, fontSize: 16, fontWeight: "900" }}
               numberOfLines={1}
             >
-              {item.exercise?.namePt || "Exercicio"}
+              {item.exercise?.namePt || "Exercício"}
             </Text>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 2 }}>
               <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "800" }}>
@@ -834,7 +834,7 @@ export function AdaptiveTimerModal({
                 >
                   <Play size={18} color={colors.onAccent} fill={colors.onAccent} />
                   <Text style={{ color: colors.onAccent, fontSize: 15, fontWeight: "900" }}>
-                    Iniciar Serie {loggedSets.length + 1}
+                    Iniciar Série {loggedSets.length + 1}
                   </Text>
                 </Pressable>
               </View>
@@ -904,7 +904,7 @@ export function AdaptiveTimerModal({
                     <FastForward size={16} color="#FFFFFF" />
                     <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 14 }}>
                       {timerState.phase === "WORK"
-                        ? "Concluir serie"
+                        ? "Concluir série"
                         : "Pular fase"}
                     </Text>
                   </Pressable>
@@ -1133,7 +1133,7 @@ export function AdaptiveTimerModal({
                       fontSize: 12,
                     }}
                   >
-                    Concluiu ate o fim
+                    Concluiu até o fim
                   </Text>
                 </Pressable>
                 <Pressable
@@ -1181,7 +1181,7 @@ export function AdaptiveTimerModal({
                         fontSize: 14,
                       }}
                     >
-                      Salvar serie {pendingCapture.setNumber}
+                      Salvar série {pendingCapture.setNumber}
                     </Text>
                   </>
                 )}
@@ -1296,7 +1296,7 @@ export function AdaptiveTimerModal({
                   ]}
                 >
                   <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "700" }}>
-                    Serie {s.setNumber}: {s.weightUsed ?? 0} {unitLabel} x{" "}
+                    Série {s.setNumber}: {s.weightUsed ?? 0} {unitLabel} ×{" "}
                     {s.repsCompleted ?? 0}
                     {s.rpe ? ` · RPE ${s.rpe}` : ""}
                   </Text>

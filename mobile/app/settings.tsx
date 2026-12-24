@@ -11,13 +11,10 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import * as FileSystem from "expo-file-system";
-import * as Sharing from "expo-sharing";
 import {
   ArrowLeft,
   Check,
   Download,
-  FileDown,
   KeyRound,
   LogOut,
   Mail,
@@ -115,25 +112,10 @@ export default function SettingsScreen() {
       if (info) setManualUpdate(info);
       else
         setNotice(
-          `Seu FITRAA (${getInstalledAppVersion()}) ja esta na versao mais recente.`
+          `Seu FITRAA (${getInstalledAppVersion()}) já está na versão mais recente.`
         );
     } finally {
       setCheckingUpdate(false);
-    }
-  };
-
-  const handleExportLgpd = async () => {
-    setError(null);
-    try {
-      const data = await profileApi.exportData();
-      const path = `${FileSystem.cacheDirectory}fitraa_meus_dados_lgpd.json`;
-      await FileSystem.writeAsStringAsync(path, JSON.stringify(data, null, 2));
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(path, { mimeType: "application/json" });
-      }
-      setNotice("Arquivo JSON exportado conforme a LGPD.");
-    } catch {
-      setError("Nao foi possivel exportar seus dados agora.");
     }
   };
 
@@ -229,7 +211,7 @@ export default function SettingsScreen() {
           <ArrowLeft size={18} color={colors.ink} />
         </Pressable>
         <Text style={[styles.topTitle, { color: colors.ink }]}>
-          Configuracoes do app
+          Configurações do app
         </Text>
         <View style={{ width: 40 }} />
       </View>
@@ -272,7 +254,7 @@ export default function SettingsScreen() {
             { backgroundColor: colors.card, borderColor: colors.border },
           ]}
         >
-          <Text style={[styles.eyebrow, { color: colors.accent }]}>APARENCIA</Text>
+          <Text style={[styles.eyebrow, { color: colors.accent }]}>APARÊNCIA</Text>
           <View style={{ flexDirection: "row", gap: 8 }}>
             <Pressable
               onPress={() => setMode("DARK")}
@@ -406,7 +388,7 @@ export default function SettingsScreen() {
           ]}
         >
           <Text style={[styles.eyebrow, { color: colors.accent }]}>
-            TREINO, CRONOMETRO E SOM
+            TREINO, CRONÔMETRO E SOM
           </Text>
 
           <Text style={[styles.micro, { color: colors.inkMuted }]}>
@@ -441,7 +423,7 @@ export default function SettingsScreen() {
                 Alertas sonoros
               </Text>
               <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
-                Bipe nativo ao encerrar descanso
+                Aviso sonoro ao encerrar o descanso
               </Text>
             </View>
             <Switch
@@ -494,10 +476,10 @@ export default function SettingsScreen() {
           <View style={styles.toggleRow}>
             <View style={{ flex: 1 }}>
               <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "700" }}>
-                Vibracao tatil
+                Vibração tátil
               </Text>
               <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
-                Feedback nas series e fim do descanso
+                Feedback nas séries e fim do descanso
               </Text>
             </View>
             <Switch
@@ -514,7 +496,7 @@ export default function SettingsScreen() {
                 Manter tela acesa
               </Text>
               <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
-                Evita apagar a tela durante o cronometro
+                Evita apagar a tela durante o cronômetro
               </Text>
             </View>
             <Switch
@@ -526,7 +508,7 @@ export default function SettingsScreen() {
           </View>
 
           <Text style={[styles.micro, { color: colors.inkMuted }]}>
-            CONTAGEM DE PREPARO ANTES DA SERIE
+            CONTAGEM DE PREPARO ANTES DA SÉRIE
           </Text>
           <View style={{ flexDirection: "row", gap: 8 }}>
             {([0, 3, 5, 10] as const).map((s) => {
@@ -552,7 +534,7 @@ export default function SettingsScreen() {
           </View>
 
           <Text style={[styles.micro, { color: colors.inkMuted }]}>
-            DESCANSO PADRAO
+            DESCANSO PADRÃO
           </Text>
           <View style={{ flexDirection: "row", gap: 8 }}>
             {([60, 90, 120, 180] as const).map((s) => {
@@ -633,7 +615,7 @@ export default function SettingsScreen() {
           <TextInput
             value={supportMessage}
             onChangeText={setSupportMessage}
-            placeholder="Descreva sua duvida ou sugestao..."
+            placeholder="Descreva sua dúvida ou sugestão..."
             placeholderTextColor={colors.inkMuted}
             multiline
             numberOfLines={3}
@@ -687,7 +669,7 @@ export default function SettingsScreen() {
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Shield size={16} color={colors.accent} />
             <Text style={[styles.eyebrow, { color: colors.ink }]}>
-              SEGURANCA, LGPD E ATUALIZACOES
+              SEGURANÇA E ATUALIZAÇÕES
             </Text>
           </View>
 
@@ -705,7 +687,7 @@ export default function SettingsScreen() {
               <>
                 <Download size={15} color={colors.accent} />
                 <Text style={{ color: colors.accent, fontWeight: "800", fontSize: 14 }}>
-                  Verificar atualizacoes do app
+                  Verificar atualizações do app
                 </Text>
               </>
             )}
@@ -724,19 +706,6 @@ export default function SettingsScreen() {
             </Text>
           </Pressable>
 
-          <Pressable
-            onPress={handleExportLgpd}
-            style={[
-              styles.secondaryBtn,
-              { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-            ]}
-          >
-            <FileDown size={15} color={colors.ink} />
-            <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}>
-              Exportar meus dados (LGPD)
-            </Text>
-          </Pressable>
-
           {secEvents.length > 0 ? (
             <>
               <Pressable
@@ -746,7 +715,7 @@ export default function SettingsScreen() {
                 <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "800" }}>
                   {showSecEvents
                     ? "Ocultar registro de acessos"
-                    : `Ver registro de seguranca (${secEvents.length})`}
+                    : `Ver registro de segurança (${secEvents.length})`}
                 </Text>
               </Pressable>
               {showSecEvents
@@ -811,7 +780,7 @@ export default function SettingsScreen() {
           </Pressable>
 
           <Text style={{ color: colors.inkMuted, fontSize: 11, textAlign: "center", marginTop: 4 }}>
-            FITRAA {getInstalledAppVersion()} · App Nativo
+            FITRAA v{getInstalledAppVersion()}
           </Text>
         </View>
       </ScrollView>
@@ -837,7 +806,7 @@ export default function SettingsScreen() {
           <TextInput
             value={newPass}
             onChangeText={setNewPass}
-            placeholder="Nova senha (min. 8 caracteres)"
+            placeholder="Nova senha (mín. 8 caracteres)"
             placeholderTextColor={colors.inkMuted}
             secureTextEntry
             style={[
@@ -864,7 +833,7 @@ export default function SettingsScreen() {
       <ConfirmDialog
         visible={logoutConfirm}
         title="Sair da conta"
-        message="Voce precisara fazer login novamente para acessar seus treinos."
+        message="Você precisará fazer login novamente para acessar seus treinos."
         confirmLabel="Sair"
         onConfirm={handleLogout}
         onCancel={() => setLogoutConfirm(false)}
@@ -872,8 +841,8 @@ export default function SettingsScreen() {
 
       <ConfirmDialog
         visible={logoutAllConfirm}
-        title="Encerrar todas as sessoes"
-        message="Todos os dispositivos conectados serao desconectados imediatamente."
+        title="Encerrar todas as sessões"
+        message="Todos os dispositivos conectados serão desconectados imediatamente."
         confirmLabel="Encerrar"
         destructive
         onConfirm={handleLogoutAll}
@@ -884,7 +853,7 @@ export default function SettingsScreen() {
         visible={deleteModalOpen}
         onClose={() => setDeleteModalOpen(false)}
         title="Excluir conta definitivamente"
-        subtitle="Todos os seus dados serao removidos conforme a LGPD"
+        subtitle="Todos os seus dados serão removidos permanentemente"
         centered
       >
         <View style={{ gap: 12 }}>
@@ -908,7 +877,7 @@ export default function SettingsScreen() {
               <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
               <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 14 }}>
-                Confirmar exclusao
+                Confirmar exclusão
               </Text>
             )}
           </Pressable>

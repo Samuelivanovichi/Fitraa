@@ -42,6 +42,7 @@ function RootNavigator() {
           options={{ animation: "slide_from_bottom", presentation: "fullScreenModal" }}
         />
         <Stack.Screen name="ai-builder" />
+        <Stack.Screen name="routine-editor" />
       </Stack>
       <AppUpdateModal autoCheck />
     </>

@@ -8,8 +8,11 @@ import com.fitraa.infrastructure.persistence.repository.ExerciseJpaRepository;
 import jakarta.persistence.criteria.Predicate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
@@ -22,19 +25,36 @@ import org.springframework.stereotype.Repository;
 public class ExerciseRepositoryAdapter implements ExerciseRepository {
 
     private final ExerciseJpaRepository jpaRepository;
+    private volatile List<Exercise> cachedCatalog;
+    private volatile Map<UUID, Exercise> cachedById;
+    private volatile DistinctFilters cachedFilters;
 
     public ExerciseRepositoryAdapter(ExerciseJpaRepository jpaRepository) {
         this.jpaRepository = jpaRepository;
     }
 
+    private void invalidateCatalogCache() {
+        this.cachedCatalog = null;
+        this.cachedById = null;
+        this.cachedFilters = null;
+    }
+
     @Override
     public Exercise save(Exercise exercise) {
         ExerciseJpaEntity saved = jpaRepository.saveAndFlush(toEntity(exercise));
+        invalidateCatalogCache();
         return toDomain(saved);
     }
 
     @Override
     public Optional<Exercise> findById(UUID id) {
+        Map<UUID, Exercise> byId = this.cachedById;
+        if (byId != null && id != null) {
+            Exercise hit = byId.get(id);
+            if (hit != null) {
+                return Optional.of(hit);
+            }
+        }
         return jpaRepository.findById(id).map(this::toDomain);
     }
 
@@ -42,6 +62,22 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
     public List<Exercise> findAllById(Collection<UUID> ids) {
         if (ids == null || ids.isEmpty()) {
             return List.of();
+        }
+        Map<UUID, Exercise> byId = this.cachedById;
+        if (byId != null && !byId.isEmpty()) {
+            List<Exercise> hits = new ArrayList<>(ids.size());
+            boolean allFound = true;
+            for (UUID id : ids) {
+                Exercise ex = byId.get(id);
+                if (ex == null) {
+                    allFound = false;
+                    break;
+                }
+                hits.add(ex);
+            }
+            if (allFound) {
+                return hits;
+            }
         }
         return jpaRepository.findAllById(ids).stream().map(this::toDomain).toList();
     }
@@ -53,6 +89,59 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
 
     @Override
     public PageResult<Exercise> search(SearchCriteria criteria) {
+        List<Exercise> snapshot = this.cachedCatalog;
+        if (snapshot != null && !snapshot.isEmpty()) {
+            String nameFilter = criteria.name() != null && !criteria.name().isBlank()
+                    ? criteria.name().trim().toLowerCase(Locale.ROOT)
+                    : null;
+            String bpFilter = criteria.bodyPart() != null && !criteria.bodyPart().isBlank()
+                    ? criteria.bodyPart().trim().toLowerCase(Locale.ROOT)
+                    : null;
+            String tmFilter = criteria.targetMuscle() != null && !criteria.targetMuscle().isBlank()
+                    ? criteria.targetMuscle().trim().toLowerCase(Locale.ROOT)
+                    : null;
+            String eqFilter = criteria.equipment() != null && !criteria.equipment().isBlank()
+                    ? criteria.equipment().trim().toLowerCase(Locale.ROOT)
+                    : null;
+
+            List<Exercise> matched = new ArrayList<>();
+            for (Exercise ex : snapshot) {
+                if (bpFilter != null && (ex.getBodyPart() == null || !ex.getBodyPart().equalsIgnoreCase(bpFilter))) {
+                    continue;
+                }
+                if (tmFilter != null && (ex.getTargetMuscle() == null || !ex.getTargetMuscle().equalsIgnoreCase(tmFilter))) {
+                    continue;
+                }
+                if (eqFilter != null && (ex.getEquipment() == null || !ex.getEquipment().equalsIgnoreCase(eqFilter))) {
+                    continue;
+                }
+                if (nameFilter != null) {
+                    boolean hit = (ex.getNamePt() != null && ex.getNamePt().toLowerCase(Locale.ROOT).contains(nameFilter))
+                            || (ex.getNameEn() != null && ex.getNameEn().toLowerCase(Locale.ROOT).contains(nameFilter))
+                            || (ex.getNameEs() != null && ex.getNameEs().toLowerCase(Locale.ROOT).contains(nameFilter));
+                    if (!hit) {
+                        continue;
+                    }
+                }
+                matched.add(ex);
+            }
+            int page = Math.max(0, criteria.page());
+            int size = Math.max(1, criteria.size());
+            int total = matched.size();
+            int from = Math.min(page * size, total);
+            int to = Math.min(from + size, total);
+            int totalPages = total == 0 ? 0 : (int) Math.ceil((double) total / size);
+            return new PageResult<>(
+                    matched.subList(from, to),
+                    page,
+                    size,
+                    total,
+                    totalPages,
+                    to < total,
+                    page > 0 && total > 0
+            );
+        }
+
         Specification<ExerciseJpaEntity> spec = buildSpecification(criteria);
         PageRequest pageable = PageRequest.of(
                 criteria.page(),
@@ -76,24 +165,48 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
 
     @Override
     public List<Exercise> findAll() {
-        return jpaRepository.findAll(Sort.by(Sort.Direction.ASC, "namePt"))
+        List<Exercise> snapshot = this.cachedCatalog;
+        if (snapshot != null && !snapshot.isEmpty()) {
+            return snapshot;
+        }
+        List<Exercise> loaded = jpaRepository.findAll(Sort.by(Sort.Direction.ASC, "namePt"))
                 .stream()
                 .map(this::toDomain)
                 .toList();
+        if (!loaded.isEmpty()) {
+            Map<UUID, Exercise> index = new LinkedHashMap<>(loaded.size() * 2);
+            for (Exercise ex : loaded) {
+                index.put(ex.getId(), ex);
+            }
+            this.cachedById = Collections.unmodifiableMap(index);
+            this.cachedCatalog = List.copyOf(loaded);
+            return this.cachedCatalog;
+        }
+        return loaded;
     }
 
     @Override
     public long count() {
+        List<Exercise> snapshot = this.cachedCatalog;
+        if (snapshot != null && !snapshot.isEmpty()) {
+            return snapshot.size();
+        }
         return jpaRepository.count();
     }
 
     @Override
     public DistinctFilters findDistinctFilters() {
-        return new DistinctFilters(
+        DistinctFilters filters = this.cachedFilters;
+        if (filters != null) {
+            return filters;
+        }
+        DistinctFilters loaded = new DistinctFilters(
                 jpaRepository.findDistinctBodyParts(),
                 jpaRepository.findDistinctTargetMuscles(),
                 jpaRepository.findDistinctEquipments()
         );
+        this.cachedFilters = loaded;
+        return loaded;
     }
 
     private Specification<ExerciseJpaEntity> buildSpecification(SearchCriteria criteria) {

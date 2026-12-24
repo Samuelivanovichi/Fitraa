@@ -4064,16 +4064,19 @@ public class LocalWorkoutEngine {
             if (t.contains("back") || t.contains("costa") || t.contains("lat") || t.contains("espalda")) {
                 groups.add(MuscleGroup.BACK_VERTICAL);
             }
+            if (t.contains("trap") || t.contains("lombar") || t.contains("lower_back") || t.contains("rhomb")) {
+                groups.add(MuscleGroup.BACK_HORIZONTAL);
+            }
             if (t.contains("quad") || t.contains("perna") || t.contains("leg") || t.contains("pierna")) {
                 groups.add(MuscleGroup.QUADS);
             }
-            if (t.contains("glute") || t.contains("hamstring") || t.contains("posterior")) {
+            if (t.contains("glute") || t.contains("hamstring") || t.contains("posterior") || t.contains("adduct") || t.contains("abduct") || t.contains("adut") || t.contains("abdut")) {
                 groups.add(MuscleGroup.HAMSTRINGS_GLUTES);
             }
             if (t.contains("shoulder") || t.contains("delt") || t.contains("ombro") || t.contains("hombro")) {
                 groups.add(MuscleGroup.SHOULDERS_ISOLATION);
             }
-            if (t.contains("bicep") || t.contains("arm") || t.contains("bra")) {
+            if (t.contains("bicep") || t.contains("forearm") || t.contains("antebra") || t.contains("arm") || t.contains("bra")) {
                 groups.add(MuscleGroup.BICEPS);
             }
             if (t.contains("tricep")) {

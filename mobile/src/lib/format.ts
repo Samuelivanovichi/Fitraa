@@ -15,7 +15,7 @@ import type {
   WeightUnit,
 } from "./types";
 
-// Verified exact hex accents (100% consistent with preview swatches)
+// Cores de destaque verificadas (100% fiéis aos previews das bolinhas)
 export const ACCENT_HEX: Record<AccentColor, { hex: string; label: string; onAccent: string }> = {
   CRIMSON: { hex: "#E11D2E", label: "Carmesim", onAccent: "#FFFFFF" },
   ORANGE: { hex: "#F97316", label: "Laranja", onAccent: "#FFFFFF" },
@@ -26,7 +26,7 @@ export const ACCENT_HEX: Record<AccentColor, { hex: string; label: string; onAcc
   BLUE: { hex: "#3B82F6", label: "Azul", onAccent: "#FFFFFF" },
   PURPLE: { hex: "#8B5CF6", label: "Roxo", onAccent: "#FFFFFF" },
   ROSE: { hex: "#F43F5E", label: "Rosa", onAccent: "#FFFFFF" },
-  SLATE: { hex: "#94A3B8", label: "Aco", onAccent: "#0F172A" },
+  SLATE: { hex: "#94A3B8", label: "Aço", onAccent: "#0F172A" },
   WHITE: { hex: "#F4F4F5", label: "Branco", onAccent: "#09090B" },
 };
 
@@ -140,10 +140,10 @@ export const THEME_PRESET_META: {
   accent: AccentColor;
   dots: [string, string, string];
 }[] = [
-  { key: "DEFAULT", label: "Padrao", accent: "CRIMSON", dots: ["#08080A", "#232329", "#E11D2E"] },
-  { key: "SCARLET_DOMAIN", label: "Dominio Escarlate", accent: "CRIMSON", dots: ["#080811", "#2A2A4F", "#E11D2E"] },
+  { key: "DEFAULT", label: "Padrão", accent: "CRIMSON", dots: ["#08080A", "#232329", "#E11D2E"] },
+  { key: "SCARLET_DOMAIN", label: "Domínio Escarlate", accent: "CRIMSON", dots: ["#080811", "#2A2A4F", "#E11D2E"] },
   { key: "PHANTOM_VIOLET", label: "Violeta Fantasma", accent: "PURPLE", dots: ["#0C0713", "#372654", "#8B5CF6"] },
-  { key: "STEEL_AURA", label: "Aura de Aco", accent: "BLUE", dots: ["#070D15", "#253B59", "#3B82F6"] },
+  { key: "STEEL_AURA", label: "Aura de Aço", accent: "BLUE", dots: ["#070D15", "#253B59", "#3B82F6"] },
   { key: "EMERALD_REALM", label: "Reino Esmeralda", accent: "EMERALD", dots: ["#06100B", "#21402F", "#10B981"] },
   { key: "DEEP_ABYSS", label: "Abismo Profundo", accent: "TEAL", dots: ["#040D16", "#1B3B5A", "#14B8A6"] },
   { key: "DESERT_ALCHEMY", label: "Alquimia do Deserto", accent: "GOLD", dots: ["#0C0E0A", "#2E3826", "#EAB308"] },
@@ -153,11 +153,11 @@ export const THEME_PRESET_META: {
   { key: "URBAN_WEB", label: "Urbano", accent: "CRIMSON", dots: ["#070B16", "#263763", "#E11D2E"] },
   { key: "TIME_LABYRINTH", label: "Labirinto", accent: "GOLD", dots: ["#080B0E", "#2C3B4B", "#EAB308"] },
   { key: "GILDED_ROSE", label: "Rosa Dourada", accent: "ROSE", dots: ["#080D1E", "#293C73", "#F43F5E"] },
-  { key: "IMPERIAL_SALON", label: "Salao Imperial", accent: "BLUE", dots: ["#080E1C", "#24365C", "#3B82F6"] },
+  { key: "IMPERIAL_SALON", label: "Salão Imperial", accent: "BLUE", dots: ["#080E1C", "#24365C", "#3B82F6"] },
 ];
 
 export const SOUND_PROFILE_OPTIONS: { key: SoundProfile; label: string }[] = [
-  { key: "TACTICAL_BEEP", label: "Bipe Tatico" },
+  { key: "TACTICAL_BEEP", label: "Bipe Tático" },
   { key: "BOXING_BELL", label: "Sino de Boxe" },
   { key: "CLEAN_DIGITAL", label: "Digital Limpo" },
   { key: "DEEP_PULSE", label: "Pulso Grave" },
@@ -180,7 +180,7 @@ export const RECOVERY_OPTIONS: { value: RecoveryCapacity; label: string }[] = [
 ];
 
 export const ACTIVITY_OPTIONS: { value: ActivityLevel; label: string }[] = [
-  { value: "SEDENTARY", label: "Sedentario" },
+  { value: "SEDENTARY", label: "Sedentário" },
   { value: "LIGHT", label: "Leve" },
   { value: "MODERATE", label: "Moderado" },
   { value: "ACTIVE", label: "Ativo" },
@@ -247,59 +247,65 @@ export function decodeCadence(cadence: string | null | undefined): string | null
 
 export const INJURY_OPTIONS: { value: string; label: string }[] = [
   { value: "lombar", label: "Lombar / Coluna" },
-  { value: "hernia_disco", label: "Hernia de Disco / Ciatico" },
+  { value: "hernia_disco", label: "Hérnia de Disco / Ciático" },
   { value: "ombro", label: "Ombros / Manguito" },
   { value: "joelho", label: "Joelhos / Ligamentos" },
-  { value: "condromalacia", label: "Condromalacia Patelar" },
+  { value: "condromalacia", label: "Condromalácia Patelar" },
   { value: "punho_cotovelo", label: "Punho / Cotovelo" },
   { value: "quadril", label: "Quadril / Pubalgia" },
-  { value: "pescoco", label: "Cervical / Pescoco" },
-  { value: "tornozelo", label: "Tornozelo / Pe" },
+  { value: "pescoco", label: "Cervical / Pescoço" },
+  { value: "tornozelo", label: "Tornozelo / Pé" },
   { value: "peitoral", label: "Peitoral / Esterno" },
 ];
+
+export const MAX_PRIORITY_MUSCLES = 3;
 
 export const PRIORITY_MUSCLE_OPTIONS: { value: string; label: string }[] = [
   { value: "chest", label: "Peitoral" },
   { value: "back", label: "Costas / Dorsais" },
-  { value: "quads", label: "Quadriceps" },
-  { value: "hamstrings_glutes", label: "Posteriores e Gluteos" },
+  { value: "traps", label: "Trapézio" },
   { value: "shoulders", label: "Ombros" },
-  { value: "biceps", label: "Biceps" },
-  { value: "triceps", label: "Triceps" },
-  { value: "forearms", label: "Antebracos" },
+  { value: "biceps", label: "Bíceps" },
+  { value: "triceps", label: "Tríceps" },
+  { value: "forearms", label: "Antebraços" },
+  { value: "quads", label: "Quadríceps" },
+  { value: "hamstrings", label: "Posteriores de coxa" },
+  { value: "glutes", label: "Glúteos" },
+  { value: "adductors_abductors", label: "Adutores e Abdutores" },
   { value: "calves", label: "Panturrilhas" },
-  { value: "abs", label: "Abdomen / Core" },
+  { value: "abs", label: "Abdômen / Core" },
+  { value: "lower_back", label: "Lombar" },
 ];
 
 export const GOAL_OPTIONS: { value: TrainingGoal; label: string }[] = [
   { value: "HYPERTROPHY", label: "Hipertrofia" },
-  { value: "STRENGTH", label: "Forca maxima" },
-  { value: "FAT_LOSS", label: "Definicao" },
-  { value: "BODY_RECOMPOSITION", label: "Recomposicao" },
-  { value: "ENDURANCE", label: "Resistencia" },
-  { value: "GENERAL_HEALTH", label: "Saude geral" },
+  { value: "STRENGTH", label: "Força máxima" },
+  { value: "FAT_LOSS", label: "Definição" },
+  { value: "BODY_RECOMPOSITION", label: "Recomposição" },
+  { value: "ENDURANCE", label: "Resistência" },
+  { value: "GENERAL_HEALTH", label: "Saúde geral" },
   { value: "ATHLETIC_PERFORMANCE", label: "Performance" },
 ];
 
 export const EQUIPMENT_OPTIONS: { value: EquipmentAccess; label: string }[] = [
   { value: "FULL_GYM", label: "Academia completa" },
   { value: "HOME_DUMBBELLS", label: "Casa com halteres" },
-  { value: "HOME_BARBELL", label: "Home Gym com barra" },
+  { value: "HOME_BARBELL", label: "Em casa com barra" },
   { value: "CALISTHENICS", label: "Calistenia / Peso corporal" },
-  { value: "MINIMAL_BANDS", label: "Elasticos / Minimo" },
+  { value: "MINIMAL_BANDS", label: "Elásticos / Mínimo" },
 ];
 
 export const LEVEL_OPTIONS: { value: FitnessLevel; label: string }[] = [
   { value: "BEGINNER", label: "Iniciante" },
-  { value: "INTERMEDIATE", label: "Intermediario" },
-  { value: "ADVANCED", label: "Avancado" },
+  { value: "INTERMEDIATE", label: "Intermediário" },
+  { value: "ADVANCED", label: "Avançado" },
 ];
 
 export const SEX_OPTIONS: { value: Sex; label: string }[] = [
   { value: "MALE", label: "Masculino" },
   { value: "FEMALE", label: "Feminino" },
   { value: "OTHER", label: "Outro" },
-  { value: "PREFER_NOT_TO_SAY", label: "Nao informar" },
+  { value: "PREFER_NOT_TO_SAY", label: "Não informar" },
 ];
 
 const WEEKDAYS_SHORT: Record<number, string> = {
@@ -308,14 +314,24 @@ const WEEKDAYS_SHORT: Record<number, string> = {
   3: "Qua",
   4: "Qui",
   5: "Sex",
-  6: "Sab",
+  6: "Sáb",
   7: "Dom",
+};
+
+const WEEKDAYS_LONG: Record<number, string> = {
+  1: "Segunda-feira",
+  2: "Terça-feira",
+  3: "Quarta-feira",
+  4: "Quinta-feira",
+  5: "Sexta-feira",
+  6: "Sábado",
+  7: "Domingo",
 };
 
 const MONTHS_PT: Record<number, string> = {
   1: "Janeiro",
   2: "Fevereiro",
-  3: "Marco",
+  3: "Março",
   4: "Abril",
   5: "Maio",
   6: "Junho",
@@ -342,18 +358,18 @@ const SPLIT_LABELS: Partial<Record<SplitType, string>> = {
   TORSO_LIMBS: "Torso / Limbs",
   ANTERIOR_POSTERIOR: "Anterior / Posterior",
   HLM: "HLM",
-  SPECIALIZATION: "Especializacao",
+  SPECIALIZATION: "Especialização",
   CUSTOM: "Personalizada",
 };
 
 const TECHNIQUE_SHORT: Partial<Record<TrainingTechnique, string>> = {
   STRAIGHT_SETS: "Retas",
-  ASCENDING_PYRAMID: "Piramide +",
-  REVERSE_PYRAMID: "Piramide Rev.",
+  ASCENDING_PYRAMID: "Pirâmide +",
+  REVERSE_PYRAMID: "Pirâmide Rev.",
   WAVE_LOADING: "Wave",
   GVT: "GVT 10x10",
   FST_7: "FST-7",
-  CLUSTER_SET: "Cluster",
+  CLUSTER_SET: "Cluster Set",
   REST_PAUSE: "Rest-Pause",
   MYO_REPS: "Myo-Reps",
   EMOM: "EMOM",
@@ -361,18 +377,18 @@ const TECHNIQUE_SHORT: Partial<Record<TrainingTechnique, string>> = {
   EDT: "EDT",
   DROP_SET: "Drop Set",
   STRIP_SET: "Strip Set",
-  MECHANICAL_DROP_SET: "Drop Mecanico",
+  MECHANICAL_DROP_SET: "Drop Mecânico",
   LENGTHENED_PARTIALS: "Parciais",
-  METHOD_21: "Metodo 21",
+  METHOD_21: "Método 21",
   BI_SET: "Bi-Set",
   SUPER_SET: "Super-Set",
   TRI_SET: "Tri-Set",
   GIANT_SET: "Giant Set",
-  PRE_EXHAUSTION: "Pre-Exaustao",
-  POST_EXHAUSTION: "Pos-Exaustao",
-  TEMPO_TRAINING: "Cadencia",
+  PRE_EXHAUSTION: "Pré-Exaustão",
+  POST_EXHAUSTION: "Pós-Exaustão",
+  TEMPO_TRAINING: "Cadência",
   PAUSED_REPS: "Pausadas",
-  ECCENTRICS: "Excentricas",
+  ECCENTRICS: "Excêntricas",
   PEAK_CONTRACTION: "Pico",
   BFR: "BFR",
 };
@@ -381,54 +397,120 @@ const BODY_PART_PT: Record<string, string> = {
   back: "Costas",
   cardio: "Cardio",
   chest: "Peitoral",
-  "lower arms": "Antebracos",
+  "lower arms": "Antebraços",
   "lower legs": "Panturrilhas",
-  neck: "Pescoco",
+  neck: "Pescoço",
   shoulders: "Ombros",
-  "upper arms": "Bracos",
-  "upper legs": "Pernas",
-  waist: "Abdomen",
+  "upper arms": "Braços",
+  "upper legs": "Coxas e glúteos",
+  waist: "Abdômen e core",
+  general: "Geral",
 };
 
 const TARGET_MUSCLE_PT: Record<string, string> = {
-  abductors: "Abdutores",
-  abs: "Abdomen",
-  adductors: "Adutores",
-  biceps: "Biceps",
+  abductors: "Abdutores do quadril",
+  abs: "Reto abdominal",
+  adductors: "Adutores da coxa",
+  biceps: "Bíceps braquial",
   calves: "Panturrilhas",
-  "cardiovascular system": "Cardio",
+  "cardiovascular system": "Sistema cardiorrespiratório",
   delts: "Deltoides",
-  forearms: "Antebracos",
-  glutes: "Gluteos",
-  hamstrings: "Posteriores",
-  lats: "Dorsal",
-  pectorals: "Peitoral",
-  quads: "Quadriceps",
-  spine: "Lombar",
-  traps: "Trapezio",
-  triceps: "Triceps",
-  "upper back": "Costas superiores",
+  forearms: "Antebraços",
+  glutes: "Glúteos",
+  hamstrings: "Posteriores de coxa",
+  lats: "Grande dorsal",
+  "levator scapulae": "Levantador da escápula",
+  pectorals: "Peitoral maior",
+  quads: "Quadríceps",
+  "serratus anterior": "Serrátil anterior",
+  spine: "Eretores da espinha",
+  traps: "Trapézio",
+  triceps: "Tríceps braquial",
+  "upper back": "Parte superior das costas",
+  abdominals: "Abdominais",
+  "ankle stabilizers": "Estabilizadores do tornozelo",
+  ankles: "Tornozelos",
+  "anterior deltoids": "Deltoide anterior",
+  back: "Costas",
+  brachialis: "Braquial",
+  chest: "Peitoral",
+  core: "Core",
+  deltoids: "Deltoides",
+  feet: "Pés",
+  gastrocnemius: "Gastrocnêmio",
+  "grip muscles": "Músculos da pegada",
+  groin: "Virilha e adutores",
+  hands: "Mãos",
+  "hip flexors": "Flexores de quadril",
+  "hip adductors": "Adutores do quadril",
+  "hip abductors": "Abdutores do quadril",
+  "inner thighs": "Parte interna das coxas",
+  "lateral deltoids": "Deltoide lateral",
+  "latissimus dorsi": "Grande dorsal",
+  "lower abs": "Abdômen inferior",
+  "lower back": "Lombar",
+  "middle back": "Meio das costas",
+  neck: "Pescoço",
+  obliques: "Oblíquos",
+  quadriceps: "Quadríceps",
+  "rear deltoids": "Deltoide posterior",
+  rhomboids: "Romboides",
+  "rotator cuff": "Manguito rotador",
+  shins: "Tibial anterior",
+  shoulders: "Ombros",
+  soleus: "Sóleo",
+  sternocleidomastoid: "Esternocleidomastoideo",
+  trapezius: "Trapézio",
+  "upper chest": "Peitoral superior",
+  "wrist extensors": "Extensores de punho",
+  "wrist flexors": "Flexores de punho",
+  wrists: "Punhos",
+  "full body": "Corpo inteiro",
 };
 
 const EQUIPMENT_PT: Record<string, string> = {
-  assisted: "Maquina assistida",
-  band: "Elastico",
+  assisted: "Máquina assistida",
+  band: "Elástico",
   barbell: "Barra",
   "body weight": "Peso corporal",
-  cable: "Polia",
+  "bosu ball": "Meia bola BOSU",
+  cable: "Polia / Cabo",
   dumbbell: "Halteres",
+  "elliptical machine": "Elíptico",
   "ez barbell": "Barra W",
+  hammer: "Máquina articulada Hammer",
   kettlebell: "Kettlebell",
-  "leverage machine": "Maquina articulada",
-  "olympic barbell": "Barra olimpica",
-  "resistance band": "Elastico",
-  "sled machine": "Maquina guiada",
-  "smith machine": "Smith",
+  "leverage machine": "Máquina articulada",
+  "medicine ball": "Medicine ball",
+  "olympic barbell": "Barra olímpica",
+  "resistance band": "Faixa elástica",
+  roller: "Rolo de liberação",
+  rope: "Corda",
+  "skierg machine": "SkiErg",
+  "sled machine": "Máquina guiada / Trenó",
+  "smith machine": "Máquina Smith",
+  "stability ball": "Bola suíça",
+  "stationary bike": "Bicicleta ergométrica",
+  "stepmill machine": "Simulador de escada",
+  tire: "Pneu",
+  "trap bar": "Barra hexagonal",
+  "upper body ergometer": "Ergômetro de superiores",
   weighted: "Carga adicional",
+  "wheel roller": "Roda abdominal",
 };
+
+function formatCatalogFallback(value: string): string {
+  const cleaned = value.trim();
+  if (!cleaned) return "";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
 
 export function formatWeekdayShort(dow: number): string {
   return WEEKDAYS_SHORT[dow] ?? String(dow);
+}
+
+export function formatWeekdayLong(dow: number): string {
+  return WEEKDAYS_LONG[dow] ?? String(dow);
 }
 
 export function formatMonthName(month: number): string {
@@ -457,17 +539,20 @@ export function formatTechniqueShort(t: TrainingTechnique | null | undefined): s
 
 export function formatBodyPart(v: string | null | undefined): string {
   if (!v) return "";
-  return BODY_PART_PT[v.trim().toLowerCase()] ?? v;
+  const key = v.trim().toLowerCase();
+  return BODY_PART_PT[key] ?? TARGET_MUSCLE_PT[key] ?? formatCatalogFallback(v);
 }
 
 export function formatTargetMuscle(v: string | null | undefined): string {
   if (!v) return "";
-  return TARGET_MUSCLE_PT[v.trim().toLowerCase()] ?? v;
+  const key = v.trim().toLowerCase();
+  return TARGET_MUSCLE_PT[key] ?? BODY_PART_PT[key] ?? formatCatalogFallback(v);
 }
 
 export function formatEquipment(v: string | null | undefined): string {
   if (!v) return "";
-  return EQUIPMENT_PT[v.trim().toLowerCase()] ?? v;
+  const key = v.trim().toLowerCase();
+  return EQUIPMENT_PT[key] ?? formatCatalogFallback(v);
 }
 
 export function formatHolidayTitle(name: string | null | undefined): string {
@@ -521,11 +606,19 @@ export function formatDateHeader(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   if (!y || !m || !d) return iso;
   const dt = new Date(y, m - 1, d);
-  const weekday = ["Domingo", "Segunda", "Terca", "Quarta", "Quinta", "Sexta", "Sabado"][dt.getDay()];
+  const weekday = [
+    "Domingo",
+    "Segunda-feira",
+    "Terça-feira",
+    "Quarta-feira",
+    "Quinta-feira",
+    "Sexta-feira",
+    "Sábado",
+  ][dt.getDay()];
   return `${weekday}, ${String(d).padStart(2, "0")} de ${MONTHS_PT[m] ?? m}`;
 }
 
-// World-record safe plate calculator (cap 550 kg total — safely above 501kg deadlift WR, prevents crashes)
+// Teto seguro acima do recorde mundial de barra livre (501 kg) para impedir travamentos
 export const MAX_BARBELL_TOTAL_KG = 550;
 
 export function calculatePlatesPerSide(
@@ -553,7 +646,6 @@ export function calculatePlatesPerSide(
   };
 }
 
-// Calibrated set duration estimate accounting for 4-digit cadence (e.g. 3-1-1-0) + transition buffer
 export function estimateSetDurationSeconds(
   repsTarget: string | null | undefined,
   cadence: string | null | undefined,

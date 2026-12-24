@@ -77,7 +77,7 @@ export default function CameraStoryScreen() {
         setCapturedUri(photo.uri);
       }
     } catch {
-      setError("Nao foi possivel tirar a foto. Tente novamente.");
+      setError("Não foi possível tirar a foto. Tente novamente.");
     } finally {
       setCapturing(false);
     }
@@ -115,7 +115,7 @@ export default function CameraStoryScreen() {
       setError(
         err instanceof Error
           ? err.message
-          : "Erro ao publicar foto. Verifique sua conexao."
+          : "Erro ao publicar foto. Verifique sua conexão."
       );
     } finally {
       setUploading(false);

@@ -83,7 +83,7 @@ export function AppUpdateModal({
         setError(
           err instanceof Error
             ? err.message
-            : "Nao foi possivel iniciar o instalador."
+            : "Não foi possível iniciar o instalador."
         );
       }
       return;
@@ -117,7 +117,7 @@ export function AppUpdateModal({
       setError(
         err instanceof Error
           ? err.message
-          : "Erro ao baixar atualizacao. Tente novamente."
+          : "Erro ao baixar atualização. Tente novamente."
       );
     } finally {
       setDownloading(false);
@@ -135,8 +135,8 @@ export function AppUpdateModal({
     <AppSheetModal
       visible={Boolean(activeUpdate)}
       onClose={handleClose}
-      title="Nova atualizacao disponivel"
-      subtitle={`Versao ${activeUpdate.currentVersion} -> ${activeUpdate.latestVersion}${sizeLabel ? ` · ${sizeLabel}` : ""}`}
+      title="Nova atualização disponível"
+      subtitle={`Versão ${activeUpdate.currentVersion} → ${activeUpdate.latestVersion}${sizeLabel ? ` · ${sizeLabel}` : ""}`}
       centered
     >
       <View style={{ gap: 14 }}>
@@ -180,7 +180,7 @@ export function AppUpdateModal({
                 flex: 1,
               }}
             >
-              Ative "Permitir desta fonte" nas configuracoes do Android e volte para tocar em Instalar agora.
+              Ative "Permitir desta fonte" nas configurações do Android e volte para tocar em Instalar agora.
             </Text>
           </View>
         ) : null}
@@ -195,7 +195,7 @@ export function AppUpdateModal({
           <View style={{ gap: 8 }}>
             <View style={styles.progressRow}>
               <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "800" }}>
-                Baixando atualizacao... {progressPct}%
+                Baixando atualização... {progressPct}%
               </Text>
               {totalMb > 0 ? (
                 <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
@@ -262,7 +262,7 @@ export function AppUpdateModal({
               <Text
                 style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}
               >
-                Agora nao
+                Agora não
               </Text>
             </Pressable>
           </View>

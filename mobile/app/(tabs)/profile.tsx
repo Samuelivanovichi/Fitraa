@@ -4,6 +4,7 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -11,9 +12,9 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
-import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
+import * as Clipboard from "expo-clipboard";
 import Svg, { Circle, Line, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import {
   BarChart3,
@@ -23,27 +24,30 @@ import {
   ChevronRight,
   Copy,
   Flame,
+  QrCode,
   Settings,
   Share2,
-  Trash2,
   TrendingUp,
 } from "lucide-react-native";
 import { useAuth } from "../../src/contexts/AuthContext";
 import { useTheme } from "../../src/contexts/ThemeContext";
 import { AvatarView } from "../../src/components/AvatarView";
-import { AppSheetModal, ConfirmDialog } from "../../src/components/AppModal";
-import { WorkoutShareCardModal } from "../../src/components/WorkoutShareCardModal";
-import { profileApi, progressApi, sharesApi } from "../../src/lib/endpoints";
+import { AppSheetModal } from "../../src/components/AppModal";
+import { QrCodeSvg } from "../../src/components/QrCodeSvg";
+import {
+  profileApi,
+  progressApi,
+  socialApi,
+} from "../../src/lib/endpoints";
 import {
   ACTIVITY_OPTIONS,
   calculateBmi,
   EQUIPMENT_OPTIONS,
   formatMonthName,
-  formatVolume,
-  getTodayIsoDate,
   GOAL_OPTIONS,
   INJURY_OPTIONS,
   LEVEL_OPTIONS,
+  MAX_PRIORITY_MUSCLES,
   PRIORITY_MUSCLE_OPTIONS,
   RECOVERY_OPTIONS,
   SEX_OPTIONS,
@@ -59,7 +63,7 @@ import type {
   ProgressOverviewResponse,
   RecoveryCapacity,
   Sex,
-  SharedWorkoutSummaryView,
+  SocialOverviewView,
   StressLevel,
   SystemicCoachOverview,
   TrainingGoal,
@@ -70,31 +74,31 @@ type ProfileSubTab = "PROGRESS" | "FICHA" | "SHARES";
 export default function ProfileScreen() {
   const router = useRouter();
   const { user, setUser, refreshProfile } = useAuth();
-  const { colors, weightUnit } = useTheme();
+  const { colors, weightUnit, hapticsEnabled } = useTheme();
   const now = new Date();
 
   const [subTab, setSubTab] = useState<ProfileSubTab>("PROGRESS");
   const [selYear, setSelYear] = useState(now.getFullYear());
   const [selMonth, setSelMonth] = useState(now.getMonth() + 1);
-
   const progKey = `progress_${selYear}_${selMonth}`;
-  const [progress, setProgress] = useState<ProgressOverviewResponse | null>(() =>
-    getCachedSync<ProgressOverviewResponse>(progKey)
+
+  const [progress, setProgress] = useState<ProgressOverviewResponse | null>(
+    () => getCachedSync<ProgressOverviewResponse>(progKey)
   );
   const [coach, setCoach] = useState<SystemicCoachOverview | null>(() =>
     getCachedSync<SystemicCoachOverview>("progress_coach")
   );
-  const [myShares, setMyShares] = useState<SharedWorkoutSummaryView[]>([]);
+  const [friendCode, setFriendCode] = useState<string>(
+    () => getCachedSync<SocialOverviewView>("social_overview")?.myFriendCode ?? ""
+  );
   const [loading, setLoading] = useState(() => !getCachedSync(progKey));
   const [refreshing, setRefreshing] = useState(false);
-  const [avatarBusy, setAvatarBusy] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  // Exercise progress detail modal
+  // Detalhe do exercício
   const [exDetail, setExDetail] = useState<ExerciseProgressDetailResponse | null>(null);
   const [loadingExDetail, setLoadingExDetail] = useState(false);
 
-  // Full Scientific Ficha Tecnica form (directly in Profile!)
+  // Ficha técnica completa
   const [fullName, setFullName] = useState(user?.fullName ?? "");
   const [weightKg, setWeightKg] = useState(user?.weightKg ? String(user.weightKg) : "");
   const [heightCm, setHeightCm] = useState(user?.heightCm ? String(user.heightCm) : "");
@@ -105,7 +109,7 @@ export default function ProfileScreen() {
   const [sex, setSex] = useState<Sex>(user?.sex ?? "MALE");
   const [level, setLevel] = useState<FitnessLevel>(user?.fitnessLevel ?? "INTERMEDIATE");
   const [expMonths, setExpMonths] = useState(
-    user?.trainingExperienceMonths ? String(user.trainingExperienceMonths) : "12"
+    user?.trainingExperienceMonths != null ? String(user.trainingExperienceMonths) : ""
   );
   const [goal, setGoal] = useState<TrainingGoal>(user?.primaryGoal ?? "HYPERTROPHY");
   const [daysPerWeek, setDaysPerWeek] = useState<number>(user?.daysPerWeekAvailable ?? 4);
@@ -114,7 +118,7 @@ export default function ProfileScreen() {
     user?.equipmentAccess ?? "FULL_GYM"
   );
   const [sleepHours, setSleepHours] = useState(
-    user?.sleepHoursAvg ? String(user.sleepHoursAvg) : "7"
+    user?.sleepHoursAvg != null ? String(user.sleepHoursAvg) : "7"
   );
   const [stress, setStress] = useState<StressLevel>(user?.stressLevel ?? "MODERATE");
   const [recovery, setRecovery] = useState<RecoveryCapacity>(
@@ -125,15 +129,14 @@ export default function ProfileScreen() {
   );
   const [injuries, setInjuries] = useState<string[]>(user?.injuriesLimitations ?? []);
   const [priorityMuscles, setPriorityMuscles] = useState<string[]>(
-    user?.priorityMuscleGroups ?? []
+    (user?.priorityMuscleGroups ?? []).slice(0, MAX_PRIORITY_MUSCLES)
   );
   const [savingFicha, setSavingFicha] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [deleteShareTarget, setDeleteShareTarget] =
-    useState<SharedWorkoutSummaryView | null>(null);
-  const [shareCardOpen, setShareCardOpen] = useState(false);
-
-  // Sync form with user profile
   useEffect(() => {
     if (!user) return;
     setFullName(user.fullName ?? "");
@@ -154,24 +157,32 @@ export default function ProfileScreen() {
     if (user.recoveryCapacity) setRecovery(user.recoveryCapacity);
     if (user.activityLevel) setActivity(user.activityLevel);
     setInjuries(user.injuriesLimitations ?? []);
-    setPriorityMuscles(user.priorityMuscleGroups ?? []);
+    setPriorityMuscles(
+      (user.priorityMuscleGroups ?? []).slice(0, MAX_PRIORITY_MUSCLES)
+    );
   }, [user?.id, user?.updatedAt]);
 
   const loadData = useCallback(
     async (silent = false) => {
-      const cached = await getCached<ProgressOverviewResponse>(progKey);
-      if (cached) {
-        setProgress(cached);
+      const [cachedProg, cachedSocial] = await Promise.all([
+        getCached<ProgressOverviewResponse>(progKey),
+        getCached<SocialOverviewView>("social_overview"),
+      ]);
+      if (cachedProg) {
+        setProgress(cachedProg);
         setLoading(false);
       } else if (!silent) {
         setLoading(true);
       }
+      if (cachedSocial?.myFriendCode) {
+        setFriendCode(cachedSocial.myFriendCode);
+      }
 
       try {
-        const [freshProg, freshCoach, freshShares] = await Promise.all([
+        const [freshProg, freshCoach, freshSocial] = await Promise.all([
           progressApi.getOverview({ year: selYear, month: selMonth }),
           progressApi.getCoach("pt-BR").catch(() => null),
-          sharesApi.listMine().catch(() => []),
+          socialApi.getOverview().catch(() => null),
           refreshProfile(),
         ]);
         setProgress(freshProg);
@@ -179,7 +190,10 @@ export default function ProfileScreen() {
           setCoach(freshCoach);
           await setCached("progress_coach", freshCoach);
         }
-        setMyShares(freshShares.filter((s) => s.active));
+        if (freshSocial) {
+          setFriendCode(freshSocial.myFriendCode);
+          await setCached("social_overview", freshSocial);
+        }
         await setCached(progKey, freshProg);
       } finally {
         setLoading(false);
@@ -204,9 +218,27 @@ export default function ProfileScreen() {
     [weightKg, heightCm]
   );
 
+  const handleTogglePriorityMuscle = (val: string) => {
+    setErrorMsg(null);
+    setPriorityMuscles((prev) => {
+      if (prev.includes(val)) {
+        return prev.filter((x) => x !== val);
+      }
+      if (prev.length >= MAX_PRIORITY_MUSCLES) {
+        setErrorMsg(
+          `Você pode selecionar no máximo ${MAX_PRIORITY_MUSCLES} grupos prioritários.`
+        );
+        return prev;
+      }
+      if (hapticsEnabled) fitraaNative.vibrate("tick");
+      return [...prev, val];
+    });
+  };
+
   const handleSaveFicha = async () => {
     setSavingFicha(true);
     setStatusMsg(null);
+    setErrorMsg(null);
     try {
       const updated = await profileApi.updateMe({
         fullName: fullName.trim() || undefined,
@@ -226,11 +258,15 @@ export default function ProfileScreen() {
         recoveryCapacity: recovery,
         activityLevel: activity,
         injuriesLimitations: injuries,
-        priorityMuscleGroups: priorityMuscles,
+        priorityMuscleGroups: priorityMuscles.slice(0, MAX_PRIORITY_MUSCLES),
       });
       setUser(updated);
-      fitraaNative.vibrate("workout_done");
-      setStatusMsg("Ficha tecnica salva com sucesso.");
+      if (hapticsEnabled) fitraaNative.vibrate("workout_done");
+      setStatusMsg("Ficha técnica salva com sucesso.");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao salvar ficha técnica."
+      );
     } finally {
       setSavingFicha(false);
     }
@@ -238,7 +274,10 @@ export default function ProfileScreen() {
 
   const handleChangeAvatar = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
+    if (!perm.granted) {
+      setErrorMsg("Permita acesso à galeria para trocar sua foto.");
+      return;
+    }
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
       allowsEditing: true,
@@ -247,6 +286,7 @@ export default function ProfileScreen() {
     });
     if (res.canceled || !res.assets[0]?.uri) return;
     setAvatarBusy(true);
+    setErrorMsg(null);
     try {
       const cropped = await ImageManipulator.manipulateAsync(
         res.assets[0].uri,
@@ -255,8 +295,10 @@ export default function ProfileScreen() {
       );
       const updated = await profileApi.uploadAvatar(cropped.uri);
       setUser(updated);
-      fitraaNative.vibrate("tap");
+      if (hapticsEnabled) fitraaNative.vibrate("tap");
       setStatusMsg("Foto de perfil atualizada.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Erro ao enviar foto.");
     } finally {
       setAvatarBusy(false);
     }
@@ -264,10 +306,13 @@ export default function ProfileScreen() {
 
   const handleRemoveAvatar = async () => {
     setAvatarBusy(true);
+    setErrorMsg(null);
     try {
       const updated = await profileApi.deleteAvatar();
       setUser(updated);
       setStatusMsg("Foto removida.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Erro ao remover foto.");
     } finally {
       setAvatarBusy(false);
     }
@@ -278,8 +323,23 @@ export default function ProfileScreen() {
     try {
       const d = await progressApi.getExerciseProgress(exerciseId);
       setExDetail(d);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao abrir histórico do exercício."
+      );
     } finally {
       setLoadingExDetail(false);
+    }
+  };
+
+  const handleShareProfileInvite = async () => {
+    if (!friendCode) return;
+    try {
+      await Share.share({
+        message: `Me adicione no FITRAA usando meu código de amizade: ${friendCode}`,
+      });
+    } catch {
+      /* user cancelled */
     }
   };
 
@@ -296,7 +356,7 @@ export default function ProfileScreen() {
     }
   };
 
-  // Linear Daily Consistency SVG (ONLY training days; missed day = 0)
+  // Gráfico Linear de Consistência Diária (apenas dias de treino; falta = 0)
   const dailyLineSvg = useMemo(() => {
     const days = progress?.dailyConsistency ?? [];
     const trainingOnly = days
@@ -319,32 +379,29 @@ export default function ProfileScreen() {
     const padX = 18;
     const padY = 18;
     const maxVal = Math.max(6, ...trainingOnly.map((p) => p.value));
-    const n = trainingOnly.length;
-    const coords = trainingOnly.map((pt, idx) => ({
-      ...pt,
-      x: n === 1 ? W / 2 : padX + (idx / (n - 1)) * (W - padX * 2),
+    const step =
+      trainingOnly.length > 1
+        ? (W - padX * 2) / (trainingOnly.length - 1)
+        : 0;
+    const coords = trainingOnly.map((pt, i) => ({
+      x: trainingOnly.length > 1 ? padX + i * step : W / 2,
       y: H - padY - (pt.value / maxVal) * (H - padY * 2),
+      ...pt,
     }));
-    return {
-      W,
-      H,
-      padX,
-      padY,
-      coords,
-      poly: coords.map((c) => `${c.x},${c.y}`).join(" "),
-    };
+    const poly = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+    return { W, H, padX, padY, coords, poly };
   }, [progress]);
 
-  // Monthly Workouts Bar Chart SVG (Jan-Dec)
+  // Gráfico de Barras Mensais (Jan–Dez)
   const monthlyBarSvg = useMemo(() => {
     const months = progress?.monthlyWorkouts ?? [];
     if (months.length === 0) return null;
     const W = 310;
     const H = 115;
     const maxC = Math.max(4, ...months.map((m) => m.completedCount));
-    const barW = 14;
-    const gap = (W - 24 - barW * 12) / 11;
-    return { W, H, maxC, barW, gap, months };
+    const barW = 16;
+    const gap = (W - 24 - months.length * barW) / Math.max(1, months.length - 1);
+    return { W, H, months, maxC, barW, gap };
   }, [progress]);
 
   return (
@@ -352,14 +409,15 @@ export default function ProfileScreen() {
       edges={["top"]}
       style={[styles.safe, { backgroundColor: colors.canvas }]}
     >
+      {/* Cabeçalho do Perfil */}
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1 }}>
-            <Pressable onPress={handleChangeAvatar} style={{ position: "relative" }}>
+            <Pressable onPress={handleChangeAvatar} disabled={avatarBusy}>
               <AvatarView
                 name={user?.fullName}
                 avatarUrl={user?.avatarUrl}
-                size={48}
+                size={52}
                 ringColor={colors.accent}
               />
               <View
@@ -372,11 +430,8 @@ export default function ProfileScreen() {
               </View>
             </Pressable>
             <View style={{ flex: 1 }}>
-              <Text
-                style={{ color: colors.ink, fontSize: 18, fontWeight: "900" }}
-                numberOfLines={1}
-              >
-                {user?.fullName || "Atleta"}
+              <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "900" }} numberOfLines={1}>
+                {user?.fullName || "Meu Perfil"}
               </Text>
               <Text style={{ color: colors.inkMuted, fontSize: 11 }} numberOfLines={1}>
                 {user?.email}
@@ -403,8 +458,8 @@ export default function ProfileScreen() {
         >
           {(
             [
-              { key: "PROGRESS", label: "Evolucao" },
-              { key: "FICHA", label: "Ficha Tecnica" },
+              { key: "PROGRESS", label: "Evolução" },
+              { key: "FICHA", label: "Ficha Técnica" },
               { key: "SHARES", label: "Compartilhar" },
             ] as { key: ProfileSubTab; label: string }[]
           ).map((item) => {
@@ -412,7 +467,11 @@ export default function ProfileScreen() {
             return (
               <Pressable
                 key={item.key}
-                onPress={() => setSubTab(item.key)}
+                onPress={() => {
+                  setSubTab(item.key);
+                  setErrorMsg(null);
+                  setStatusMsg(null);
+                }}
                 style={[
                   styles.segmentBtn,
                   active && { backgroundColor: colors.accent },
@@ -461,71 +520,59 @@ export default function ProfileScreen() {
           </View>
         ) : null}
 
+        {errorMsg ? (
+          <View
+            style={[
+              styles.notice,
+              { backgroundColor: `${colors.danger}18`, borderColor: `${colors.danger}55` },
+            ]}
+          >
+            <Text style={{ color: colors.danger, fontSize: 13, fontWeight: "700" }}>
+              {errorMsg}
+            </Text>
+          </View>
+        ) : null}
+
         {subTab === "PROGRESS" ? (
           loading && !progress ? (
             <ActivityIndicator color={colors.accent} style={{ padding: 48 }} />
           ) : progress ? (
             <>
-              {/* 4 KPI Cards */}
-              <View style={styles.kpiGrid}>
+              {/* Apenas Sequência de dias e Treinos feitos */}
+              <View style={styles.kpiRow}>
                 <View
                   style={[
                     styles.kpiCard,
                     { backgroundColor: colors.card, borderColor: colors.border },
                   ]}
                 >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                    <Flame size={15} color={colors.accent} />
-                    <Text style={{ color: colors.accent, fontSize: 22, fontWeight: "900" }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                    <Flame size={17} color={colors.accent} />
+                    <Text style={{ color: colors.accent, fontSize: 26, fontWeight: "900" }}>
                       {progress.currentStreakDays}
                     </Text>
                   </View>
-                  <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                    Sequencia de dias
+                  <Text style={{ color: colors.inkMuted, fontSize: 12, fontWeight: "600" }}>
+                    Sequência de dias
                   </Text>
                 </View>
+
                 <View
                   style={[
                     styles.kpiCard,
                     { backgroundColor: colors.card, borderColor: colors.border },
                   ]}
                 >
-                  <Text style={{ color: colors.ink, fontSize: 22, fontWeight: "900" }}>
+                  <Text style={{ color: colors.ink, fontSize: 26, fontWeight: "900" }}>
                     {progress.totalWorkoutsCompleted}
                   </Text>
-                  <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
+                  <Text style={{ color: colors.inkMuted, fontSize: 12, fontWeight: "600" }}>
                     Treinos feitos
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.kpiCard,
-                    { backgroundColor: colors.card, borderColor: colors.border },
-                  ]}
-                >
-                  <Text style={{ color: colors.ink, fontSize: 22, fontWeight: "900" }}>
-                    {progress.totalSetsCompleted}
-                  </Text>
-                  <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                    Series totais
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.kpiCard,
-                    { backgroundColor: colors.card, borderColor: colors.border },
-                  ]}
-                >
-                  <Text style={{ color: colors.ink, fontSize: 20, fontWeight: "900" }}>
-                    {formatVolume(progress.totalVolumeLifted, weightUnit)}
-                  </Text>
-                  <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                    Volume total
                   </Text>
                 </View>
               </View>
 
-              {/* Systemic Coach Overview */}
+              {/* Coach Sistêmico */}
               {coach ? (
                 <View
                   style={[
@@ -534,7 +581,7 @@ export default function ProfileScreen() {
                   ]}
                 >
                   <Text style={[styles.eyebrow, { color: colors.accent }]}>
-                    COACH SISTEMICO · ULTIMOS 28 DIAS
+                    COACH DE PROGRESSÃO · ÚLTIMOS 28 DIAS
                   </Text>
                   <Text style={{ color: colors.ink, fontSize: 16, fontWeight: "900" }}>
                     {coach.headline}
@@ -542,7 +589,7 @@ export default function ProfileScreen() {
                   <Text style={{ color: colors.inkSecondary, fontSize: 13, lineHeight: 19 }}>
                     {coach.advice}
                   </Text>
-                  <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
                     <View style={[styles.badgePill, { backgroundColor: `${colors.success}20` }]}>
                       <Text style={{ color: colors.success, fontSize: 11, fontWeight: "800" }}>
                         {coach.exercisesReadyToProgressCount} prontos p/ subir carga
@@ -559,7 +606,7 @@ export default function ProfileScreen() {
                 </View>
               ) : null}
 
-              {/* Linear Daily Consistency Chart with Month Selector */}
+              {/* Gráfico Linear de Consistência Diária */}
               <View
                 style={[
                   styles.card,
@@ -570,7 +617,7 @@ export default function ProfileScreen() {
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                     <TrendingUp size={15} color={colors.accent} />
                     <Text style={[styles.eyebrow, { color: colors.ink }]}>
-                      CONSISTENCIA DIARIA
+                      CONSISTÊNCIA DIÁRIA
                     </Text>
                   </View>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -632,12 +679,12 @@ export default function ProfileScreen() {
                   </Svg>
                 ) : (
                   <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
-                    Nenhum dia de treino registrado neste mes ainda.
+                    Nenhum dia de treino registrado neste mês ainda.
                   </Text>
                 )}
               </View>
 
-              {/* Monthly Workouts Bar Chart */}
+              {/* Gráfico de Treinos por Mês */}
               {monthlyBarSvg ? (
                 <View
                   style={[
@@ -648,7 +695,7 @@ export default function ProfileScreen() {
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                     <BarChart3 size={15} color={colors.accent} />
                     <Text style={[styles.eyebrow, { color: colors.ink }]}>
-                      TREINOS POR MES ({selYear})
+                      TREINOS POR MÊS ({selYear})
                     </Text>
                   </View>
                   <Svg
@@ -696,7 +743,7 @@ export default function ProfileScreen() {
                 </View>
               ) : null}
 
-              {/* Tracked Exercises (Tap for full PR & set history!) */}
+              {/* Evolução por Exercício */}
               <View
                 style={[
                   styles.card,
@@ -704,17 +751,17 @@ export default function ProfileScreen() {
                 ]}
               >
                 <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
-                  EVOLUCAO POR EXERCICIO ({progress.trackedExercises.length})
+                  EVOLUÇÃO POR EXERCÍCIO ({progress.trackedExercises.length})
                 </Text>
                 {progress.trackedExercises.length === 0 ? (
                   <Text style={{ color: colors.inkMuted, fontSize: 13 }}>
-                    Registre series nos seus treinos para acompanhar recordes e evolucao de carga.
+                    Registre séries nos seus treinos para acompanhar recordes e evolução de carga.
                   </Text>
                 ) : (
                   progress.trackedExercises.slice(0, 15).map((ex) => (
                     <Pressable
                       key={ex.exerciseId}
-                      onPress={() => handleOpenExerciseDetail(ex.exerciseId)}
+                      onPress={() => void handleOpenExerciseDetail(ex.exerciseId)}
                       style={[
                         styles.exRow,
                         { backgroundColor: colors.canvas, borderColor: colors.border },
@@ -725,7 +772,7 @@ export default function ProfileScreen() {
                           {ex.namePt}
                         </Text>
                         <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                          {ex.sessionsCount} sessoes · {ex.totalSets} series
+                          {ex.sessionsCount} sessões · {ex.totalSets} séries
                           {ex.weightProgressionPct != null
                             ? ` · ${ex.weightProgressionPct >= 0 ? "+" : ""}${ex.weightProgressionPct.toFixed(0)}%`
                             : ""}
@@ -736,7 +783,7 @@ export default function ProfileScreen() {
                           {ex.bestWeight ?? 0} {weightUnit.toLowerCase()}
                         </Text>
                         <Text style={{ color: colors.inkMuted, fontSize: 10 }}>
-                          PR / Toque p/ ver
+                          PR · ver histórico
                         </Text>
                       </View>
                     </Pressable>
@@ -746,7 +793,7 @@ export default function ProfileScreen() {
             </>
           ) : null
         ) : subTab === "FICHA" ? (
-          /* COMPLETE SCIENTIFIC FICHA TECNICA FORM */
+          /* FICHA TÉCNICA */
           <View style={{ gap: 14 }}>
             <View
               style={[
@@ -755,7 +802,7 @@ export default function ProfileScreen() {
               ]}
             >
               <Text style={[styles.eyebrow, { color: colors.accent }]}>
-                FOTO DE PERFIL (COM RECORTE)
+                FOTO DE PERFIL
               </Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
                 <AvatarView
@@ -768,7 +815,7 @@ export default function ProfileScreen() {
                   <Pressable
                     onPress={handleChangeAvatar}
                     disabled={avatarBusy}
-                    style={[styles.primaryBtn, { backgroundColor: colors.accent, height: 40 }]}
+                    style={[styles.primaryBtn, { backgroundColor: colors.accent, height: 42 }]}
                   >
                     <Camera size={14} color={colors.onAccent} />
                     <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 12 }}>
@@ -793,7 +840,7 @@ export default function ProfileScreen() {
               ]}
             >
               <Text style={[styles.eyebrow, { color: colors.accent }]}>
-                BIOMETRIA E DADOS FISICOS
+                BIOMETRIA E DADOS FÍSICOS
               </Text>
 
               <View style={{ gap: 4 }}>
@@ -855,7 +902,7 @@ export default function ProfileScreen() {
 
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={[styles.micro, { color: colors.inkMuted }]}>% GORDURA (OPC.)</Text>
+                  <Text style={[styles.micro, { color: colors.inkMuted }]}>% GORDURA</Text>
                   <TextInput
                     value={bodyFat}
                     onChangeText={setBodyFat}
@@ -869,7 +916,7 @@ export default function ProfileScreen() {
                   />
                 </View>
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={[styles.micro, { color: colors.inkMuted }]}>EXPERIENCIA (MESES)</Text>
+                  <Text style={[styles.micro, { color: colors.inkMuted }]}>EXPERIÊNCIA (MESES)</Text>
                   <TextInput
                     value={expMonths}
                     onChangeText={setExpMonths}
@@ -918,7 +965,7 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>NIVEL</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>NÍVEL</Text>
               <View style={styles.chipWrap}>
                 {LEVEL_OPTIONS.map((o) => {
                   const active = level === o.value;
@@ -966,7 +1013,7 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>DIAS DISPONIVEIS / SEMANA</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>DIAS DISPONÍVEIS / SEMANA</Text>
               <View style={{ flexDirection: "row", gap: 6 }}>
                 {[2, 3, 4, 5, 6].map((d) => {
                   const active = daysPerWeek === d;
@@ -990,7 +1037,7 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>DURACAO DA SESSAO</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>DURAÇÃO DA SESSÃO</Text>
               <View style={{ flexDirection: "row", gap: 6 }}>
                 {[35, 45, 60, 75, 90].map((m) => {
                   const active = duration === m;
@@ -1062,7 +1109,7 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>RECUPERACAO</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>RECUPERAÇÃO</Text>
               <View style={styles.chipWrap}>
                 {RECOVERY_OPTIONS.map((o) => {
                   const active = recovery === o.value;
@@ -1086,7 +1133,7 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>ATIVIDADE DIARIA</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>ATIVIDADE DIÁRIA</Text>
               <View style={styles.chipWrap}>
                 {ACTIVITY_OPTIONS.map((o) => {
                   const active = activity === o.value;
@@ -1110,27 +1157,29 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>
-                GRUPOS PRIORITARIOS (ATE 10)
-              </Text>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                  GRUPOS PRIORITÁRIOS (ATÉ {MAX_PRIORITY_MUSCLES})
+                </Text>
+                <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "800" }}>
+                  {priorityMuscles.length}/{MAX_PRIORITY_MUSCLES}
+                </Text>
+              </View>
               <View style={styles.chipWrap}>
                 {PRIORITY_MUSCLE_OPTIONS.map((o) => {
                   const active = priorityMuscles.includes(o.value);
+                  const blocked =
+                    !active && priorityMuscles.length >= MAX_PRIORITY_MUSCLES;
                   return (
                     <Pressable
                       key={o.value}
-                      onPress={() =>
-                        setPriorityMuscles((prev) =>
-                          prev.includes(o.value)
-                            ? prev.filter((x) => x !== o.value)
-                            : [...prev, o.value]
-                        )
-                      }
+                      onPress={() => handleTogglePriorityMuscle(o.value)}
                       style={[
                         styles.chip,
                         {
                           backgroundColor: active ? colors.accentSoft : colors.canvas,
                           borderColor: active ? colors.accent : colors.border,
+                          opacity: blocked ? 0.45 : 1,
                         },
                       ]}
                     >
@@ -1143,7 +1192,7 @@ export default function ProfileScreen() {
               </View>
 
               <Text style={[styles.micro, { color: colors.inkMuted }]}>
-                LESOES OU LIMITACOES (SELECIONE)
+                LESÕES OU LIMITAÇÕES (SELECIONE)
               </Text>
               <View style={styles.chipWrap}>
                 {INJURY_OPTIONS.map((o) => {
@@ -1185,7 +1234,7 @@ export default function ProfileScreen() {
                   <>
                     <Check size={16} color={colors.onAccent} />
                     <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
-                      Salvar ficha tecnica
+                      Salvar ficha técnica
                     </Text>
                   </>
                 )}
@@ -1193,95 +1242,122 @@ export default function ProfileScreen() {
             </View>
           </View>
         ) : (
-          /* SHARES SUB-TAB */
+          /* COMPARTILHAR PERFIL (QR CODE + CÓDIGO DE AMIZADE) */
           <View style={{ gap: 14 }}>
             <View
               style={[
                 styles.card,
-                { backgroundColor: colors.card, borderColor: colors.border },
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  alignItems: "center",
+                  paddingVertical: 22,
+                  gap: 14,
+                },
               ]}
             >
-              <Text style={[styles.eyebrow, { color: colors.accent }]}>
-                CARD PARA STORIES (ESCURO / CLARO / TRANSPARENTE)
-              </Text>
-              <Text style={{ color: colors.inkSecondary, fontSize: 13 }}>
-                Gere o card com sua foto de perfil e sequencia de dias para colar sobre fotos no Instagram.
-              </Text>
-              <Pressable
-                onPress={() => setShareCardOpen(true)}
-                style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
-              >
-                <Share2 size={16} color={colors.onAccent} />
-                <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
-                  Abrir card de treino
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <QrCode size={16} color={colors.accent} />
+                <Text style={[styles.eyebrow, { color: colors.accent }]}>
+                  COMPARTILHAR MEU PERFIL
                 </Text>
-              </Pressable>
-            </View>
+              </View>
 
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
-                ROTINAS COMPARTILHADAS ({myShares.length})
+              <AvatarView
+                name={user?.fullName}
+                avatarUrl={user?.avatarUrl}
+                size={60}
+                ringColor={colors.accent}
+              />
+              <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "900" }}>
+                {user?.fullName || "Atleta FITRAA"}
               </Text>
-              {myShares.length === 0 ? (
-                <Text style={{ color: colors.inkMuted, fontSize: 13 }}>
-                  Compartilhe uma rotina na aba Calendario → Rotinas para gerar um codigo.
-                </Text>
+              <Text
+                style={{
+                  color: colors.inkSecondary,
+                  fontSize: 13,
+                  textAlign: "center",
+                  lineHeight: 19,
+                }}
+              >
+                Peça para seu amigo escanear este QR Code na aba Amigos ou digitar seu código abaixo.
+              </Text>
+
+              {friendCode ? (
+                <View style={styles.qrFrame}>
+                  <QrCodeSvg value={`FITRAA:${friendCode}`} size={196} />
+                </View>
               ) : (
-                myShares.map((sh) => (
-                  <View
-                    key={sh.id}
-                    style={[
-                      styles.exRow,
-                      { backgroundColor: colors.canvas, borderColor: colors.border },
-                    ]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
-                        {sh.splitName}
-                      </Text>
-                      <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
-                        {sh.shareCode} · {sh.importCount} importacoes
-                      </Text>
-                    </View>
-                    <View style={{ flexDirection: "row", gap: 10 }}>
-                      <Pressable
-                        onPress={async () => {
-                          await Clipboard.setStringAsync(sh.shareCode);
-                          fitraaNative.vibrate("tap");
-                          setStatusMsg(`Codigo ${sh.shareCode} copiado.`);
-                        }}
-                        hitSlop={8}
-                      >
-                        <Copy size={16} color={colors.accent} />
-                      </Pressable>
-                      <Pressable
-                        onPress={() => setDeleteShareTarget(sh)}
-                        hitSlop={8}
-                      >
-                        <Trash2 size={16} color={colors.danger} />
-                      </Pressable>
-                    </View>
-                  </View>
-                ))
+                <ActivityIndicator color={colors.accent} style={{ padding: 40 }} />
               )}
+
+              <View
+                style={[
+                  styles.codePill,
+                  { backgroundColor: colors.canvas, borderColor: colors.border },
+                ]}
+              >
+                <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                  SEU CÓDIGO DE AMIZADE
+                </Text>
+                <Text
+                  style={{
+                    color: colors.accent,
+                    fontSize: 24,
+                    fontWeight: "900",
+                    letterSpacing: 2.2,
+                    marginTop: 2,
+                  }}
+                >
+                  {friendCode || "Carregando..."}
+                </Text>
+              </View>
+
+              <View style={{ flexDirection: "row", gap: 10, width: "100%" }}>
+                <Pressable
+                  onPress={async () => {
+                    if (!friendCode) return;
+                    await Clipboard.setStringAsync(friendCode);
+                    setCodeCopied(true);
+                    if (hapticsEnabled) fitraaNative.vibrate("tap");
+                    setTimeout(() => setCodeCopied(false), 2200);
+                  }}
+                  disabled={!friendCode}
+                  style={[
+                    styles.secondaryBtn,
+                    { backgroundColor: colors.surfaceAlt, borderColor: colors.border, flex: 1 },
+                  ]}
+                >
+                  <Copy size={15} color={colors.ink} />
+                  <Text style={{ color: colors.ink, fontWeight: "800", fontSize: 13 }}>
+                    {codeCopied ? "Copiado" : "Copiar código"}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleShareProfileInvite}
+                  disabled={!friendCode}
+                  style={[styles.primaryBtn, { backgroundColor: colors.accent, flex: 1 }]}
+                >
+                  <Share2 size={15} color={colors.onAccent} />
+                  <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 13 }}>
+                    Enviar convite
+                  </Text>
+                </Pressable>
+              </View>
             </View>
           </View>
         )}
       </ScrollView>
 
-      {/* Exercise Detail Progress Modal */}
+      {/* Modal Histórico do Exercício */}
       <AppSheetModal
         visible={Boolean(exDetail) || loadingExDetail}
         onClose={() => setExDetail(null)}
-        title={exDetail?.namePt || "Historico do exercicio"}
+        title={exDetail?.namePt || "Histórico do exercício"}
         subtitle={
           exDetail
-            ? `${exDetail.sessionsCount} sessoes · ${exDetail.totalSets} series`
+            ? `${exDetail.sessionsCount} sessões · ${exDetail.totalSets} séries`
             : undefined
         }
       >
@@ -1333,7 +1409,7 @@ export default function ProfileScreen() {
             ) : null}
 
             <Text style={[styles.micro, { color: colors.inkMuted }]}>
-              ULTIMAS SERIES REGISTRADAS
+              ÚLTIMAS SÉRIES REGISTRADAS
             </Text>
             {exDetail.history.slice(0, 12).map((h) => (
               <View
@@ -1345,7 +1421,7 @@ export default function ProfileScreen() {
               >
                 <Text style={{ color: colors.inkMuted, fontSize: 11 }}>{h.date}</Text>
                 <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "800" }}>
-                  {h.weightUsed ?? 0} {weightUnit.toLowerCase()} x {h.repsCompleted ?? 0}
+                  {h.weightUsed ?? 0} {weightUnit.toLowerCase()} × {h.repsCompleted ?? 0}
                   {h.rpe ? ` · RPE ${h.rpe}` : ""}
                 </Text>
               </View>
@@ -1353,38 +1429,6 @@ export default function ProfileScreen() {
           </View>
         ) : null}
       </AppSheetModal>
-
-      <ConfirmDialog
-        visible={Boolean(deleteShareTarget)}
-        title="Remover compartilhamento"
-        message={`O codigo ${deleteShareTarget?.shareCode || ""} deixara de funcionar.`}
-        confirmLabel="Remover"
-        destructive
-        onConfirm={async () => {
-          if (!deleteShareTarget) return;
-          await sharesApi.delete(deleteShareTarget.id);
-          setMyShares((prev) =>
-            prev.filter((s) => s.id !== deleteShareTarget.id)
-          );
-          setDeleteShareTarget(null);
-        }}
-        onCancel={() => setDeleteShareTarget(null)}
-      />
-
-      <WorkoutShareCardModal
-        visible={shareCardOpen}
-        onClose={() => setShareCardOpen(false)}
-        athleteName={user?.fullName || "Atleta"}
-        avatarUrl={user?.avatarUrl ?? null}
-        workoutTitle="Resumo FITRAA"
-        dateIso={getTodayIsoDate()}
-        setsCompleted={progress?.totalSetsCompleted ?? 0}
-        exercisesCount={progress?.trackedExercises?.length ?? 0}
-        durationMinutes={45}
-        totalVolume={progress?.totalVolumeLifted ?? 0}
-        streakDays={progress?.currentStreakDays ?? 0}
-        unit={weightUnit}
-      />
     </SafeAreaView>
   );
 }
@@ -1433,15 +1477,15 @@ const styles = StyleSheet.create({
   },
   scroll: { padding: 16, paddingBottom: 36, gap: 14 },
   notice: { borderRadius: 14, borderWidth: 1, padding: 12 },
-  kpiGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  kpiRow: { flexDirection: "row", gap: 10 },
   kpiCard: {
-    width: "48.5%",
+    flex: 1,
     borderRadius: 16,
     borderWidth: 1,
-    paddingVertical: 14,
+    paddingVertical: 16,
     paddingHorizontal: 12,
     alignItems: "center",
-    gap: 2,
+    gap: 4,
   },
   card: { borderRadius: 18, borderWidth: 1, padding: 16, gap: 10 },
   eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 1 },
@@ -1485,5 +1529,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
+    paddingHorizontal: 14,
+  },
+  secondaryBtn: {
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+  },
+  qrFrame: {
+    padding: 14,
+    borderRadius: 20,
+    backgroundColor: "#FFFFFF",
+    shadowColor: "#000",
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    elevation: 4,
+  },
+  codePill: {
+    width: "100%",
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    alignItems: "center",
   },
 });

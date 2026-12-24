@@ -5,6 +5,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -37,9 +38,9 @@ import { useTheme } from "../../src/contexts/ThemeContext";
 import { FitraaMark } from "../../src/components/FitraaMark";
 import { ExerciseGif } from "../../src/components/ExerciseGif";
 import { AppSheetModal, ConfirmDialog } from "../../src/components/AppModal";
+import { WorkoutShareCardModal } from "../../src/components/WorkoutShareCardModal";
 import { AdaptiveTimerModal } from "../../src/components/AdaptiveTimerModal";
 import { TrainingToolsModal } from "../../src/components/TrainingToolsModal";
-import { WorkoutShareCardModal } from "../../src/components/WorkoutShareCardModal";
 import { splitsApi, workoutsApi } from "../../src/lib/endpoints";
 import {
   decodeCadence,
@@ -55,13 +56,13 @@ import {
   MAX_BARBELL_TOTAL_KG,
   shiftIsoDate,
 } from "../../src/lib/format";
-import { fitraaNative } from "../../src/lib/nativeBridge";
 import {
   getCached,
   getCachedSync,
   invalidateCachePrefix,
   setCached,
 } from "../../src/lib/sqliteCache";
+import { fitraaNative } from "../../src/lib/nativeBridge";
 import type {
   DailyWorkoutView,
   HomeSwapPreview,
@@ -70,38 +71,32 @@ import type {
   WorkoutSplitDetailView,
 } from "../../src/lib/types";
 
+const SPLITS_DETAILS_CACHE_KEY = "splits_details_all";
+
 export default function TodayScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ date?: string }>();
   const { user } = useAuth();
-  const { colors, soundEnabled, hapticsEnabled, weightUnit } = useTheme();
-  const unitLabel = weightUnit.toLowerCase();
+  const { colors, hapticsEnabled, soundEnabled, weightUnit } = useTheme();
+  const unitLabel = weightUnit === "LB" ? "lb" : "kg";
 
   const todayIso = useMemo(() => getTodayIsoDate(), []);
   const [selectedDate, setSelectedDate] = useState(
-    params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date)
+    typeof params.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(params.date)
       ? params.date
       : todayIso
   );
   const isToday = selectedDate === todayIso;
-
-  useEffect(() => {
-    if (params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date)) {
-      setSelectedDate(params.date);
-    }
-  }, [params.date]);
-
   const cacheKey = `workout_day_${selectedDate}`;
+
   const [workout, setWorkout] = useState<DailyWorkoutView | null>(() =>
     getCachedSync<DailyWorkoutView>(cacheKey)
   );
   const [loading, setLoading] = useState(() => !getCachedSync(cacheKey));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const reqSeq = useRef(0);
-  const prefetchedAnchorRef = useRef<string | null>(null);
 
-  // Modals matching web app 1:1
+  // Exercise detail modal
   const [detailItem, setDetailItem] = useState<WorkoutItemView | null>(null);
   const [quickLogOpen, setQuickLogOpen] = useState(false);
   const [quickWeight, setQuickWeight] = useState("");
@@ -109,34 +104,84 @@ export default function TodayScreen() {
   const [quickRpe, setQuickRpe] = useState("8");
   const [savingQuick, setSavingQuick] = useState(false);
 
+  // Full Adaptive Guided Timer Modal
   const [timerItem, setTimerItem] = useState<WorkoutItemView | null>(null);
+
+  // Training Tools Modal (Plate Calc, 1RM, Rest Stopwatch)
   const [toolsOpen, setToolsOpen] = useState(false);
+
+  // Home Calisthenics modal
   const [homeModalOpen, setHomeModalOpen] = useState(false);
   const [homePreview, setHomePreview] = useState<HomeSwapPreview | null>(null);
   const [homeBusy, setHomeBusy] = useState(false);
+  const [homeError, setHomeError] = useState<string | null>(null);
 
+  // Swap / custom daily workout modal
   const [swapModalOpen, setSwapModalOpen] = useState(false);
-  const [allSplits, setAllSplits] = useState<WorkoutSplitDetailView[]>([]);
-  const [swapBusy, setSwapBusy] = useState(false);
+  const [allSplits, setAllSplits] = useState<WorkoutSplitDetailView[]>(
+    () => getCachedSync<WorkoutSplitDetailView[]>(SPLITS_DETAILS_CACHE_KEY) ?? []
+  );
+  const [loadingSplits, setLoadingSplits] = useState(false);
+  const [applyingAction, setApplyingAction] = useState<string | null>(null);
+  const [customHomeOnly, setCustomHomeOnly] = useState(false);
+  const [swapError, setSwapError] = useState<string | null>(null);
 
-  const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
+  // Completion, Celebration & Share
   const [completing, setCompleting] = useState(false);
   const [celebrationOpen, setCelebrationOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
 
-  // Instant 0ms prefetch of surrounding 6 days (-3..+3) into RAM + SQLite
-  const prefetchAdjacentDays = useCallback((anchorIso: string) => {
-    if (prefetchedAnchorRef.current === anchorIso) return;
-    prefetchedAnchorRef.current = anchorIso;
+  const reqSeq = useRef(0);
+  const prefetchedRef = useRef<Set<string>>(new Set());
+  const splitsWarmedRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      typeof params.date === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(params.date) &&
+      params.date !== selectedDate
+    ) {
+      setSelectedDate(params.date);
+    }
+  }, [params.date, selectedDate]);
+
+  // Pre-warm all routine details silently so "Trocar treino" opens instantly
+  const warmSplitsDetails = useCallback(async (force = false) => {
+    if (splitsWarmedRef.current && !force) return;
+    splitsWarmedRef.current = true;
+    try {
+      const summaries = await splitsApi.list();
+      const ordered = [...summaries].sort((a, b) =>
+        a.active === b.active ? 0 : a.active ? -1 : 1
+      );
+      const details = await Promise.all(
+        ordered.slice(0, 8).map((s) => splitsApi.getById(s.id).catch(() => null))
+      );
+      const valid = details.filter(
+        (d): d is WorkoutSplitDetailView =>
+          d !== null &&
+          d.days.some((day) => !day.restDay && day.items.length > 0)
+      );
+      setAllSplits(valid);
+      await setCached(SPLITS_DETAILS_CACHE_KEY, valid);
+    } catch {
+      splitsWarmedRef.current = false;
+    }
+  }, []);
+
+  // Background prefetch surrounding 6 days (-3..+3) for 0ms instant day switching
+  const prefetchAdjacentDays = useCallback((centerIso: string) => {
     const offsets = [-1, 1, -2, 2, -3, 3];
-    for (const delta of offsets) {
-      const targetIso = shiftIsoDate(anchorIso, delta);
+    for (const off of offsets) {
+      const targetIso = shiftIsoDate(centerIso, off);
       const key = `workout_day_${targetIso}`;
-      if (getCachedSync(key)) continue;
+      if (prefetchedRef.current.has(targetIso) || getCachedSync(key)) continue;
+      prefetchedRef.current.add(targetIso);
       void (async () => {
-        const diskHit = await getCached<DailyWorkoutView>(key);
-        if (diskHit) return;
         try {
+          const existing = await getCached<DailyWorkoutView>(key);
+          if (existing) return;
           const data = await workoutsApi.getByDate(targetIso);
           await setCached(key, data);
         } catch {
@@ -179,6 +224,7 @@ export default function TodayScreen() {
         setWorkout(fresh);
         await setCached(cacheKey, fresh);
         prefetchAdjacentDays(selectedDate);
+        void warmSplitsDetails(false);
       } catch (err) {
         if (seq !== reqSeq.current) return;
         if (!syncHit) {
@@ -193,14 +239,14 @@ export default function TodayScreen() {
         }
       }
     },
-    [cacheKey, selectedDate, todayIso, prefetchAdjacentDays]
+    [cacheKey, selectedDate, todayIso, prefetchAdjacentDays, warmSplitsDetails]
   );
 
-  // Instant switch on date tap (synchronous state swap before async effect)
   const switchDate = (nextIso: string) => {
     if (hapticsEnabled) fitraaNative.vibrate("tick");
     setDetailItem(null);
     setTimerItem(null);
+    setError(null);
     setSelectedDate(nextIso);
     const instant = getCachedSync<DailyWorkoutView>(`workout_day_${nextIso}`);
     if (instant) {
@@ -309,7 +355,7 @@ export default function TodayScreen() {
       handleSetRecorded(recorded);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao registrar serie.");
+      setError(err instanceof Error ? err.message : "Erro ao registrar série.");
     } finally {
       setSavingQuick(false);
     }
@@ -317,14 +363,17 @@ export default function TodayScreen() {
 
   const handleOpenHomeMode = async () => {
     if (!workout?.logId || !isToday) return;
+    setHomeError(null);
+    setHomePreview(null);
     setHomeBusy(true);
     setHomeModalOpen(true);
     try {
       const preview = await workoutsApi.previewHomeMode(workout.logId);
       setHomePreview(preview);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao preparar treino em casa.");
-      setHomeModalOpen(false);
+      setHomeError(
+        err instanceof Error ? err.message : "Não foi possível preparar o treino em casa."
+      );
     } finally {
       setHomeBusy(false);
     }
@@ -333,12 +382,17 @@ export default function TodayScreen() {
   const handleConfirmHomeMode = async () => {
     if (!workout?.logId) return;
     setHomeBusy(true);
+    setHomeError(null);
     try {
       const updated = await workoutsApi.activateHomeMode(workout.logId);
       setWorkout(updated);
       await setCached(cacheKey, updated);
       setHomeModalOpen(false);
-      fitraaNative.vibrate("tap");
+      if (hapticsEnabled) fitraaNative.vibrate("tap");
+    } catch (err) {
+      setHomeError(
+        err instanceof Error ? err.message : "Não foi possível ativar o treino em casa."
+      );
     } finally {
       setHomeBusy(false);
     }
@@ -346,12 +400,20 @@ export default function TodayScreen() {
 
   const handleRevertHomeMode = async () => {
     if (!workout?.logId) return;
+    setError(null);
     setHomeBusy(true);
     try {
       const updated = await workoutsApi.revertHomeMode(workout.logId);
       setWorkout(updated);
       await setCached(cacheKey, updated);
-      fitraaNative.vibrate("tap");
+      await invalidateCachePrefix("calendar_");
+      if (hapticsEnabled) fitraaNative.vibrate("tap");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível voltar para o treino da academia."
+      );
     } finally {
       setHomeBusy(false);
     }
@@ -359,56 +421,74 @@ export default function TodayScreen() {
 
   const handleOpenSwapModal = async () => {
     if (!isToday) return;
+    setSwapError(null);
+    setApplyingAction(null);
     setSwapModalOpen(true);
-    setSwapBusy(true);
+
+    const cachedDisk =
+      allSplits.length > 0
+        ? allSplits
+        : await getCached<WorkoutSplitDetailView[]>(SPLITS_DETAILS_CACHE_KEY);
+    if (cachedDisk && cachedDisk.length > 0) {
+      setAllSplits(cachedDisk);
+      setLoadingSplits(false);
+    } else {
+      setLoadingSplits(true);
+    }
+
     try {
-      const summaries = await splitsApi.list();
-      const details = await Promise.all(
-        summaries.slice(0, 6).map((s) => splitsApi.getById(s.id))
-      );
-      setAllSplits(details);
+      await warmSplitsDetails(true);
     } catch {
-      setAllSplits([]);
+      /* keep cached if offline */
     } finally {
-      setSwapBusy(false);
+      setLoadingSplits(false);
     }
   };
 
   const handleApplyExistingDay = async (splitDayId: string) => {
-    setSwapBusy(true);
+    if (applyingAction) return;
+    setApplyingAction(splitDayId);
+    setSwapError(null);
     try {
       const updated = await workoutsApi.applyExistingDay(selectedDate, splitDayId);
       setWorkout(updated);
       await setCached(cacheKey, updated);
       await invalidateCachePrefix("calendar_");
       setSwapModalOpen(false);
-      fitraaNative.vibrate("tap");
+      if (hapticsEnabled) fitraaNative.vibrate("tap");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao trocar treino.");
+      setSwapError(
+        err instanceof Error ? err.message : "Não foi possível aplicar este treino."
+      );
     } finally {
-      setSwapBusy(false);
+      setApplyingAction(null);
     }
   };
 
-  const handleCreateCustomAiDay = async (homeOnly: boolean) => {
-    setSwapBusy(true);
+  const handleCreateCustomDay = async () => {
+    if (applyingAction) return;
+    setApplyingAction("CUSTOM");
+    setSwapError(null);
     try {
-      const updated = await workoutsApi.createCustomDaily(selectedDate, homeOnly);
+      const updated = await workoutsApi.createCustomDaily(selectedDate, customHomeOnly);
       setWorkout(updated);
       await setCached(cacheKey, updated);
       await invalidateCachePrefix("calendar_");
       setSwapModalOpen(false);
-      fitraaNative.vibrate("workout_done");
+      if (hapticsEnabled) fitraaNative.vibrate("workout_done");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao gerar treino.");
+      setSwapError(
+        err instanceof Error ? err.message : "Não foi possível gerar o treino personalizado."
+      );
     } finally {
-      setSwapBusy(false);
+      setApplyingAction(null);
     }
   };
 
   const handleCompleteWorkout = async () => {
     if (!workout?.logId || !isToday) return;
     setCompleting(true);
+    setError(null);
     try {
       const updated = await workoutsApi.complete(workout.logId, {
         durationSeconds: Math.max(600, (workout.completedSets.length || 4) * 150),
@@ -418,7 +498,7 @@ export default function TodayScreen() {
       await invalidateCachePrefix("calendar_");
       await invalidateCachePrefix("progress_");
       await invalidateCachePrefix("social_");
-      fitraaNative.vibrate("workout_done");
+      if (hapticsEnabled) fitraaNative.vibrate("workout_done");
       fitraaNative.playCue("workout_done", soundEnabled);
       setCelebrationOpen(true);
     } catch (err) {
@@ -431,6 +511,7 @@ export default function TodayScreen() {
   const handleSkipWorkout = async () => {
     if (!workout?.logId || !isToday) return;
     setSkipConfirmOpen(false);
+    setError(null);
     try {
       const updated = await workoutsApi.skip(workout.logId);
       setWorkout(updated);
@@ -473,12 +554,16 @@ export default function TodayScreen() {
     ? coachByExerciseId.get(detailItem.exerciseId) ?? null
     : null;
 
+  const isCustomOrHomeMode =
+    workout?.sessionMode === "HOME_CALISTHENICS" ||
+    workout?.sessionMode === "CUSTOM_AI_DAY";
+
   return (
     <SafeAreaView
       edges={["top"]}
       style={[styles.safe, { backgroundColor: colors.canvas }]}
     >
-      {/* Top Bar */}
+      {/* Barra Superior */}
       <View style={[styles.topBar, { borderBottomColor: colors.border }]}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <FitraaMark size={30} showWordmark />
@@ -530,11 +615,11 @@ export default function TodayScreen() {
           />
         }
       >
-        {/* Day Stepper Header */}
+        {/* Navegador de Dias */}
         <View style={styles.dateRow}>
           <View style={[styles.dateLeft, { borderLeftColor: colors.accent }]}>
             <Text style={[styles.eyebrow, { color: colors.accent }]}>
-              {isToday ? "TREINO DE HOJE" : "VISUALIZACAO"}
+              {isToday ? "TREINO DE HOJE" : "VISUALIZAÇÃO"}
             </Text>
             <Text style={[styles.dateTitle, { color: colors.ink }]} numberOfLines={1}>
               {formatDateHeader(selectedDate)}
@@ -646,7 +731,7 @@ export default function TodayScreen() {
               }}
             >
               {workout?.restDay
-                ? "Sua sequencia de dias e mantida automaticamente nos descansos."
+                ? "Sua sequência de dias é mantida automaticamente nos descansos."
                 : "Ative uma rotina ou monte um treino personalizado para hoje."}
             </Text>
             {isToday ? (
@@ -669,7 +754,7 @@ export default function TodayScreen() {
                 >
                   <Sparkles size={15} color={colors.ink} />
                   <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "700" }}>
-                    Criar rotina com IA
+                    Criar rotina personalizada
                   </Text>
                 </Pressable>
               </View>
@@ -677,7 +762,7 @@ export default function TodayScreen() {
           </View>
         ) : (
           <>
-            {/* Summary / Details Card (Exact Web Layout!) */}
+            {/* Card de Resumo / Detalhes */}
             <View
               style={[
                 styles.summaryCard,
@@ -717,23 +802,36 @@ export default function TodayScreen() {
 
               {isToday && workout.status !== "COMPLETED" ? (
                 <View style={styles.quickActionRow}>
-                  {workout.sessionMode === "HOME_CALISTHENICS" ? (
+                  {isCustomOrHomeMode ? (
                     <Pressable
                       onPress={handleRevertHomeMode}
                       disabled={homeBusy}
                       style={[
                         styles.actionChip,
-                        { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+                        {
+                          backgroundColor: colors.surfaceAlt,
+                          borderColor: colors.border,
+                          opacity: homeBusy ? 0.65 : 1,
+                        },
                       ]}
                     >
-                      <RotateCcw size={14} color={colors.ink} />
+                      {homeBusy ? (
+                        <ActivityIndicator size="small" color={colors.accent} />
+                      ) : (
+                        <RotateCcw size={14} color={colors.accent} />
+                      )}
                       <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>
-                        Voltar academia
+                        {workout.sessionMode === "HOME_CALISTHENICS"
+                          ? "Voltar p/ Academia"
+                          : workout.splitDayId
+                            ? "Voltar ao original"
+                            : "Voltar p/ Descanso"}
                       </Text>
                     </Pressable>
                   ) : (
                     <Pressable
                       onPress={handleOpenHomeMode}
+                      disabled={homeBusy}
                       style={[
                         styles.actionChip,
                         { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
@@ -762,23 +860,26 @@ export default function TodayScreen() {
 
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                 <Text style={{ color: colors.inkSecondary, fontSize: 12, fontWeight: "600" }}>
-                  {workout.items.length} exercicios
+                  {workout.items.length} exercícios
                 </Text>
                 <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "800" }}>
-                  {completedSetsCount}/{totalSetsTarget} series
+                  {completedSetsCount}/{totalSetsTarget} séries
                 </Text>
               </View>
               <View style={[styles.progressTrack, { backgroundColor: colors.surfaceAlt }]}>
                 <View
                   style={[
                     styles.progressFill,
-                    { backgroundColor: colors.accent, width: `${setsPct}%` },
+                    {
+                      backgroundColor: setsPct >= 100 ? colors.success : colors.accent,
+                      width: `${setsPct}%`,
+                    },
                   ]}
                 />
               </View>
             </View>
 
-            {/* Systemic Coach Card */}
+            {/* Coach de Progressão */}
             {workout.coachSummary ? (
               <View
                 style={[
@@ -787,7 +888,7 @@ export default function TodayScreen() {
                 ]}
               >
                 <Text style={[styles.eyebrow, { color: colors.accent }]}>
-                  COACH DE PROGRESSAO
+                  COACH DE PROGRESSÃO
                 </Text>
                 <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800", marginTop: 2 }}>
                   {workout.coachSummary.headline}
@@ -798,171 +899,189 @@ export default function TodayScreen() {
               </View>
             ) : null}
 
-            {/* Exercises List Header */}
+            {/* Lista de Exercícios */}
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
-                EXERCICIOS
+                EXERCÍCIOS
               </Text>
               <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                Toque para detalhes ou iniciar
+                Toque para ver detalhes ou iniciar
               </Text>
             </View>
 
-            {/* Exercise Cards (EXACT Web App Layout with red Iniciar button!) */}
+            {/* Cards idênticos ao layout web (Pressables irmãos — toque instantâneo no Android!) */}
             <View style={{ gap: 10 }}>
-              {workout.items.map((item) => {
-                const logs = setsForItem(item);
-                const done = logs.length >= item.setsCount;
-                const ex = item.exercise;
-                const rec = coachByExerciseId.get(item.exerciseId);
-                const displayWeight =
-                  logs[logs.length - 1]?.weightUsed ??
-                  rec?.recommendedWeight ??
-                  item.targetWeight;
+              {workout.items
+                .slice()
+                .sort((a, b) => a.orderIndex - b.orderIndex)
+                .map((item) => {
+                  const logs = setsForItem(item);
+                  const done = logs.length >= item.setsCount;
+                  const ex = item.exercise;
+                  const rec = coachByExerciseId.get(item.exerciseId);
+                  const displayWeight =
+                    logs[logs.length - 1]?.weightUsed ??
+                    rec?.recommendedWeight ??
+                    item.targetWeight;
 
-                return (
-                  <Pressable
-                    key={item.id}
-                    onPress={() => openDetailModal(item)}
-                    style={[
-                      styles.exCard,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: done ? colors.success : colors.border,
-                      },
-                    ]}
-                  >
-                    <ExerciseGif
-                      externalId={ex?.externalId}
-                      mediaUrl={ex?.mediaUrl}
-                      size={66}
-                    />
+                  return (
+                    <View
+                      key={item.id}
+                      style={[
+                        styles.exCard,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                          borderLeftWidth: done ? 3.5 : 1,
+                          borderLeftColor: done ? colors.success : colors.border,
+                        },
+                      ]}
+                    >
+                      <Pressable
+                        onPress={() => openDetailModal(item)}
+                        style={styles.exLeftPress}
+                      >
+                        <ExerciseGif
+                          externalId={ex?.externalId}
+                          mediaUrl={ex?.mediaUrl}
+                          size={62}
+                        />
 
-                    <View style={{ flex: 1, gap: 3 }}>
-                      <Text
-                        style={{ color: colors.ink, fontSize: 15, fontWeight: "800" }}
-                        numberOfLines={1}
-                      >
-                        {ex?.namePt || "Exercicio"}
-                      </Text>
-                      <Text
-                        style={{ color: colors.inkMuted, fontSize: 12 }}
-                        numberOfLines={1}
-                      >
-                        {formatBodyPart(ex?.bodyPart)} ·{" "}
-                        {formatTargetMuscle(ex?.targetMuscle)}
-                      </Text>
-                      <Text
-                        style={{ color: colors.inkSecondary, fontSize: 12, fontWeight: "700" }}
-                      >
-                        {item.setsCount} x {item.repsTarget} ·{" "}
-                        {formatSeconds(item.restSeconds)}
-                        {displayWeight ? ` · ${displayWeight}${unitLabel}` : ""}
-                      </Text>
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 2 }}>
+                        <View style={{ flex: 1, gap: 3 }}>
+                          <Text
+                            style={{ color: colors.ink, fontSize: 14.5, fontWeight: "800" }}
+                            numberOfLines={1}
+                          >
+                            {ex?.namePt || "Exercício"}
+                          </Text>
+                          <Text
+                            style={{ color: colors.inkMuted, fontSize: 12 }}
+                            numberOfLines={1}
+                          >
+                            {formatBodyPart(ex?.bodyPart)} ·{" "}
+                            {formatTargetMuscle(ex?.targetMuscle)}
+                          </Text>
+                          <Text
+                            style={{ color: colors.ink, fontSize: 12.5, fontWeight: "800" }}
+                          >
+                            {item.setsCount} × {item.repsTarget}
+                            <Text style={{ color: colors.inkMuted, fontWeight: "600" }}>
+                              {" "}· {formatSeconds(item.restSeconds)}
+                              {displayWeight ? ` · ${displayWeight}${unitLabel}` : ""}
+                            </Text>
+                          </Text>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5, marginTop: 2 }}>
+                            <View
+                              style={[
+                                styles.techPill,
+                                {
+                                  backgroundColor:
+                                    item.trainingTechnique === "STRAIGHT_SETS"
+                                      ? colors.surfaceAlt
+                                      : colors.accentSoft,
+                                  borderColor:
+                                    item.trainingTechnique === "STRAIGHT_SETS"
+                                      ? colors.border
+                                      : `${colors.accent}44`,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={{
+                                  color:
+                                    item.trainingTechnique === "STRAIGHT_SETS"
+                                      ? colors.inkSecondary
+                                      : colors.accent,
+                                  fontSize: 9.5,
+                                  fontWeight: "800",
+                                }}
+                              >
+                                {formatTechniqueShort(item.trainingTechnique).toUpperCase()}
+                              </Text>
+                            </View>
+                            {item.cadence ? (
+                              <View
+                                style={[
+                                  styles.techPill,
+                                  { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+                                ]}
+                              >
+                                <Text
+                                  style={{
+                                    color: colors.inkSecondary,
+                                    fontSize: 9.5,
+                                    fontWeight: "700",
+                                  }}
+                                >
+                                  {item.cadence}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                        </View>
+                      </Pressable>
+
+                      {/* Coluna direita: badge 0/3 + botão Iniciar igual ao web */}
+                      <View style={styles.exRightCol}>
                         <View
                           style={[
-                            styles.techPill,
+                            styles.countBadge,
                             {
-                              backgroundColor:
-                                item.trainingTechnique === "STRAIGHT_SETS"
-                                  ? colors.surfaceAlt
-                                  : colors.accentSoft,
+                              backgroundColor: done
+                                ? `${colors.success}22`
+                                : colors.surfaceAlt,
+                              borderColor: done ? `${colors.success}55` : colors.border,
                             },
                           ]}
                         >
                           <Text
                             style={{
-                              color:
-                                item.trainingTechnique === "STRAIGHT_SETS"
-                                  ? colors.inkSecondary
-                                  : colors.accent,
-                              fontSize: 10,
+                              color: done ? colors.success : colors.inkSecondary,
+                              fontSize: 11,
                               fontWeight: "800",
                             }}
                           >
-                            {formatTechniqueShort(item.trainingTechnique).toUpperCase()}
+                            {logs.length}/{item.setsCount}
                           </Text>
                         </View>
-                        {item.cadence ? (
-                          <View
-                            style={[
-                              styles.techPill,
-                              { backgroundColor: colors.surfaceAlt },
+
+                        {isToday && workout.status !== "COMPLETED" ? (
+                          <Pressable
+                            onPress={() => {
+                              if (hapticsEnabled) fitraaNative.vibrate("tap");
+                              setTimerItem(item);
+                            }}
+                            style={({ pressed }) => [
+                              styles.iniciarBtn,
+                              {
+                                backgroundColor: colors.accent,
+                                opacity: pressed ? 0.85 : 1,
+                              },
                             ]}
                           >
+                            <Play
+                              size={11}
+                              color={colors.onAccent}
+                              fill={colors.onAccent}
+                            />
                             <Text
                               style={{
-                                color: colors.inkSecondary,
-                                fontSize: 10,
+                                color: colors.onAccent,
+                                fontSize: 12,
                                 fontWeight: "800",
                               }}
                             >
-                              {item.cadence}
+                              Iniciar
                             </Text>
-                          </View>
+                          </Pressable>
                         ) : null}
                       </View>
                     </View>
-
-                    {/* Right column: 0/3 counter + red Iniciar button! */}
-                    <View style={styles.exRightCol}>
-                      <View
-                        style={[
-                          styles.countBadge,
-                          {
-                            backgroundColor: done
-                              ? `${colors.success}22`
-                              : colors.surfaceAlt,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={{
-                            color: done ? colors.success : colors.inkSecondary,
-                            fontSize: 11,
-                            fontWeight: "800",
-                          }}
-                        >
-                          {logs.length}/{item.setsCount}
-                        </Text>
-                      </View>
-
-                      {isToday && workout.status !== "COMPLETED" ? (
-                        <Pressable
-                          onPress={(e) => {
-                            e.stopPropagation();
-                            if (hapticsEnabled) fitraaNative.vibrate("tap");
-                            setTimerItem(item);
-                          }}
-                          style={[
-                            styles.iniciarBtn,
-                            { backgroundColor: colors.accent },
-                          ]}
-                        >
-                          <Play
-                            size={12}
-                            color={colors.onAccent}
-                            fill={colors.onAccent}
-                          />
-                          <Text
-                            style={{
-                              color: colors.onAccent,
-                              fontSize: 12,
-                              fontWeight: "800",
-                            }}
-                          >
-                            Iniciar
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  </Pressable>
-                );
-              })}
+                  );
+                })}
             </View>
 
-            {/* Complete & Skip Workout Controls */}
+            {/* Concluir / Pular Treino */}
             {isToday && workout.status !== "COMPLETED" ? (
               <View style={{ gap: 8, marginTop: 8 }}>
                 <Pressable
@@ -1007,7 +1126,7 @@ export default function TodayScreen() {
                     }}
                   >
                     Conclua pelo menos 20% do treino ({minExercisesRequired}{" "}
-                    exercicio(s)) para finalizar.
+                    exercício(s)) para finalizar.
                   </Text>
                 ) : null}
 
@@ -1035,11 +1154,11 @@ export default function TodayScreen() {
         )}
       </ScrollView>
 
-      {/* Centered Exercise Detail Modal (EXACT Web Layout: GIF + Coach + Registro Rapido + Iniciar!) */}
+      {/* Modal Centralizado de Detalhe do Exercício */}
       <AppSheetModal
         visible={Boolean(detailItem)}
         onClose={() => setDetailItem(null)}
-        title={detailItem?.exercise?.namePt || "Exercicio"}
+        title={detailItem?.exercise?.namePt || "Exercício"}
         subtitle={
           detailItem?.exercise
             ? `${formatBodyPart(detailItem.exercise.bodyPart)} · ${formatTargetMuscle(detailItem.exercise.targetMuscle)} · ${formatEquipment(detailItem.exercise.equipment)}`
@@ -1068,7 +1187,7 @@ export default function TodayScreen() {
                 ]}
               >
                 <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "800" }}>
-                  COACH DE PROGRESSAO · {detailRec.targetRepRange} REPS
+                  COACH DE PROGRESSÃO · {detailRec.targetRepRange} REPS
                 </Text>
                 <Text style={{ color: colors.ink, fontSize: 15, fontWeight: "900", marginTop: 3 }}>
                   {detailRec.headline}
@@ -1082,15 +1201,15 @@ export default function TodayScreen() {
               </View>
             ) : null}
 
-            {/* Muscle tags + Cadence */}
+            {/* Tags de músculos secundários e cadência (100% traduzidos) */}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              <View style={[styles.techPill, { backgroundColor: colors.surfaceAlt }]}>
+              <View style={[styles.techPill, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
                 <Text style={{ color: colors.inkSecondary, fontSize: 11, fontWeight: "700" }}>
                   {formatTechniqueShort(detailItem.trainingTechnique)}
                 </Text>
               </View>
               {detailItem.cadence ? (
-                <View style={[styles.techPill, { backgroundColor: colors.surfaceAlt }]}>
+                <View style={[styles.techPill, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
                   <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "700" }}>
                     {decodeCadence(detailItem.cadence)}
                   </Text>
@@ -1099,7 +1218,7 @@ export default function TodayScreen() {
               {(detailItem.exercise?.secondaryMuscles ?? []).map((m, idx) => (
                 <View
                   key={idx}
-                  style={[styles.techPill, { backgroundColor: colors.surfaceAlt }]}
+                  style={[styles.techPill, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}
                 >
                   <Text style={{ color: colors.inkMuted, fontSize: 11, fontWeight: "600" }}>
                     {formatTargetMuscle(m)}
@@ -1108,7 +1227,7 @@ export default function TodayScreen() {
               ))}
             </View>
 
-            {/* Quick Set Logger Drawer inside Detail Modal */}
+            {/* Registro rápido de série */}
             {quickLogOpen && isToday && workout?.status !== "COMPLETED" ? (
               <View
                 style={[
@@ -1169,7 +1288,7 @@ export default function TodayScreen() {
                     <>
                       <Check size={16} color={colors.onAccent} />
                       <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 13 }}>
-                        Salvar serie {setsForItem(detailItem).length + 1}
+                        Salvar série {setsForItem(detailItem).length + 1}
                       </Text>
                     </>
                   )}
@@ -1177,11 +1296,11 @@ export default function TodayScreen() {
               </View>
             ) : null}
 
-            {/* Logged sets */}
+            {/* Séries registradas hoje */}
             {setsForItem(detailItem).length > 0 ? (
               <View style={{ gap: 6 }}>
                 <Text style={[styles.micro, { color: colors.inkMuted }]}>
-                  SERIES FEITAS HOJE
+                  SÉRIES FEITAS HOJE
                 </Text>
                 {setsForItem(detailItem).map((s) => (
                   <View
@@ -1192,7 +1311,7 @@ export default function TodayScreen() {
                     ]}
                   >
                     <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "700" }}>
-                      Serie {s.setNumber}: {s.weightUsed ?? 0} {unitLabel} x{" "}
+                      Série {s.setNumber}: {s.weightUsed ?? 0} {unitLabel} ×{" "}
                       {s.repsCompleted ?? 0}
                     </Text>
                     {isToday && workout?.status !== "COMPLETED" ? (
@@ -1211,11 +1330,11 @@ export default function TodayScreen() {
               </View>
             ) : null}
 
-            {/* Execution steps */}
+            {/* Passo a passo */}
             {(detailItem.exercise?.instructionsPt?.length ?? 0) > 0 ? (
               <View style={{ gap: 5 }}>
                 <Text style={[styles.micro, { color: colors.inkMuted }]}>
-                  PASSO A PASSO DA EXECUCAO
+                  PASSO A PASSO DA EXECUÇÃO
                 </Text>
                 {detailItem.exercise!.instructionsPt.map((step, idx) => (
                   <Text
@@ -1228,7 +1347,7 @@ export default function TodayScreen() {
               </View>
             ) : null}
 
-            {/* Bottom Dual Action Bar matching web app: Registro rapido + Iniciar */}
+            {/* Barra inferior: Registro rápido + Iniciar */}
             {isToday && workout?.status !== "COMPLETED" ? (
               <View style={{ flexDirection: "row", gap: 10, marginTop: 4 }}>
                 <Pressable
@@ -1240,14 +1359,14 @@ export default function TodayScreen() {
                 >
                   <ClipboardList size={16} color={colors.ink} />
                   <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 13 }}>
-                    Registro rapido
+                    Registro rápido
                   </Text>
                 </Pressable>
                 <Pressable
                   onPress={() => {
                     const target = detailItem;
                     setDetailItem(null);
-                    setTimerItem(target);
+                    setTimeout(() => setTimerItem(target), 60);
                   }}
                   style={[styles.primaryBtn, { backgroundColor: colors.accent, flex: 1.2 }]}
                 >
@@ -1262,7 +1381,7 @@ export default function TodayScreen() {
         ) : null}
       </AppSheetModal>
 
-      {/* FULL Adaptive Guided Timer Modal */}
+      {/* Cronômetro Adaptativo Guiado */}
       <AdaptiveTimerModal
         visible={Boolean(timerItem)}
         logId={workout?.logId ?? null}
@@ -1275,18 +1394,36 @@ export default function TodayScreen() {
         onSetDeleted={handleSetDeleted}
       />
 
-      {/* Training Tools Modal */}
+      {/* Ferramentas de Treino */}
       <TrainingToolsModal visible={toolsOpen} onClose={() => setToolsOpen(false)} />
 
-      {/* Home Calisthenics Explanation Modal */}
+      {/* Modal Treino em Casa (Peso corporal) */}
       <AppSheetModal
         visible={homeModalOpen}
         onClose={() => setHomeModalOpen(false)}
-        title="Treino em Casa (Peso corporal)"
-        subtitle="Apenas exercicios caseiros sem equipamentos de academia"
+        title="Treino em Casa"
+        subtitle="Exercícios caseiros usando apenas o peso do corpo"
       >
+        {homeError ? (
+          <View
+            style={[
+              styles.banner,
+              { backgroundColor: `${colors.danger}16`, borderColor: `${colors.danger}55`, marginBottom: 10 },
+            ]}
+          >
+            <Text style={{ color: colors.danger, fontSize: 12, fontWeight: "700", flex: 1 }}>
+              {homeError}
+            </Text>
+          </View>
+        ) : null}
+
         {homeBusy && !homePreview ? (
-          <ActivityIndicator color={colors.accent} style={{ padding: 20 }} />
+          <View style={{ paddingVertical: 28, alignItems: "center", gap: 10 }}>
+            <ActivityIndicator color={colors.accent} />
+            <Text style={{ color: colors.inkSecondary, fontSize: 12 }}>
+              Preparando equivalentes calistênicos para hoje...
+            </Text>
+          </View>
         ) : homePreview ? (
           <View style={{ gap: 12 }}>
             <Text style={{ color: colors.inkSecondary, fontSize: 13, lineHeight: 19 }}>
@@ -1310,56 +1447,122 @@ export default function TodayScreen() {
                   {sw.homeExerciseName}
                 </Text>
                 <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "700" }}>
-                  {sw.setsCount} x {sw.repsTarget} · {formatSeconds(sw.restSeconds)}
+                  {sw.setsCount} × {sw.repsTarget} · {formatSeconds(sw.restSeconds)} ·{" "}
+                  {formatTargetMuscle(sw.targetMuscle)}
                 </Text>
               </View>
             ))}
             <Pressable
               onPress={handleConfirmHomeMode}
               disabled={homeBusy}
-              style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: colors.accent, opacity: homeBusy ? 0.65 : 1 },
+              ]}
             >
-              <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
-                Ativar treino em casa hoje
-              </Text>
+              {homeBusy ? (
+                <ActivityIndicator size="small" color={colors.onAccent} />
+              ) : (
+                <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
+                  Ativar treino em casa hoje
+                </Text>
+              )}
             </Pressable>
           </View>
         ) : null}
       </AppSheetModal>
 
-      {/* Swap / Build Custom Today Workout Modal */}
+      {/* Modal Trocar ou Montar Treino de Hoje */}
       <AppSheetModal
         visible={swapModalOpen}
-        onClose={() => setSwapModalOpen(false)}
+        onClose={() => {
+          if (!applyingAction) setSwapModalOpen(false);
+        }}
         title="Trocar ou montar treino de hoje"
-        subtitle="Use um treino existente das suas rotinas ou gere com a IA"
+        subtitle="Escolha um treino das suas rotinas ou gere um sob medida"
       >
         <View style={{ gap: 12 }}>
-          <Pressable
-            onPress={() => handleCreateCustomAiDay(false)}
-            disabled={swapBusy}
+          {swapError ? (
+            <View
+              style={[
+                styles.banner,
+                { backgroundColor: `${colors.danger}16`, borderColor: `${colors.danger}55` },
+              ]}
+            >
+              <Text style={{ color: colors.danger, fontSize: 12, fontWeight: "700", flex: 1 }}>
+                {swapError}
+              </Text>
+            </View>
+          ) : null}
+
+          <View
             style={[
-              styles.optionCard,
+              styles.customCard,
               { backgroundColor: colors.accentSoft, borderColor: colors.accent },
             ]}
           >
-            <Sparkles size={18} color={colors.accent} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.ink, fontWeight: "800", fontSize: 14 }}>
-                Treino personalizado (IA)
-              </Text>
-              <Text style={{ color: colors.inkSecondary, fontSize: 12, marginTop: 2 }}>
-                Analisa sua semana, recuperacao e grupos pendentes.
-              </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <Sparkles size={18} color={colors.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.ink, fontWeight: "800", fontSize: 14 }}>
+                  Treino personalizado
+                </Text>
+                <Text style={{ color: colors.inkSecondary, fontSize: 12, marginTop: 2 }}>
+                  Montado para hoje conforme sua semana, recuperação e grupos pendentes.
+                </Text>
+              </View>
             </View>
-          </Pressable>
+
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 6 }}>
+              <Text style={{ color: colors.inkSecondary, fontSize: 12, fontWeight: "700" }}>
+                Somente peso corporal (em casa)
+              </Text>
+              <Switch
+                value={customHomeOnly}
+                onValueChange={setCustomHomeOnly}
+                trackColor={{ false: colors.border, true: colors.accent }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
+
+            <Pressable
+              onPress={handleCreateCustomDay}
+              disabled={Boolean(applyingAction)}
+              style={[
+                styles.primaryBtn,
+                {
+                  backgroundColor: colors.accent,
+                  height: 44,
+                  marginTop: 6,
+                  opacity: applyingAction ? 0.65 : 1,
+                },
+              ]}
+            >
+              {applyingAction === "CUSTOM" ? (
+                <ActivityIndicator size="small" color={colors.onAccent} />
+              ) : (
+                <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 13 }}>
+                  Gerar e aplicar treino personalizado
+                </Text>
+              )}
+            </Pressable>
+          </View>
 
           <Text style={[styles.micro, { color: colors.inkMuted, marginTop: 4 }]}>
-            TREINOS JA EXISTENTES NAS SUAS ROTINAS
+            TREINOS JÁ EXISTENTES NAS SUAS ROTINAS
           </Text>
 
-          {swapBusy && allSplits.length === 0 ? (
-            <ActivityIndicator color={colors.accent} />
+          {loadingSplits && allSplits.length === 0 ? (
+            <View style={{ paddingVertical: 18, alignItems: "center", gap: 8 }}>
+              <ActivityIndicator color={colors.accent} />
+              <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
+                Carregando suas rotinas...
+              </Text>
+            </View>
+          ) : allSplits.length === 0 ? (
+            <Text style={{ color: colors.inkMuted, fontSize: 13 }}>
+              Nenhuma rotina com treinos cadastrados ainda.
+            </Text>
           ) : (
             allSplits.map((sp) => (
               <View key={sp.id} style={{ gap: 6 }}>
@@ -1368,38 +1571,49 @@ export default function TodayScreen() {
                 </Text>
                 {sp.days
                   .filter((d) => !d.restDay && d.items.length > 0)
-                  .map((day) => (
-                    <Pressable
-                      key={day.id}
-                      onPress={() => handleApplyExistingDay(day.id)}
-                      disabled={swapBusy}
-                      style={[
-                        styles.existingDayRow,
-                        { backgroundColor: colors.canvas, borderColor: colors.border },
-                      ]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "700" }}>
-                          {day.name}
-                        </Text>
-                        <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
-                          {day.items.length} exercicios
-                        </Text>
-                      </View>
-                      <ChevronRight size={16} color={colors.inkMuted} />
-                    </Pressable>
-                  ))}
+                  .map((day) => {
+                    const isThisBusy = applyingAction === day.id;
+                    return (
+                      <Pressable
+                        key={day.id}
+                        onPress={() => handleApplyExistingDay(day.id)}
+                        disabled={Boolean(applyingAction)}
+                        style={({ pressed }) => [
+                          styles.existingDayRow,
+                          {
+                            backgroundColor: colors.canvas,
+                            borderColor: isThisBusy ? colors.accent : colors.border,
+                            opacity: pressed ? 0.75 : applyingAction && !isThisBusy ? 0.5 : 1,
+                          },
+                        ]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "700" }}>
+                            {day.name}
+                          </Text>
+                          <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
+                            {day.items.length} exercícios
+                          </Text>
+                        </View>
+                        {isThisBusy ? (
+                          <ActivityIndicator size="small" color={colors.accent} />
+                        ) : (
+                          <ChevronRight size={16} color={colors.inkMuted} />
+                        )}
+                      </Pressable>
+                    );
+                  })}
               </View>
             ))
           )}
         </View>
       </AppSheetModal>
 
-      {/* Workout Celebration Modal */}
+      {/* Celebração de Treino Concluído */}
       <AppSheetModal
         visible={celebrationOpen}
         onClose={() => setCelebrationOpen(false)}
-        title="Treino concluido"
+        title="Treino concluído"
         subtitle={workout?.splitDayName || undefined}
         centered
       >
@@ -1413,16 +1627,16 @@ export default function TodayScreen() {
             <Trophy size={30} color={colors.accent} />
           </View>
           <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "900", textAlign: "center" }}>
-            {workout?.currentStreakDays ?? 1} dias de sequencia
+            {workout?.currentStreakDays ?? 1} dias de sequência
           </Text>
           <Text style={{ color: colors.inkSecondary, fontSize: 13, textAlign: "center" }}>
-            {completedSetsCount} series registradas ·{" "}
+            {completedSetsCount} séries registradas ·{" "}
             {formatVolume(workout?.totalVolumeLifted ?? 0, weightUnit)} levantados
           </Text>
           <Pressable
             onPress={() => {
               setCelebrationOpen(false);
-              setShareOpen(true);
+              setTimeout(() => setShareOpen(true), 80);
             }}
             style={[styles.primaryBtn, { backgroundColor: colors.accent, width: "100%" }]}
           >
@@ -1437,7 +1651,7 @@ export default function TodayScreen() {
       <ConfirmDialog
         visible={skipConfirmOpen}
         title="Pular treino de hoje"
-        message="O treino ficara marcado como pulado no calendario. Voce ainda pode treinar outro dia sem perder sua sequencia de 1 falta."
+        message="O treino ficará marcado como pulado no calendário. Você ainda pode treinar outro dia sem perder sua sequência por apenas 1 falta."
         confirmLabel="Pular"
         destructive
         onConfirm={handleSkipWorkout}
@@ -1448,18 +1662,15 @@ export default function TodayScreen() {
         <WorkoutShareCardModal
           visible={shareOpen}
           onClose={() => setShareOpen(false)}
-          athleteName={user?.fullName || "Atleta"}
+          athleteName={user?.fullName || "Atleta FITRAA"}
           avatarUrl={user?.avatarUrl ?? null}
-          workoutTitle={workout.splitDayName || workout.splitName || "Treino"}
+          workoutTitle={workout.splitDayName || "Treino Concluído"}
           dateIso={workout.date}
-          setsCompleted={completedSetsCount}
-          exercisesCount={completedExercisesCount || workout.items.length}
-          durationMinutes={
-            workout.durationMinutes ??
-            (workout.durationSeconds ? Math.round(workout.durationSeconds / 60) : 45)
-          }
-          totalVolume={workout.totalVolumeLifted ?? 0}
           streakDays={workout.currentStreakDays ?? 1}
+          exercisesCount={workout.items.length}
+          setsCompleted={completedSetsCount}
+          totalVolume={workout.totalVolumeLifted ?? 0}
+          durationMinutes={workout.durationMinutes ?? 45}
           unit={weightUnit}
         />
       ) : null}
@@ -1481,9 +1692,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 12,
   },
   iconCircle: {
     width: 36,
@@ -1493,18 +1704,38 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  scroll: { padding: 16, paddingBottom: 34, gap: 12 },
+  scroll: {
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 34,
+    gap: 12,
+  },
   dateRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 10,
+    gap: 8,
   },
-  dateLeft: { borderLeftWidth: 3, paddingLeft: 12, flex: 1 },
-  eyebrow: { fontSize: 10, fontWeight: "800", letterSpacing: 1.3 },
-  micro: { fontSize: 10, fontWeight: "800", letterSpacing: 0.9 },
-  dateTitle: { fontSize: 18, fontWeight: "900", marginTop: 2 },
-  dateArrows: { flexDirection: "row", alignItems: "center", gap: 6 },
+  dateLeft: {
+    flex: 1,
+    borderLeftWidth: 3,
+    paddingLeft: 10,
+  },
+  eyebrow: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1.1,
+  },
+  dateTitle: {
+    fontSize: 17,
+    fontWeight: "900",
+    marginTop: 2,
+  },
+  dateArrows: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
   arrowBtn: {
     width: 34,
     height: 34,
@@ -1514,8 +1745,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   todayPill: {
-    paddingHorizontal: 10,
     height: 34,
+    paddingHorizontal: 11,
     borderRadius: 11,
     borderWidth: 1,
     alignItems: "center",
@@ -1525,9 +1756,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    padding: 11,
-    borderRadius: 13,
+    borderRadius: 14,
     borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   emptyCard: {
     borderRadius: 20,
@@ -1537,76 +1769,92 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   summaryCard: {
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 16,
-    gap: 12,
+    padding: 15,
+    gap: 10,
   },
   summaryTop: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
   },
   sharePill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
+    gap: 6,
+    borderRadius: 12,
+    borderWidth: 1,
     paddingHorizontal: 11,
     paddingVertical: 7,
-    borderRadius: 11,
-    borderWidth: 1,
   },
-  quickActionRow: { flexDirection: "row", gap: 8 },
+  quickActionRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
   actionChip: {
-    flex: 1,
-    height: 38,
-    borderRadius: 11,
-    borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
     gap: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
-  progressTrack: { height: 7, borderRadius: 4, overflow: "hidden" },
-  progressFill: { height: "100%", borderRadius: 4 },
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    overflow: "hidden",
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: 3,
+  },
   coachBanner: {
     borderRadius: 16,
     borderWidth: 1,
-    padding: 14,
+    padding: 13,
   },
   exCard: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    padding: 12,
+    gap: 10,
     borderRadius: 18,
     borderWidth: 1,
+    padding: 12,
+  },
+  exLeftPress: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
   },
   techPill: {
+    borderRadius: 8,
+    borderWidth: 1,
     paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
+    paddingVertical: 2.5,
   },
   exRightCol: {
     alignItems: "flex-end",
     justifyContent: "space-between",
-    gap: 10,
+    gap: 8,
   },
   countBadge: {
     paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 8,
-    minWidth: 38,
-    alignItems: "center",
+    paddingVertical: 3,
+    borderRadius: 10,
+    borderWidth: 1,
   },
   iniciarBtn: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
     gap: 5,
-    paddingHorizontal: 12,
-    height: 34,
-    borderRadius: 10,
+    paddingHorizontal: 13,
+    minHeight: 35,
+    borderRadius: 11,
   },
   primaryBtn: {
     height: 48,
@@ -1615,20 +1863,22 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
+    paddingHorizontal: 16,
   },
   secondaryBtn: {
-    height: 44,
+    height: 46,
     borderRadius: 14,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
+    paddingHorizontal: 14,
   },
   coachDetailCard: {
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    padding: 14,
+    padding: 13,
   },
   quickBox: {
     borderRadius: 14,
@@ -1640,39 +1890,49 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 10,
     borderWidth: 1,
+    paddingHorizontal: 10,
     textAlign: "center",
     fontSize: 15,
     fontWeight: "800",
+  },
+  micro: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.9,
   },
   loggedRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: 10,
-    borderRadius: 11,
+    borderRadius: 12,
     borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
-  swapRow: { borderRadius: 13, borderWidth: 1, padding: 12, gap: 2 },
-  optionCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    padding: 14,
-    borderRadius: 15,
+  swapRow: {
+    borderRadius: 13,
     borderWidth: 1,
+    padding: 12,
+    gap: 2,
+  },
+  customCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 6,
   },
   existingDayRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    padding: 12,
     borderRadius: 13,
     borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 12,
   },
   trophyBadge: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 66,
+    height: 66,
+    borderRadius: 33,
     borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",

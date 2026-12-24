@@ -137,7 +137,7 @@ export async function downloadAndInstallUpdate(
 
   const result = await downloadResumable.downloadAsync();
   if (!result?.uri) {
-    throw new Error("Falha ao baixar a atualizacao.");
+    throw new Error("Falha ao baixar a atualização.");
   }
 
   const installResult = await fitraaNative.installApk(result.uri);

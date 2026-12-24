@@ -96,7 +96,7 @@ export default function LoginScreen() {
       setError(
         err instanceof Error
           ? err.message
-          : "Nao foi possivel entrar com Google."
+          : "Não foi possível entrar com Google."
       );
     } finally {
       setGoogleBusy(false);
@@ -289,7 +289,7 @@ export default function LoginScreen() {
 
           <View style={styles.footerRow}>
             <Text style={[styles.footerText, { color: colors.inkSecondary }]}>
-              Ainda nao tem conta?
+              Ainda não tem conta?
             </Text>
             <Pressable
               onPress={() => router.push("/(auth)/register")}

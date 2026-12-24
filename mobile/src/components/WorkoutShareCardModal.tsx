@@ -94,7 +94,7 @@ export function WorkoutShareCardModal({
         });
       }
     } catch {
-      setFeedback("Nao foi possivel gerar a imagem agora.");
+      setFeedback("Não foi possível gerar a imagem agora.");
     } finally {
       setBusy(false);
     }
@@ -117,7 +117,7 @@ export function WorkoutShareCardModal({
         await Sharing.shareAsync(uri, { mimeType: "image/png" });
       }
     } catch {
-      setFeedback("Nao foi possivel salvar na galeria.");
+      setFeedback("Não foi possível salvar na galeria.");
     } finally {
       setBusy(false);
     }
@@ -224,7 +224,7 @@ export function WorkoutShareCardModal({
               >
                 <Flame size={15} color={colors.accent} />
                 <Text style={[styles.streakText, { color: colors.accent }]}>
-                  {streakDays} {streakDays === 1 ? "dia" : "dias"} de sequencia
+                  {streakDays} {streakDays === 1 ? "dia" : "dias"} de sequência
                 </Text>
               </View>
             </View>
@@ -235,7 +235,7 @@ export function WorkoutShareCardModal({
                   {exercisesCount}
                 </Text>
                 <Text style={[styles.statLabel, { color: mutedText }]}>
-                  Exercicios
+                  Exercícios
                 </Text>
               </View>
               <View style={[styles.statTile, { backgroundColor: statBg }]}>
@@ -243,7 +243,7 @@ export function WorkoutShareCardModal({
                   {setsCompleted}
                 </Text>
                 <Text style={[styles.statLabel, { color: mutedText }]}>
-                  Series
+                  Séries
                 </Text>
               </View>
               <View style={[styles.statTile, { backgroundColor: statBg }]}>
@@ -269,7 +269,7 @@ export function WorkoutShareCardModal({
                 FITRAA
               </Text>
               <Text style={[styles.brandSub, { color: mutedText }]}>
-                Treino concluido
+                Treino concluído
               </Text>
             </View>
           </View>

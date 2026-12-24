@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -22,32 +21,23 @@ import {
   Download,
   Edit3,
   Plus,
-  Search,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
 } from "lucide-react-native";
 import { useTheme } from "../../src/contexts/ThemeContext";
 import { AppSheetModal, ConfirmDialog } from "../../src/components/AppModal";
-import { ExerciseGif } from "../../src/components/ExerciseGif";
 import {
   aiLocalApi,
   calendarApi,
-  exercisesApi,
   sharesApi,
   splitsApi,
 } from "../../src/lib/endpoints";
 import {
-  COMMON_TECHNIQUES,
-  formatBodyPart,
-  formatEquipment,
   formatHolidayTitle,
   formatMonthName,
-  formatSeconds,
   formatSplitType,
-  formatTargetMuscle,
-  formatTechniqueShort,
-  formatWeekdayShort,
   getTodayIsoDate,
   PRIMARY_SPLIT_TYPES,
 } from "../../src/lib/format";
@@ -62,18 +52,15 @@ import type {
   AnnualCalendarView,
   AthleteIntelligenceReport,
   CalendarDayView,
-  ExerciseSummary,
-  SplitDayView,
   SplitType,
-  TrainingTechnique,
-  WorkoutItemView,
-  WorkoutSplitDetailView,
   WorkoutSplitSummaryView,
 } from "../../src/lib/types";
 
+type CreateSheetView = "NONE" | "MENU" | "MANUAL" | "IMPORT";
+
 export default function CalendarScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
+  const { colors, hapticsEnabled } = useTheme();
   const todayIso = useMemo(() => getTodayIsoDate(), []);
   const now = new Date();
 
@@ -87,43 +74,25 @@ export default function CalendarScreen() {
     () => getCachedSync<WorkoutSplitSummaryView[]>("splits_list") ?? []
   );
   const [intelligence, setIntelligence] =
-    useState<AthleteIntelligenceReport | null>(null);
-  const [loading, setLoading] = useState(() => !getCachedSync(`calendar_${now.getFullYear()}`));
+    useState<AthleteIntelligenceReport | null>(
+      () => getCachedSync<AthleteIntelligenceReport>("athlete_intel")
+    );
+  const [loading, setLoading] = useState(
+    () => !getCachedSync(`calendar_${now.getFullYear()}`)
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [selectedDay, setSelectedDay] = useState<CalendarDayView | null>(null);
 
-  // Create manual routine modal
-  const [createOpen, setCreateOpen] = useState(false);
+  // Single unified Create Routine sheet (zero nested Android modals!)
+  const [sheetView, setSheetView] = useState<CreateSheetView>("NONE");
   const [newSplitName, setNewSplitName] = useState("");
   const [newSplitType, setNewSplitType] = useState<SplitType>("UPPER_LOWER");
   const [newSplitDays, setNewSplitDays] = useState(4);
+  const [sheetError, setSheetError] = useState<string | null>(null);
+  const [sheetBusy, setSheetBusy] = useState(false);
 
-  // Routine Detail Editor modal
-  const [editingSplit, setEditingSplit] = useState<WorkoutSplitDetailView | null>(null);
-  const [editingDayDow, setEditingDayDow] = useState<number>(1);
-  const [dayNameDraft, setDayNameDraft] = useState("");
-  const [dayRestDraft, setDayRestDraft] = useState(false);
-
-  // Exercise Catalog Picker (all 1,324 exercises)
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [exSearch, setExSearch] = useState("");
-  const [exResults, setExResults] = useState<ExerciseSummary[]>([]);
-  const [exSearching, setExSearching] = useState(false);
-
-  // Edit / Add Workout Item form
-  const [itemFormExercise, setItemFormExercise] = useState<ExerciseSummary | null>(null);
-  const [editingItem, setEditingItem] = useState<WorkoutItemView | null>(null);
-  const [setsDraft, setSetsDraft] = useState("3");
-  const [repsDraft, setRepsDraft] = useState("8-12");
-  const [restDraft, setRestDraft] = useState("90");
-  const [techDraft, setTechDraft] = useState<TrainingTechnique>("STRAIGHT_SETS");
-  const [cadenceDraft, setCadenceDraft] = useState("");
-
-  // Import routine modal (ONLY inside Routines)
-  const [importOpen, setImportOpen] = useState(false);
+  // Import routine state (inside Criar rotina)
   const [importCode, setImportCode] = useState("");
-  const [importBusy, setImportBusy] = useState(false);
-  const [importError, setImportError] = useState<string | null>(null);
 
   // Share code modal
   const [sharedCodeModal, setSharedCodeModal] = useState<{
@@ -134,8 +103,9 @@ export default function CalendarScreen() {
 
   const [deleteTarget, setDeleteTarget] =
     useState<WorkoutSplitSummaryView | null>(null);
-  const [actionBusy, setActionBusy] = useState(false);
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadData = useCallback(
     async (silent = false) => {
@@ -158,11 +128,20 @@ export default function CalendarScreen() {
         ]);
         setCalendar(freshCal);
         setSplits(freshSplits);
-        if (freshIntel) setIntelligence(freshIntel);
+        if (freshIntel) {
+          setIntelligence(freshIntel);
+          await setCached("athlete_intel", freshIntel);
+        }
         await Promise.all([
           setCached(calKey, freshCal),
           setCached(spKey, freshSplits),
         ]);
+      } catch (err) {
+        if (!cCal && !cSp) {
+          setErrorMsg(
+            err instanceof Error ? err.message : "Erro ao carregar calendário."
+          );
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -177,128 +156,18 @@ export default function CalendarScreen() {
     }, [loadData])
   );
 
-  // Search 1,324-exercise catalog
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const timer = setTimeout(async () => {
-      setExSearching(true);
-      try {
-        const page = await exercisesApi.search({
-          name: exSearch.trim() || undefined,
-          size: 25,
-          page: 0,
-        });
-        setExResults(page.content);
-      } catch {
-        setExResults([]);
-      } finally {
-        setExSearching(false);
-      }
-    }, 260);
-    return () => clearTimeout(timer);
-  }, [pickerOpen, exSearch]);
-
   const currentMonthView = useMemo(
     () => calendar?.months.find((m) => m.month === month) ?? null,
     [calendar, month]
   );
 
-  const openSplitEditor = async (splitId: string) => {
-    setActionBusy(true);
-    try {
-      const detail = await splitsApi.getById(splitId);
-      setEditingSplit(detail);
-      const firstDay = detail.days[0];
-      const dow = firstDay?.dayOfWeek ?? 1;
-      setEditingDayDow(dow);
-      setDayNameDraft(firstDay?.name ?? "Treino A");
-      setDayRestDraft(Boolean(firstDay?.restDay));
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
-  const activeEditorDay: SplitDayView | null = useMemo(() => {
-    if (!editingSplit) return null;
-    return editingSplit.days.find((d) => d.dayOfWeek === editingDayDow) ?? null;
-  }, [editingSplit, editingDayDow]);
-
-  const selectEditorDow = (dow: number) => {
-    setEditingDayDow(dow);
-    const found = editingSplit?.days.find((d) => d.dayOfWeek === dow);
-    setDayNameDraft(found?.name ?? `Dia ${formatWeekdayShort(dow)}`);
-    setDayRestDraft(found ? found.restDay : true);
-  };
-
-  const handleSaveDayMeta = async () => {
-    if (!editingSplit) return;
-    setActionBusy(true);
-    try {
-      await splitsApi.upsertDay(editingSplit.id, editingDayDow, {
-        name: dayNameDraft.trim() || `Dia ${formatWeekdayShort(editingDayDow)}`,
-        restDay: dayRestDraft,
-      });
-      const updated = await splitsApi.getById(editingSplit.id);
-      setEditingSplit(updated);
-      await invalidateCachePrefix("workout_day_");
-      fitraaNative.vibrate("tap");
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
-  const handleSaveWorkoutItem = async () => {
-    if (!editingSplit || !activeEditorDay) return;
-    const exerciseId = editingItem?.exerciseId ?? itemFormExercise?.id;
-    if (!exerciseId) return;
-    setActionBusy(true);
-    try {
-      const payload = {
-        exerciseId,
-        setMode: "STANDARD" as const,
-        trainingTechnique: techDraft,
-        cadence: cadenceDraft.trim() || null,
-        setsCount: Math.max(1, Math.min(15, parseInt(setsDraft, 10) || 3)),
-        repsTarget: repsDraft.trim() || "8-12",
-        restSeconds: Math.max(15, Math.min(480, parseInt(restDraft, 10) || 90)),
-      };
-      if (editingItem) {
-        await splitsApi.updateItem(
-          editingSplit.id,
-          activeEditorDay.id,
-          editingItem.id,
-          payload
-        );
-      } else {
-        await splitsApi.addItem(editingSplit.id, activeEditorDay.id, payload);
-      }
-      const updated = await splitsApi.getById(editingSplit.id);
-      setEditingSplit(updated);
-      setItemFormExercise(null);
-      setEditingItem(null);
-      await invalidateCachePrefix("workout_day_");
-      fitraaNative.vibrate("tap");
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
-  const handleDeleteWorkoutItem = async (itemId: string) => {
-    if (!editingSplit || !activeEditorDay) return;
-    setActionBusy(true);
-    try {
-      await splitsApi.deleteItem(editingSplit.id, activeEditorDay.id, itemId);
-      const updated = await splitsApi.getById(editingSplit.id);
-      setEditingSplit(updated);
-      await invalidateCachePrefix("workout_day_");
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
   const handleCreateManualSplit = async () => {
-    if (newSplitName.trim().length < 2) return;
-    setActionBusy(true);
+    if (newSplitName.trim().length < 2) {
+      setSheetError("Digite um nome com pelo menos 2 caracteres.");
+      return;
+    }
+    setSheetBusy(true);
+    setSheetError(null);
     try {
       const created = await splitsApi.create({
         name: newSplitName.trim(),
@@ -306,38 +175,89 @@ export default function CalendarScreen() {
         daysPerWeek: newSplitDays,
         activate: true,
       });
-      await calendarApi.generate(year, created.id);
-      setCreateOpen(false);
+      // Gera calendário em paralelo/silencioso para não travar a abertura do editor
+      void calendarApi.generate(year, created.id).catch(() => undefined);
+      setSheetView("NONE");
       setNewSplitName("");
-      await invalidateCachePrefix("workout_day_");
-      await invalidateCachePrefix("calendar_");
-      await loadData(true);
-      await openSplitEditor(created.id);
+      await Promise.all([
+        invalidateCachePrefix("workout_day_"),
+        invalidateCachePrefix("calendar_"),
+        invalidateCachePrefix("splits_"),
+      ]);
+      if (hapticsEnabled) fitraaNative.vibrate("tap");
+      router.push({
+        pathname: "/routine-editor",
+        params: { splitId: created.id },
+      });
+    } catch (err) {
+      setSheetError(
+        err instanceof Error ? err.message : "Não foi possível criar a rotina."
+      );
     } finally {
-      setActionBusy(false);
+      setSheetBusy(false);
+    }
+  };
+
+  const handleImportRoutine = async () => {
+    if (!importCode.trim()) {
+      setSheetError("Digite o código de compartilhamento da rotina.");
+      return;
+    }
+    setSheetBusy(true);
+    setSheetError(null);
+    try {
+      await sharesApi.importByCode(importCode.trim(), {
+        activate: true,
+        calendarYear: year,
+      });
+      await Promise.all([
+        invalidateCachePrefix("workout_day_"),
+        invalidateCachePrefix("calendar_"),
+        invalidateCachePrefix("splits_"),
+      ]);
+      setSheetView("NONE");
+      setImportCode("");
+      await loadData(true);
+      if (hapticsEnabled) fitraaNative.vibrate("workout_done");
+      setStatusMsg("Rotina importada e ativada.");
+    } catch (err) {
+      setSheetError(
+        err instanceof Error ? err.message : "Código de rotina inválido."
+      );
+    } finally {
+      setSheetBusy(false);
     }
   };
 
   const handleActivateSplit = async (splitId: string) => {
-    setActionBusy(true);
+    setActionBusyId(splitId);
     setStatusMsg(null);
+    setErrorMsg(null);
     try {
       await splitsApi.activate(splitId);
       await calendarApi.generate(year, splitId);
-      await invalidateCachePrefix("workout_day_");
-      await invalidateCachePrefix("calendar_");
+      await Promise.all([
+        invalidateCachePrefix("workout_day_"),
+        invalidateCachePrefix("calendar_"),
+        invalidateCachePrefix("splits_"),
+      ]);
       await loadData(true);
-      fitraaNative.vibrate("tap");
-      setStatusMsg("Rotina ativada e sincronizada com Treino e Calendario.");
+      if (hapticsEnabled) fitraaNative.vibrate("tap");
+      setStatusMsg("Rotina ativada e sincronizada com Treino e Calendário.");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Não foi possível ativar a rotina."
+      );
     } finally {
-      setActionBusy(false);
+      setActionBusyId(null);
     }
   };
 
   const handleDeleteSplit = async () => {
     if (!deleteTarget) return;
-    setActionBusy(true);
+    setActionBusyId(deleteTarget.id);
     setStatusMsg(null);
+    setErrorMsg(null);
     try {
       const wasActive = deleteTarget.active;
       const remaining = splits.filter((s) => s.id !== deleteTarget.id);
@@ -346,68 +266,60 @@ export default function CalendarScreen() {
         await splitsApi.activate(remaining[0].id);
         await calendarApi.generate(year, remaining[0].id);
       }
-      await invalidateCachePrefix("workout_day_");
-      await invalidateCachePrefix("calendar_");
-      await invalidateCachePrefix("splits_");
+      await Promise.all([
+        invalidateCachePrefix("workout_day_"),
+        invalidateCachePrefix("calendar_"),
+        invalidateCachePrefix("splits_"),
+      ]);
       setDeleteTarget(null);
       await loadData(true);
-      fitraaNative.vibrate("tap");
+      if (hapticsEnabled) fitraaNative.vibrate("tap");
+      setStatusMsg("Rotina excluída.");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao excluir rotina."
+      );
     } finally {
-      setActionBusy(false);
+      setActionBusyId(null);
     }
   };
 
   const handleShareSplit = async (sp: WorkoutSplitSummaryView) => {
-    setActionBusy(true);
+    setActionBusyId(sp.id);
+    setErrorMsg(null);
     try {
       const res = await sharesApi.create(sp.id);
       setCopiedCode(false);
       setSharedCodeModal({ name: sp.name, code: res.shareCode });
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
-  const handleImportRoutine = async () => {
-    if (!importCode.trim()) return;
-    setImportBusy(true);
-    setImportError(null);
-    try {
-      await sharesApi.importByCode(importCode.trim(), {
-        activate: true,
-        calendarYear: year,
-      });
-      await invalidateCachePrefix("workout_day_");
-      await invalidateCachePrefix("calendar_");
-      await invalidateCachePrefix("splits_");
-      setImportOpen(false);
-      setImportCode("");
-      await loadData(true);
-      fitraaNative.vibrate("workout_done");
-      setStatusMsg("Rotina importada e ativada.");
     } catch (err) {
-      setImportError(
-        err instanceof Error ? err.message : "Codigo de rotina invalido."
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao gerar código da rotina."
       );
     } finally {
-      setImportBusy(false);
+      setActionBusyId(null);
     }
   };
 
   const handleApplySwap = async (workoutItemId: string, newExerciseId: string) => {
-    setActionBusy(true);
+    setActionBusyId(workoutItemId);
+    setErrorMsg(null);
     try {
       await aiLocalApi.applySwap(workoutItemId, newExerciseId);
       await invalidateCachePrefix("workout_day_");
       await loadData(true);
-      fitraaNative.vibrate("tap");
-      setStatusMsg("Exercicio atualizado na rotina.");
+      if (hapticsEnabled) fitraaNative.vibrate("tap");
+      setStatusMsg("Exercício atualizado na rotina.");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao trocar exercício."
+      );
     } finally {
-      setActionBusy(false);
+      setActionBusyId(null);
     }
   };
 
   const changeMonth = (delta: number) => {
+    if (hapticsEnabled) fitraaNative.vibrate("tick");
     const next = month + delta;
     if (next < 1) {
       setYear((y) => y - 1);
@@ -426,26 +338,29 @@ export default function CalendarScreen() {
     return Math.max(0, first.dayOfWeek - 1);
   }, [currentMonthView]);
 
+  const sheetTitle =
+    sheetView === "MANUAL"
+      ? "Nova rotina manual"
+      : sheetView === "IMPORT"
+        ? "Importar rotina"
+        : "Criar rotina";
+
+  const sheetSubtitle =
+    sheetView === "MANUAL"
+      ? "Defina o nome e monte seus dias e exercícios do zero"
+      : sheetView === "IMPORT"
+        ? "Digite o código compartilhado por outro usuário"
+        : "Escolha como deseja montar sua nova rotina";
+
   return (
     <SafeAreaView
       edges={["top"]}
       style={[styles.safe, { backgroundColor: colors.canvas }]}
     >
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={[styles.headerTitle, { color: colors.ink }]}>
-            Calendario e Rotinas
-          </Text>
-          <Pressable
-            onPress={() => router.push("/ai-builder")}
-            style={[styles.aiTopPill, { backgroundColor: colors.accent }]}
-          >
-            <Sparkles size={14} color={colors.onAccent} />
-            <Text style={{ color: colors.onAccent, fontSize: 12, fontWeight: "800" }}>
-              Criar com IA
-            </Text>
-          </Pressable>
-        </View>
+        <Text style={[styles.headerTitle, { color: colors.ink }]}>
+          Calendário e Rotinas
+        </Text>
 
         <View
           style={[
@@ -455,7 +370,7 @@ export default function CalendarScreen() {
         >
           {(
             [
-              { key: "CALENDAR", label: "Calendario" },
+              { key: "CALENDAR", label: "Calendário" },
               { key: "ROUTINES", label: "Rotinas" },
             ] as const
           ).map((item) => {
@@ -507,6 +422,19 @@ export default function CalendarScreen() {
           >
             <Text style={{ color: colors.success, fontSize: 13, fontWeight: "700" }}>
               {statusMsg}
+            </Text>
+          </View>
+        ) : null}
+
+        {errorMsg ? (
+          <View
+            style={[
+              styles.notice,
+              { backgroundColor: `${colors.danger}18`, borderColor: `${colors.danger}55` },
+            ]}
+          >
+            <Text style={{ color: colors.danger, fontSize: 13, fontWeight: "700" }}>
+              {errorMsg}
             </Text>
           </View>
         ) : null}
@@ -600,35 +528,17 @@ export default function CalendarScreen() {
                         style={{
                           color: isToday ? colors.accent : colors.ink,
                           fontSize: 13,
-                          fontWeight: isToday ? "900" : "600",
+                          fontWeight: isToday ? "900" : "700",
                         }}
                       >
                         {dayNum}
                       </Text>
                       <View
-                        style={[styles.statusDot, { backgroundColor: dotColor }]}
+                        style={[styles.dot, { backgroundColor: dotColor }]}
                       />
                     </Pressable>
                   );
                 })}
-              </View>
-
-              <View style={styles.legendRow}>
-                {[
-                  { label: "Concluido", color: colors.success },
-                  { label: "Treino", color: colors.accent },
-                  { label: "Feriado", color: colors.warning },
-                  { label: "Pulado", color: colors.danger },
-                ].map((lg) => (
-                  <View key={lg.label} style={styles.legendItem}>
-                    <View
-                      style={[styles.legendDot, { backgroundColor: lg.color }]}
-                    />
-                    <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                      {lg.label}
-                    </Text>
-                  </View>
-                ))}
               </View>
             </View>
 
@@ -640,12 +550,15 @@ export default function CalendarScreen() {
                 ]}
               >
                 <Text style={[styles.sectionEyebrow, { color: colors.warning }]}>
-                  FERIADOS DO MES
+                  FERIADOS DO MÊS
                 </Text>
                 {(currentMonthView?.days ?? [])
                   .filter((d) => d.holiday)
                   .map((d) => (
-                    <View key={d.date} style={styles.holidayRow}>
+                    <View
+                      key={d.date}
+                      style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+                    >
                       <CalendarIcon size={14} color={colors.warning} />
                       <Text
                         style={{
@@ -666,7 +579,7 @@ export default function CalendarScreen() {
             {calendar ? (
               <View style={styles.statsRow}>
                 {[
-                  { label: "Concluidos", value: calendar.totalCompleted, color: colors.success },
+                  { label: "Concluídos", value: calendar.totalCompleted, color: colors.success },
                   { label: "Planejados", value: calendar.totalPlanned, color: colors.accent },
                   { label: "Descansos", value: calendar.totalRest, color: colors.inkMuted },
                 ].map((st) => (
@@ -689,46 +602,21 @@ export default function CalendarScreen() {
             ) : null}
           </>
         ) : (
-          /* ROUTINES TAB */
+          /* ABA ROTINAS */
           <View style={{ gap: 14 }}>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <Pressable
-                onPress={() => router.push("/ai-builder")}
-                style={[styles.primaryBtn, { backgroundColor: colors.accent, flex: 1 }]}
-              >
-                <Sparkles size={15} color={colors.onAccent} />
-                <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 12 }}>
-                  Gerador IA
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setCreateOpen(true)}
-                style={[
-                  styles.secondaryBtn,
-                  { backgroundColor: colors.surface, borderColor: colors.border, flex: 1 },
-                ]}
-              >
-                <Plus size={15} color={colors.ink} />
-                <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 12 }}>
-                  Nova manual
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  setImportError(null);
-                  setImportOpen(true);
-                }}
-                style={[
-                  styles.secondaryBtn,
-                  { backgroundColor: colors.surface, borderColor: colors.border, flex: 1 },
-                ]}
-              >
-                <Download size={15} color={colors.ink} />
-                <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 12 }}>
-                  Importar
-                </Text>
-              </Pressable>
-            </View>
+            {/* Botão único "Criar rotina" com Manual + Personalizada + Importar dentro */}
+            <Pressable
+              onPress={() => {
+                setSheetError(null);
+                setSheetView("MENU");
+              }}
+              style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+            >
+              <Plus size={18} color={colors.onAccent} />
+              <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 15 }}>
+                Criar rotina
+              </Text>
+            </Pressable>
 
             {(intelligence?.swapSuggestions?.length ?? 0) > 0 ? (
               <View
@@ -759,17 +647,21 @@ export default function CalendarScreen() {
                     </Text>
                     <Pressable
                       onPress={() =>
-                        handleApplySwap(sw.workoutItemId, sw.suggestedExerciseId)
+                        void handleApplySwap(sw.workoutItemId, sw.suggestedExerciseId)
                       }
-                      disabled={actionBusy}
+                      disabled={Boolean(actionBusyId)}
                       style={[
                         styles.miniBtn,
                         { backgroundColor: colors.accentSoft, borderColor: colors.accent },
                       ]}
                     >
-                      <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "800" }}>
-                        Trocar somente este exercicio
-                      </Text>
+                      {actionBusyId === sw.workoutItemId ? (
+                        <ActivityIndicator size="small" color={colors.accent} />
+                      ) : (
+                        <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "800" }}>
+                          Trocar somente este exercício
+                        </Text>
+                      )}
                     </Pressable>
                   </View>
                 ))}
@@ -813,94 +705,129 @@ export default function CalendarScreen() {
               SUAS ROTINAS ({splits.length})
             </Text>
 
-            {splits.map((sp) => (
+            {splits.length === 0 ? (
               <View
-                key={sp.id}
                 style={[
                   styles.card,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: sp.active ? colors.accent : colors.border,
-                  },
+                  { backgroundColor: colors.card, borderColor: colors.border, alignItems: "center" },
                 ]}
               >
-                <View style={styles.splitTop}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.ink, fontSize: 16, fontWeight: "800" }}>
-                      {sp.name}
-                    </Text>
-                    <Text style={{ color: colors.inkMuted, fontSize: 12, marginTop: 2 }}>
-                      {formatSplitType(sp.splitType)} · {sp.daysPerWeek}x/semana
-                    </Text>
-                  </View>
-                  {sp.active ? (
-                    <View
-                      style={[styles.activeBadge, { backgroundColor: colors.accentSoft }]}
-                    >
-                      <Check size={12} color={colors.accent} />
-                      <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "800" }}>
-                        Ativa
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                <View style={styles.splitActions}>
-                  {!sp.active ? (
-                    <Pressable
-                      onPress={() => handleActivateSplit(sp.id)}
-                      disabled={actionBusy}
-                      style={[styles.splitBtn, { backgroundColor: colors.accent }]}
-                    >
-                      <Text style={{ color: colors.onAccent, fontSize: 12, fontWeight: "800" }}>
-                        Ativar
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    onPress={() => openSplitEditor(sp.id)}
-                    disabled={actionBusy}
-                    style={[
-                      styles.splitBtn,
-                      { backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border },
-                    ]}
-                  >
-                    <Edit3 size={13} color={colors.ink} />
-                    <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>
-                      Editar
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => handleShareSplit(sp)}
-                    disabled={actionBusy}
-                    style={[
-                      styles.splitBtn,
-                      { backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border },
-                    ]}
-                  >
-                    <Share2 size={13} color={colors.ink} />
-                    <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>
-                      Codigo
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setDeleteTarget(sp)}
-                    disabled={actionBusy}
-                    style={[
-                      styles.splitIconBtn,
-                      { backgroundColor: `${colors.danger}16`, borderColor: `${colors.danger}44` },
-                    ]}
-                  >
-                    <Trash2 size={15} color={colors.danger} />
-                  </Pressable>
-                </View>
+                <Text style={{ color: colors.inkSecondary, fontSize: 13, textAlign: "center" }}>
+                  Você ainda não tem nenhuma rotina cadastrada. Toque em "Criar rotina" acima para começar.
+                </Text>
               </View>
-            ))}
+            ) : (
+              splits.map((sp) => {
+                const isBusy = actionBusyId === sp.id;
+                return (
+                  <View
+                    key={sp.id}
+                    style={[
+                      styles.card,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: sp.active ? colors.accent : colors.border,
+                      },
+                    ]}
+                  >
+                    <View style={styles.splitTop}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: colors.ink, fontSize: 16, fontWeight: "800" }}>
+                          {sp.name}
+                        </Text>
+                        <Text style={{ color: colors.inkMuted, fontSize: 12, marginTop: 2 }}>
+                          {formatSplitType(sp.splitType)} · {sp.daysPerWeek}x/semana
+                        </Text>
+                      </View>
+                      {sp.active ? (
+                        <View
+                          style={[styles.activeBadge, { backgroundColor: colors.accentSoft }]}
+                        >
+                          <Check size={12} color={colors.accent} />
+                          <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "800" }}>
+                            Ativa
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    <View style={styles.splitActions}>
+                      {!sp.active ? (
+                        <Pressable
+                          onPress={() => void handleActivateSplit(sp.id)}
+                          disabled={Boolean(actionBusyId)}
+                          style={[styles.splitBtn, { backgroundColor: colors.accent }]}
+                        >
+                          {isBusy ? (
+                            <ActivityIndicator size="small" color={colors.onAccent} />
+                          ) : (
+                            <Text style={{ color: colors.onAccent, fontSize: 12, fontWeight: "800" }}>
+                              Ativar
+                            </Text>
+                          )}
+                        </Pressable>
+                      ) : null}
+                      <Pressable
+                        onPress={() =>
+                          router.push({
+                            pathname: "/routine-editor",
+                            params: { splitId: sp.id },
+                          })
+                        }
+                        style={[
+                          styles.splitBtn,
+                          {
+                            backgroundColor: colors.surfaceAlt,
+                            borderWidth: 1,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Edit3 size={13} color={colors.ink} />
+                        <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>
+                          Editar
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => void handleShareSplit(sp)}
+                        disabled={Boolean(actionBusyId)}
+                        style={[
+                          styles.splitBtn,
+                          {
+                            backgroundColor: colors.surfaceAlt,
+                            borderWidth: 1,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Share2 size={13} color={colors.ink} />
+                        <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>
+                          Código
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setDeleteTarget(sp)}
+                        disabled={Boolean(actionBusyId)}
+                        style={[
+                          styles.splitIconBtn,
+                          {
+                            backgroundColor: `${colors.danger}16`,
+                            borderColor: `${colors.danger}44`,
+                          },
+                        ]}
+                      >
+                        <Trash2 size={15} color={colors.danger} />
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })
+            )}
           </View>
         )}
       </ScrollView>
 
-      {/* Selected Calendar Day Modal */}
+      {/* Modal de Detalhes do Dia do Calendário */}
       <AppSheetModal
         visible={Boolean(selectedDay)}
         onClose={() => setSelectedDay(null)}
@@ -919,7 +846,7 @@ export default function CalendarScreen() {
               Status:{" "}
               <Text style={{ color: colors.ink, fontWeight: "800" }}>
                 {selectedDay.status === "COMPLETED"
-                  ? "Concluido"
+                  ? "Concluído"
                   : selectedDay.status === "PLANNED"
                     ? "Planejado"
                     : selectedDay.status === "SKIPPED"
@@ -948,467 +875,291 @@ export default function CalendarScreen() {
         ) : null}
       </AppSheetModal>
 
-      {/* Create Manual Routine Modal */}
+      {/* Modal Único "Criar rotina" (Menu → Personalizada / Manual / Importar) */}
       <AppSheetModal
-        visible={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title="Nova rotina manual"
-        subtitle="Monte sua divisao do zero"
+        visible={sheetView !== "NONE"}
+        onClose={() => {
+          if (!sheetBusy) setSheetView("NONE");
+        }}
+        title={sheetTitle}
+        subtitle={sheetSubtitle}
       >
-        <View style={{ gap: 12 }}>
-          <TextInput
-            value={newSplitName}
-            onChangeText={setNewSplitName}
-            placeholder="Ex: Upper Lower Hipertrofia"
-            placeholderTextColor={colors.inkMuted}
+        {sheetError ? (
+          <View
             style={[
-              styles.modalInput,
-              { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
+              styles.notice,
+              {
+                backgroundColor: `${colors.danger}18`,
+                borderColor: `${colors.danger}55`,
+                marginBottom: 12,
+              },
             ]}
-          />
-          <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>
-            TIPO DE DIVISAO
-          </Text>
-          <View style={styles.chipWrap}>
-            {PRIMARY_SPLIT_TYPES.map((st) => {
-              const active = newSplitType === st;
-              return (
-                <Pressable
-                  key={st}
-                  onPress={() => setNewSplitType(st)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: active ? colors.accentSoft : colors.canvas,
-                      borderColor: active ? colors.accent : colors.border,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: active ? colors.accent : colors.ink, fontSize: 12, fontWeight: "700" }}>
-                    {formatSplitType(st)}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>
-            DIAS POR SEMANA
-          </Text>
-          <View style={{ flexDirection: "row", gap: 6 }}>
-            {[2, 3, 4, 5, 6].map((d) => {
-              const active = newSplitDays === d;
-              return (
-                <Pressable
-                  key={d}
-                  onPress={() => setNewSplitDays(d)}
-                  style={[
-                    styles.dayPill,
-                    {
-                      backgroundColor: active ? colors.accent : colors.canvas,
-                      borderColor: active ? colors.accent : colors.border,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: active ? colors.onAccent : colors.ink, fontWeight: "800" }}>
-                    {d}x
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <Pressable
-            onPress={handleCreateManualSplit}
-            disabled={actionBusy}
-            style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
           >
-            <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
-              Criar e editar exercicios
+            <Text style={{ color: colors.danger, fontSize: 13, fontWeight: "700" }}>
+              {sheetError}
             </Text>
-          </Pressable>
-        </View>
-      </AppSheetModal>
+          </View>
+        ) : null}
 
-      {/* Full Routine & Day Editor Modal */}
-      <AppSheetModal
-        visible={Boolean(editingSplit)}
-        onClose={() => setEditingSplit(null)}
-        title={editingSplit?.name || "Editar rotina"}
-        subtitle="Selecione o dia da semana para gerenciar exercicios"
-      >
-        {editingSplit ? (
+        {sheetView === "MENU" ? (
+          <View style={{ gap: 10 }}>
+            <Pressable
+              onPress={() => {
+                setSheetView("NONE");
+                setTimeout(() => router.push("/ai-builder"), 60);
+              }}
+              style={[
+                styles.menuOptionCard,
+                { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+              ]}
+            >
+              <View style={[styles.menuIcon, { backgroundColor: colors.accent }]}>
+                <Sparkles size={18} color={colors.onAccent} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.ink, fontSize: 15, fontWeight: "800" }}>
+                  Nova rotina personalizada
+                </Text>
+                <Text style={{ color: colors.inkSecondary, fontSize: 12, marginTop: 2 }}>
+                  Responda o questionário rápido ou completo e receba sua divisão pronta.
+                </Text>
+              </View>
+              <ChevronRight size={18} color={colors.accent} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                setSheetError(null);
+                setNewSplitName("");
+                setSheetView("MANUAL");
+              }}
+              style={[
+                styles.menuOptionCard,
+                { backgroundColor: colors.canvas, borderColor: colors.border },
+              ]}
+            >
+              <View style={[styles.menuIcon, { backgroundColor: colors.surfaceAlt }]}>
+                <SlidersHorizontal size={18} color={colors.ink} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.ink, fontSize: 15, fontWeight: "800" }}>
+                  Nova rotina manual
+                </Text>
+                <Text style={{ color: colors.inkSecondary, fontSize: 12, marginTop: 2 }}>
+                  Monte seus dias da semana, descansos e exercícios direto da base.
+                </Text>
+              </View>
+              <ChevronRight size={18} color={colors.inkMuted} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                setSheetError(null);
+                setImportCode("");
+                setSheetView("IMPORT");
+              }}
+              style={[
+                styles.menuOptionCard,
+                { backgroundColor: colors.canvas, borderColor: colors.border },
+              ]}
+            >
+              <View style={[styles.menuIcon, { backgroundColor: colors.surfaceAlt }]}>
+                <Download size={18} color={colors.ink} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.ink, fontSize: 15, fontWeight: "800" }}>
+                  Importar rotina
+                </Text>
+                <Text style={{ color: colors.inkSecondary, fontSize: 12, marginTop: 2 }}>
+                  Use um código compartilhado para copiar uma rotina pronta.
+                </Text>
+              </View>
+              <ChevronRight size={18} color={colors.inkMuted} />
+            </Pressable>
+          </View>
+        ) : sheetView === "MANUAL" ? (
           <View style={{ gap: 12 }}>
-            <View style={{ flexDirection: "row", gap: 5 }}>
-              {[1, 2, 3, 4, 5, 6, 7].map((dow) => {
-                const active = editingDayDow === dow;
+            <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>
+              NOME DA ROTINA
+            </Text>
+            <TextInput
+              value={newSplitName}
+              onChangeText={setNewSplitName}
+              placeholder="Ex: Upper Lower Hipertrofia"
+              placeholderTextColor={colors.inkMuted}
+              style={[
+                styles.modalInput,
+                { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
+              ]}
+            />
+
+            <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>
+              TIPO DE DIVISÃO
+            </Text>
+            <View style={styles.chipWrap}>
+              {PRIMARY_SPLIT_TYPES.map((st) => {
+                const active = newSplitType === st;
                 return (
                   <Pressable
-                    key={dow}
-                    onPress={() => selectEditorDow(dow)}
+                    key={st}
+                    onPress={() => setNewSplitType(st)}
                     style={[
-                      styles.dowBtn,
+                      styles.chip,
                       {
-                        backgroundColor: active ? colors.accent : colors.canvas,
+                        backgroundColor: active ? colors.accentSoft : colors.canvas,
                         borderColor: active ? colors.accent : colors.border,
                       },
                     ]}
                   >
                     <Text
                       style={{
-                        color: active ? colors.onAccent : colors.ink,
-                        fontSize: 11,
-                        fontWeight: "800",
+                        color: active ? colors.accent : colors.ink,
+                        fontSize: 12,
+                        fontWeight: "700",
                       }}
                     >
-                      {formatWeekdayShort(dow)}
+                      {formatSplitType(st)}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
 
-            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-              <TextInput
-                value={dayNameDraft}
-                onChangeText={setDayNameDraft}
-                placeholder="Nome do treino (ex: Peito e Triceps)"
-                placeholderTextColor={colors.inkMuted}
-                style={[
-                  styles.modalInput,
-                  { flex: 1, backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
-                ]}
-              />
-              <Pressable
-                onPress={handleSaveDayMeta}
-                style={[styles.saveMiniBtn, { backgroundColor: colors.accent }]}
-              >
-                <Check size={16} color={colors.onAccent} />
-              </Pressable>
-            </View>
-
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={{ color: colors.inkSecondary, fontSize: 13, fontWeight: "700" }}>
-                Dia de descanso
-              </Text>
-              <Switch
-                value={dayRestDraft}
-                onValueChange={(v) => {
-                  setDayRestDraft(v);
-                }}
-                trackColor={{ false: colors.border, true: colors.accent }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
-
-            {!dayRestDraft && activeEditorDay ? (
-              <>
-                <Pressable
-                  onPress={() => {
-                    setExSearch("");
-                    setPickerOpen(true);
-                  }}
-                  style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
-                >
-                  <Plus size={16} color={colors.onAccent} />
-                  <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
-                    Adicionar exercicio (1.324 opcoes)
-                  </Text>
-                </Pressable>
-
-                {activeEditorDay.items.map((it) => (
-                  <View
-                    key={it.id}
+            <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>
+              DIAS POR SEMANA
+            </Text>
+            <View style={{ flexDirection: "row", gap: 6 }}>
+              {[2, 3, 4, 5, 6].map((d) => {
+                const active = newSplitDays === d;
+                return (
+                  <Pressable
+                    key={d}
+                    onPress={() => setNewSplitDays(d)}
                     style={[
-                      styles.editorExRow,
-                      { backgroundColor: colors.canvas, borderColor: colors.border },
+                      styles.dayPill,
+                      {
+                        backgroundColor: active ? colors.accent : colors.canvas,
+                        borderColor: active ? colors.accent : colors.border,
+                      },
                     ]}
                   >
-                    <ExerciseGif
-                      externalId={it.exercise?.externalId}
-                      mediaUrl={it.exercise?.mediaUrl}
-                      size={48}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "800" }}>
-                        {it.exercise?.namePt || "Exercicio"}
-                      </Text>
-                      <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                        {it.setsCount}x{it.repsTarget} · {formatTechniqueShort(it.trainingTechnique)} · {formatSeconds(it.restSeconds)}
-                      </Text>
-                    </View>
-                    <Pressable
-                      onPress={() => {
-                        setEditingItem(it);
-                        setSetsDraft(String(it.setsCount));
-                        setRepsDraft(it.repsTarget);
-                        setRestDraft(String(it.restSeconds));
-                        setTechDraft(it.trainingTechnique);
-                        setCadenceDraft(it.cadence || "");
-                      }}
-                      hitSlop={8}
-                    >
-                      <Edit3 size={16} color={colors.inkSecondary} />
-                    </Pressable>
-                    <Pressable
-                      onPress={() => handleDeleteWorkoutItem(it.id)}
-                      hitSlop={8}
-                    >
-                      <Trash2 size={16} color={colors.danger} />
-                    </Pressable>
-                  </View>
-                ))}
-              </>
-            ) : null}
-          </View>
-        ) : null}
-      </AppSheetModal>
+                    <Text style={{ color: active ? colors.onAccent : colors.ink, fontWeight: "800" }}>
+                      {d}x
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
 
-      {/* 1,324 Exercise Catalog Picker Modal */}
-      <AppSheetModal
-        visible={pickerOpen}
-        onClose={() => setPickerOpen(false)}
-        title="Escolher exercicio"
-        subtitle="Catalogo completo com GIFs animados"
-      >
-        <View style={{ gap: 10 }}>
-          <View
-            style={[
-              styles.searchWrap,
-              { backgroundColor: colors.canvas, borderColor: colors.border },
-            ]}
-          >
-            <Search size={16} color={colors.inkMuted} />
-            <TextInput
-              value={exSearch}
-              onChangeText={setExSearch}
-              placeholder="Buscar exercicio (ex: supino, agachamento...)"
-              placeholderTextColor={colors.inkMuted}
-              style={{ flex: 1, color: colors.ink, fontSize: 14 }}
-            />
-          </View>
-
-          {exSearching ? (
-            <ActivityIndicator color={colors.accent} style={{ padding: 20 }} />
-          ) : (
-            exResults.map((ex) => (
+            <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
               <Pressable
-                key={ex.id}
-                onPress={() => {
-                  setPickerOpen(false);
-                  setEditingItem(null);
-                  setItemFormExercise(ex);
-                  setSetsDraft("3");
-                  setRepsDraft("8-12");
-                  setRestDraft("90");
-                  setTechDraft("STRAIGHT_SETS");
-                  setCadenceDraft("");
-                }}
+                onPress={() => setSheetView("MENU")}
+                disabled={sheetBusy}
                 style={[
-                  styles.editorExRow,
-                  { backgroundColor: colors.canvas, borderColor: colors.border },
+                  styles.secondaryBtn,
+                  { backgroundColor: colors.surfaceAlt, borderColor: colors.border, flex: 1 },
                 ]}
               >
-                <ExerciseGif externalId={ex.externalId} mediaUrl={ex.mediaUrl} size={48} />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "800" }}>
-                    {ex.namePt}
-                  </Text>
-                  <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                    {formatBodyPart(ex.bodyPart)} · {formatTargetMuscle(ex.targetMuscle)} · {formatEquipment(ex.equipment)}
-                  </Text>
-                </View>
-                <Plus size={16} color={colors.accent} />
+                <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 13 }}>
+                  Voltar
+                </Text>
               </Pressable>
-            ))
-          )}
-        </View>
-      </AppSheetModal>
-
-      {/* Add / Edit Workout Item Params Modal */}
-      <AppSheetModal
-        visible={Boolean(itemFormExercise || editingItem)}
-        onClose={() => {
-          setItemFormExercise(null);
-          setEditingItem(null);
-        }}
-        title={
-          editingItem?.exercise?.namePt ||
-          itemFormExercise?.namePt ||
-          "Configurar exercicio"
-        }
-        centered
-      >
-        <View style={{ gap: 12 }}>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>SERIES</Text>
-              <TextInput
-                value={setsDraft}
-                onChangeText={setSetsDraft}
-                keyboardType="number-pad"
+              <Pressable
+                onPress={handleCreateManualSplit}
+                disabled={sheetBusy}
                 style={[
-                  styles.modalInput,
-                  { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink, textAlign: "center" },
+                  styles.primaryBtn,
+                  { backgroundColor: colors.accent, flex: 1.6, opacity: sheetBusy ? 0.65 : 1 },
                 ]}
-              />
-            </View>
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>REPS</Text>
-              <TextInput
-                value={repsDraft}
-                onChangeText={setRepsDraft}
-                style={[
-                  styles.modalInput,
-                  { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink, textAlign: "center" },
-                ]}
-              />
-            </View>
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>DESC. (S)</Text>
-              <TextInput
-                value={restDraft}
-                onChangeText={setRestDraft}
-                keyboardType="number-pad"
-                style={[
-                  styles.modalInput,
-                  { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink, textAlign: "center" },
-                ]}
-              />
-            </View>
-          </View>
-
-          <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>
-            CADENCIA OPCIONAL (EX: 3-1-1-0)
-          </Text>
-          <TextInput
-            value={cadenceDraft}
-            onChangeText={setCadenceDraft}
-            placeholder="Ex: 3-1-1-0"
-            placeholderTextColor={colors.inkMuted}
-            style={[
-              styles.modalInput,
-              { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
-            ]}
-          />
-
-          <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>
-            TECNICA DE TREINO
-          </Text>
-          <View style={styles.chipWrap}>
-            {COMMON_TECHNIQUES.map((tech) => {
-              const active = techDraft === tech;
-              return (
-                <Pressable
-                  key={tech}
-                  onPress={() => setTechDraft(tech)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: active ? colors.accentSoft : colors.canvas,
-                      borderColor: active ? colors.accent : colors.border,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: active ? colors.accent : colors.ink, fontSize: 11, fontWeight: "700" }}>
-                    {formatTechniqueShort(tech)}
+              >
+                {sheetBusy ? (
+                  <ActivityIndicator size="small" color={colors.onAccent} />
+                ) : (
+                  <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
+                    Criar e editar dias
                   </Text>
-                </Pressable>
-              );
-            })}
+                )}
+              </Pressable>
+            </View>
           </View>
-
-          <Pressable
-            onPress={handleSaveWorkoutItem}
-            disabled={actionBusy}
-            style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
-          >
-            <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
-              Salvar exercicio
-            </Text>
-          </Pressable>
-        </View>
+        ) : (
+          <View style={{ gap: 12 }}>
+            <TextInput
+              value={importCode}
+              onChangeText={setImportCode}
+              placeholder="Ex: FIT-8A4K2"
+              placeholderTextColor={colors.inkMuted}
+              autoCapitalize="characters"
+              style={[
+                styles.codeInput,
+                { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
+              ]}
+            />
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Pressable
+                onPress={() => setSheetView("MENU")}
+                disabled={sheetBusy}
+                style={[
+                  styles.secondaryBtn,
+                  { backgroundColor: colors.surfaceAlt, borderColor: colors.border, flex: 1 },
+                ]}
+              >
+                <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 13 }}>
+                  Voltar
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={handleImportRoutine}
+                disabled={sheetBusy}
+                style={[
+                  styles.primaryBtn,
+                  { backgroundColor: colors.accent, flex: 1.5, opacity: sheetBusy ? 0.65 : 1 },
+                ]}
+              >
+                {sheetBusy ? (
+                  <ActivityIndicator size="small" color={colors.onAccent} />
+                ) : (
+                  <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
+                    Importar e ativar
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        )}
       </AppSheetModal>
 
-      {/* Import Routine Modal */}
-      <AppSheetModal
-        visible={importOpen}
-        onClose={() => setImportOpen(false)}
-        title="Importar rotina"
-        subtitle="Digite o codigo compartilhado por um amigo"
-        centered
-      >
-        <View style={{ gap: 12 }}>
-          {importError ? (
-            <Text style={{ color: colors.danger, fontSize: 13, fontWeight: "600" }}>
-              {importError}
-            </Text>
-          ) : null}
-          <TextInput
-            value={importCode}
-            onChangeText={setImportCode}
-            placeholder="Ex: FIT-8A4K2"
-            placeholderTextColor={colors.inkMuted}
-            autoCapitalize="characters"
-            style={[
-              styles.codeInput,
-              { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
-            ]}
-          />
-          <Pressable
-            onPress={handleImportRoutine}
-            disabled={importBusy}
-            style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
-          >
-            {importBusy ? (
-              <ActivityIndicator size="small" color={colors.onAccent} />
-            ) : (
-              <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
-                Importar e ativar
-              </Text>
-            )}
-          </Pressable>
-        </View>
-      </AppSheetModal>
-
-      {/* Shared Code Modal */}
+      {/* Modal Código de Rotina */}
       <AppSheetModal
         visible={Boolean(sharedCodeModal)}
         onClose={() => setSharedCodeModal(null)}
-        title="Codigo da rotina"
+        title="Código da rotina"
         subtitle={sharedCodeModal?.name}
         centered
       >
         {sharedCodeModal ? (
-          <View style={{ gap: 14, alignItems: "center" }}>
-            <View
-              style={[
-                styles.codeBox,
-                { backgroundColor: colors.canvas, borderColor: colors.accent },
-              ]}
+          <View style={{ gap: 12, alignItems: "center" }}>
+            <Text
+              style={{
+                color: colors.accent,
+                fontSize: 26,
+                fontWeight: "900",
+                letterSpacing: 2,
+              }}
             >
-              <Text
-                style={{
-                  color: colors.accent,
-                  fontSize: 22,
-                  fontWeight: "900",
-                  letterSpacing: 2,
-                }}
-              >
-                {sharedCodeModal.code}
-              </Text>
-            </View>
+              {sharedCodeModal.code}
+            </Text>
             <Pressable
               onPress={async () => {
                 await Clipboard.setStringAsync(sharedCodeModal.code);
                 setCopiedCode(true);
-                fitraaNative.vibrate("tap");
+                if (hapticsEnabled) fitraaNative.vibrate("tap");
               }}
               style={[styles.primaryBtn, { backgroundColor: colors.accent, width: "100%" }]}
             >
               <Copy size={16} color={colors.onAccent} />
               <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
-                {copiedCode ? "Codigo copiado" : "Copiar codigo"}
+                {copiedCode ? "Código copiado" : "Copiar código"}
               </Text>
             </Pressable>
           </View>
@@ -1418,10 +1169,10 @@ export default function CalendarScreen() {
       <ConfirmDialog
         visible={Boolean(deleteTarget)}
         title="Excluir rotina"
-        message={`Deseja excluir "${deleteTarget?.name || ""}"? Se ela estiver ativa, outra rotina sera ativada automaticamente.`}
+        message={`Deseja excluir "${deleteTarget?.name}"? Se ela for a rotina ativa, outra rotina será ativada automaticamente no treino e calendário.`}
         confirmLabel="Excluir"
         destructive
-        busy={actionBusy}
+        busy={Boolean(actionBusyId)}
         onConfirm={handleDeleteSplit}
         onCancel={() => setDeleteTarget(null)}
       />
@@ -1432,37 +1183,37 @@ export default function CalendarScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   header: {
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     paddingTop: 12,
-    paddingBottom: 14,
+    paddingBottom: 12,
     borderBottomWidth: 1,
-    gap: 12,
+    gap: 10,
   },
-  headerTitle: { fontSize: 20, fontWeight: "900" },
-  aiTopPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    height: 34,
-    borderRadius: 11,
-  },
+  headerTitle: { fontSize: 22, fontWeight: "900" },
   segmentWrap: {
     flexDirection: "row",
     borderRadius: 14,
     borderWidth: 1,
-    padding: 4,
-    gap: 4,
+    padding: 3,
   },
   segmentBtn: {
     flex: 1,
     height: 36,
-    borderRadius: 10,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
   },
-  scroll: { padding: 16, paddingBottom: 34, gap: 14 },
-  notice: { borderRadius: 14, borderWidth: 1, padding: 12 },
+  scroll: {
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 34,
+    gap: 12,
+  },
+  notice: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+  },
   monthHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -1476,181 +1227,183 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  monthTitle: { fontSize: 17, fontWeight: "900" },
-  weekRow: { flexDirection: "row", paddingHorizontal: 8 },
+  monthTitle: { fontSize: 18, fontWeight: "900" },
+  weekRow: { flexDirection: "row" },
   weekHead: {
     flex: 1,
     textAlign: "center",
     fontSize: 11,
     fontWeight: "800",
   },
-  gridCard: { borderRadius: 20, borderWidth: 1, padding: 10, gap: 10 },
-  gridWrap: { flexDirection: "row", flexWrap: "wrap" },
+  gridCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 8,
+  },
+  gridWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
   dayCell: {
-    width: "14.28%",
+    width: "14.285%",
     aspectRatio: 1,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 12,
+    borderRadius: 11,
     gap: 3,
   },
-  statusDot: { width: 6, height: 6, borderRadius: 3 },
-  legendRow: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-    paddingTop: 6,
-  },
-  legendItem: { flexDirection: "row", alignItems: "center", gap: 5 },
-  legendDot: { width: 8, height: 8, borderRadius: 4 },
-  card: { borderRadius: 18, borderWidth: 1, padding: 16, gap: 10 },
-  sectionEyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 1.1 },
-  holidayRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  statsRow: { flexDirection: "row", gap: 10 },
+  dot: { width: 5, height: 5, borderRadius: 3 },
+  statsRow: { flexDirection: "row", gap: 8 },
   statBox: {
     flex: 1,
     borderRadius: 16,
     borderWidth: 1,
+    padding: 12,
+    alignItems: "center",
+  },
+  card: {
+    borderRadius: 18,
+    borderWidth: 1,
     padding: 14,
-    alignItems: "center",
+    gap: 10,
   },
-  primaryBtn: {
-    height: 44,
-    borderRadius: 13,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
+  sectionEyebrow: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1,
   },
-  secondaryBtn: {
-    height: 44,
+  swapCard: {
     borderRadius: 13,
     borderWidth: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
+    padding: 12,
+    gap: 4,
   },
-  swapCard: { borderRadius: 14, borderWidth: 1, padding: 12, gap: 4 },
   miniBtn: {
-    alignSelf: "flex-start",
     marginTop: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    height: 34,
     borderRadius: 10,
     borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  muscleGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  muscleGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
   muscleChip: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    width: "48%",
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 12,
+    gap: 8,
+    borderRadius: 11,
     borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
   },
   splitTop: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8,
+    gap: 10,
   },
   activeBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 10,
   },
-  splitActions: { flexDirection: "row", gap: 6, marginTop: 4 },
+  splitActions: {
+    flexDirection: "row",
+    gap: 8,
+    alignItems: "center",
+  },
   splitBtn: {
     flex: 1,
-    height: 36,
-    borderRadius: 10,
+    height: 38,
+    borderRadius: 11,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
   },
   splitIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
+  primaryBtn: {
+    height: 48,
+    borderRadius: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+  },
+  secondaryBtn: {
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+  },
+  menuOptionCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderRadius: 16,
+    borderWidth: 1.2,
+    padding: 14,
+  },
+  menuIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   modalInput: {
-    height: 44,
+    height: 46,
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 12,
     fontSize: 14,
   },
-  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  chipWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
   chip: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 9,
+    borderRadius: 10,
     borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
   },
   dayPill: {
     flex: 1,
     height: 40,
-    borderRadius: 10,
+    borderRadius: 11,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-  },
-  dowBtn: {
-    flex: 1,
-    height: 36,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  saveMiniBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  editorExRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    padding: 10,
-    borderRadius: 13,
-    borderWidth: 1,
-  },
-  searchWrap: {
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
   },
   codeInput: {
-    height: 48,
+    height: 52,
     borderRadius: 14,
     borderWidth: 1,
     paddingHorizontal: 14,
-    fontSize: 16,
-    fontWeight: "800",
+    fontSize: 18,
+    fontWeight: "900",
+    letterSpacing: 1.8,
     textAlign: "center",
-    letterSpacing: 1.5,
-  },
-  codeBox: {
-    width: "100%",
-    paddingVertical: 18,
-    borderRadius: 16,
-    borderWidth: 1,
-    alignItems: "center",
   },
 });

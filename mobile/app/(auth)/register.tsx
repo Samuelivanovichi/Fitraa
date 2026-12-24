@@ -84,11 +84,11 @@ export default function RegisterScreen() {
       return;
     }
     if (password !== confirmPassword) {
-      setError("As senhas nao coincidem.");
+      setError("As senhas não coincidem.");
       return;
     }
     if (!lgpdAccepted) {
-      setError("Aceite a Politica de Privacidade (LGPD) para criar sua conta.");
+      setError("Aceite a Política de Privacidade (LGPD) para criar sua conta.");
       return;
     }
 
@@ -117,7 +117,7 @@ export default function RegisterScreen() {
   const handleGoogle = async () => {
     setError(null);
     if (!lgpdAccepted) {
-      setError("Marque o aceite da Politica de Privacidade (LGPD) antes de continuar com Google.");
+      setError("Marque o aceite da Política de Privacidade (LGPD) antes de continuar com Google.");
       return;
     }
     setGoogleBusy(true);
@@ -315,9 +315,9 @@ export default function RegisterScreen() {
                     onPress={() => setLgpdModalOpen(true)}
                     style={{ color: colors.accent, fontWeight: "700" }}
                   >
-                    Politica de Privacidade (LGPD)
+                    Política de Privacidade (LGPD)
                   </Text>{" "}
-                  e autorizo o uso dos meus dados fisicos para montar meus treinos.
+                  e autorizo o uso dos meus dados físicos para montar meus treinos.
                 </Text>
               </View>
             </Pressable>
@@ -405,17 +405,17 @@ export default function RegisterScreen() {
           <View style={styles.lgpdHeader}>
             <ShieldCheck size={20} color={colors.accent} />
             <Text style={[styles.lgpdHeading, { color: colors.ink }]}>
-              Seus dados sao somente seus
+              Seus dados são somente seus
             </Text>
           </View>
           <Text style={[styles.lgpdBody, { color: colors.inkSecondary }]}>
-            O FITRAA coleta peso, altura, idade, sexo e lesoes exclusivamente para calcular cargas, volume semanal e proteger suas articulacoes.
+            O FITRAA coleta peso, altura, idade, sexo e lesões exclusivamente para calcular cargas, volume semanal e proteger suas articulações.
           </Text>
           <Text style={[styles.lgpdBody, { color: colors.inkSecondary }]}>
-            Seu e-mail nunca aparece para outros usuarios. Na aba Amigos, conexoes acontecem apenas por nome ou codigo de amizade.
+            Seu e-mail nunca aparece para outros usuários. Na aba Amigos, conexões acontecem apenas por nome, QR Code ou código de amizade.
           </Text>
           <Text style={[styles.lgpdBody, { color: colors.inkSecondary }]}>
-            Voce pode exportar seus dados ou excluir sua conta definitivamente a qualquer momento em Configuracoes.
+            Você pode excluir sua conta definitivamente a qualquer momento em Configurações.
           </Text>
         </View>
       </AppSheetModal>

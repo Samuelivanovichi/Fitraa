@@ -1,5 +1,5 @@
-const STATIC_CACHE = "fitraa-static-v5";
-const MEDIA_CACHE = "fitraa-media-v4";
+const STATIC_CACHE = "fitraa-static-v6";
+const MEDIA_CACHE = "fitraa-media-v5";
 const MAX_MEDIA_CACHE_ENTRIES = 60;
 const MAX_STATIC_CACHE_ENTRIES = 45;
 const MAX_CACHEABLE_BYTES = 3 * 1024 * 1024; // 3 MB ceiling to protect low-storage phones

@@ -1,6 +1,7 @@
 import type { AppLanguage } from "../i18n/types";
 import { DEFAULT_LANGUAGE, normalizeLanguage } from "../i18n/types";
 import { translate } from "../i18n/translations";
+import { invalidateCache } from "./swrCache";
 import type { AuthResponse, ProblemDetail } from "./types";
 
 function resolveApiBaseUrl(): string {
@@ -52,6 +53,7 @@ export function getSessionGeneration(): number {
 
 export function bumpSessionGeneration(): number {
   sessionGeneration += 1;
+  invalidateCache();
   return sessionGeneration;
 }
 
@@ -61,6 +63,7 @@ export function setAccessToken(
 ): void {
   if (options?.bumpGeneration !== false) {
     sessionGeneration += 1;
+    invalidateCache();
   }
   memoryAccessToken = token;
 }
@@ -249,16 +252,22 @@ export async function apiRequest<T>(
           ? body
           : JSON.stringify(body);
 
+    const timeoutMs = body instanceof FormData ? 30_000 : 18_000;
+    const controller = !signal ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
     try {
       return await fetch(buildUrl(path, query), {
         method,
         headers,
         credentials: "include",
         body: requestBody,
-        signal,
+        signal: signal ?? controller?.signal,
       });
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
+      if (signal?.aborted) {
         throw err;
       }
       throw new ApiError({
@@ -266,11 +275,32 @@ export async function apiRequest<T>(
         title: translate(apiLanguage, "common.errorConnectionTitle"),
         detail: translate(apiLanguage, "common.errorConnectionDetail"),
       });
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
   };
 
   const requestGen = sessionGeneration;
-  let response = await execute();
+  let response: Response;
+  try {
+    response = await execute();
+  } catch (err) {
+    // 1 automatic retry for idempotent GET on transient cold-start / timeout
+    if (method === "GET" && !signal?.aborted) {
+      response = await execute();
+    } else {
+      throw err;
+    }
+  }
+
+  if (
+    method === "GET" &&
+    (response.status === 502 || response.status === 503 || response.status === 504) &&
+    !signal?.aborted
+  ) {
+    await new Promise((r) => setTimeout(r, 450));
+    response = await execute();
+  }
 
   if (response.status === 401 && auth && retryOnUnauthorized) {
     const refreshed = await refreshSessionToken();

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { CheckCircle2, Flame, Share2, Trophy, X } from "lucide-react";
+import { Camera, CheckCircle2, Flame, Share2, Trophy, X } from "lucide-react";
 import { ModalPortal } from "@/components/ModalPortal";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
@@ -14,6 +14,7 @@ interface WorkoutCelebrationModalProps {
   weightUnit: WeightUnit;
   onClose: () => void;
   onShare: () => void;
+  onPostToFriends?: () => void;
 }
 
 export function WorkoutCelebrationModal({
@@ -22,6 +23,7 @@ export function WorkoutCelebrationModal({
   weightUnit,
   onClose,
   onShare,
+  onPostToFriends,
 }: WorkoutCelebrationModalProps) {
   const { language } = useLanguage();
   useBodyScrollLock(open);
@@ -144,32 +146,53 @@ export function WorkoutCelebrationModal({
             </div>
           </div>
 
-          <div className="mt-5 flex flex-col gap-2 sm:flex-row">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onShare();
-              }}
-              className="btn-primary min-h-[46px] flex-1 text-xs"
-            >
-              <Share2 className="h-4 w-4" strokeWidth={2} />
-              <span>
-                {isEn
-                  ? "Share Summary"
-                  : isEs
-                    ? "Compartir Resumen"
-                    : "Compartilhar Resumo"}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="btn-secondary min-h-[46px] px-5 text-xs"
-            >
-              <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
-              <span>{isEn ? "Done" : isEs ? "Listo" : "Fechar"}</span>
-            </button>
+          <div className="mt-5 flex flex-col gap-2">
+            {onPostToFriends && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onPostToFriends();
+                }}
+                className="btn-primary min-h-[46px] w-full text-xs"
+              >
+                <Camera className="h-4 w-4" strokeWidth={2} />
+                <span>
+                  {isEn
+                    ? "Post photo to Friends"
+                    : isEs
+                      ? "Publicar foto en Amigos"
+                      : "Postar foto nos Amigos"}
+                </span>
+              </button>
+            )}
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onShare();
+                }}
+                className={`${onPostToFriends ? "btn-secondary" : "btn-primary"} min-h-[44px] flex-1 text-xs`}
+              >
+                <Share2 className="h-4 w-4" strokeWidth={2} />
+                <span>
+                  {isEn
+                    ? "Share Summary"
+                    : isEs
+                      ? "Compartir Resumen"
+                      : "Compartilhar Resumo"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="btn-secondary min-h-[44px] px-5 text-xs"
+              >
+                <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
+                <span>{isEn ? "Done" : isEs ? "Listo" : "Fechar"}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

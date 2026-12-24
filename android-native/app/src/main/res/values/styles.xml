@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Fitraa" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/fitraa_bg</item>
+        <item name="android:statusBarColor">@color/fitraa_bg</item>
+        <item name="android:navigationBarColor">@color/fitraa_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <color name="fitraa_bg">#08080A</color>
+</resources>

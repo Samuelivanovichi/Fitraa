@@ -88,6 +88,7 @@ const WorkoutCelebrationModal = dynamic(
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { workoutsApi } from "@/lib/api/endpoints";
+import { getCached, setCached } from "@/lib/api/swrCache";
 import type {
   DailyWorkoutView,
   ExerciseCoachRecommendation,
@@ -118,8 +119,13 @@ function TodayWorkoutContent() {
   const selectedDate = isValidIsoDate(dateParam) ? dateParam : null;
   const displayDate = selectedDate ?? todayIso;
 
-  const [workout, setWorkout] = useState<DailyWorkoutView | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cacheKey = `today:${displayDate}`;
+  const [workout, setWorkout] = useState<DailyWorkoutView | null>(() =>
+    getCached<DailyWorkoutView>(`today:${displayDate}`)
+  );
+  const [loading, setLoading] = useState(
+    () => !getCached<DailyWorkoutView>(`today:${displayDate}`)
+  );
   const [actionLoading, setActionLoading] = useState<"complete" | "skip" | null>(
     null
   );
@@ -142,22 +148,31 @@ function TodayWorkoutContent() {
 
   const loadWorkout = useCallback(async () => {
     const seq = ++requestSeqRef.current;
-    setLoading(true);
+    const cached = getCached<DailyWorkoutView>(cacheKey);
+    if (cached) {
+      setWorkout(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const data = await workoutsApi.getByDate(displayDate);
       if (seq !== requestSeqRef.current) return;
+      setCached(cacheKey, data);
       setWorkout(data);
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
-      setWorkout(null);
+      if (!cached) {
+        setWorkout(null);
+      }
       setError(err);
     } finally {
       if (seq === requestSeqRef.current) {
         setLoading(false);
       }
     }
-  }, [displayDate]);
+  }, [displayDate, cacheKey]);
 
   useEffect(() => {
     void loadWorkout();
@@ -230,6 +245,7 @@ function TodayWorkoutContent() {
     setError(null);
     try {
       const restored = await workoutsApi.revertHomeMode(workout.logId);
+      setCached(cacheKey, restored);
       setWorkout(restored);
     } catch (err) {
       setError(err);
@@ -244,6 +260,7 @@ function TodayWorkoutContent() {
     setError(null);
     try {
       const updated = await workoutsApi.complete(workout.logId);
+      setCached(cacheKey, updated);
       setWorkout(updated);
       setCelebrationOpen(true);
     } catch (err) {
@@ -259,6 +276,7 @@ function TodayWorkoutContent() {
     setError(null);
     try {
       const updated = await workoutsApi.skip(workout.logId);
+      setCached(cacheKey, updated);
       setWorkout(updated);
     } catch (err) {
       setError(err);
@@ -273,22 +291,26 @@ function TodayWorkoutContent() {
       if (prev.completedSets.some((s) => s.id === setLog.id)) {
         return prev;
       }
-      return {
+      const next = {
         ...prev,
         completedSets: [...prev.completedSets, setLog],
       };
+      setCached(cacheKey, next);
+      return next;
     });
-  }, []);
+  }, [cacheKey]);
 
   const handleSetDeleted = useCallback((setLogId: string) => {
     setWorkout((prev) => {
       if (!prev) return prev;
-      return {
+      const next = {
         ...prev,
         completedSets: prev.completedSets.filter((s) => s.id !== setLogId),
       };
+      setCached(cacheKey, next);
+      return next;
     });
-  }, []);
+  }, [cacheKey]);
 
   const weightUnit = user?.weightUnit ?? "KG";
   const unitLabel = WEIGHT_UNIT_LABELS[weightUnit];
@@ -927,6 +949,7 @@ function TodayWorkoutContent() {
         weightUnit={weightUnit}
         onClose={() => setCelebrationOpen(false)}
         onShare={() => setShareCardOpen(true)}
+        onPostToFriends={() => router.push("/friends?post=1")}
       />
 
       {/* Pro Gym Tools Modal (Plate Calculator, 1RM Zones, Quick Rest) */}
@@ -940,7 +963,10 @@ function TodayWorkoutContent() {
         open={homeModalOpen}
         logId={workout?.logId ?? null}
         onClose={() => setHomeModalOpen(false)}
-        onActivated={(updated) => setWorkout(updated)}
+        onActivated={(updated) => {
+          setCached(cacheKey, updated);
+          setWorkout(updated);
+        }}
       />
 
       {/* Custom / Existing Daily Workout Modal ("Montar / Trocar treino para hoje") */}
@@ -951,6 +977,7 @@ function TodayWorkoutContent() {
         onClose={() => setCustomDayModalOpen(false)}
         onCreated={(created) => {
           setError(null);
+          setCached(cacheKey, created);
           setWorkout(created);
         }}
       />

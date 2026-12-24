@@ -70,7 +70,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
     if (user && !user.onboardingCompleted) {
       router.replace("/onboarding");
+      return;
     }
+    // Prefetch all main tabs so bottom-dock navigation feels instant like a native app
+    router.prefetch("/today");
+    router.prefetch("/calendar");
+    router.prefetch("/friends");
+    router.prefetch("/profile");
+    router.prefetch("/settings");
   }, [isLoading, isAuthenticated, user, router]);
 
   if (isLoading || !isAuthenticated || (user && !user.onboardingCompleted)) {

@@ -9,7 +9,6 @@ import {
   ArrowLeft,
   Calculator,
   Check,
-  Copy,
   Download,
   FileText,
   Globe,
@@ -159,7 +158,6 @@ export default function SettingsPage() {
   const [exporting, setExporting] = useState(false);
   const [exportDone, setExportDone] = useState(false);
   const [cacheCleared, setCacheCleared] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [securityEvents, setSecurityEvents] = useState<SecurityAuditEventView[]>([]);
   const [eventsOpen, setEventsOpen] = useState(false);
@@ -295,17 +293,6 @@ export default function SettingsPage() {
     }
     setCacheCleared(true);
     setTimeout(() => setCacheCleared(false), 3000);
-  };
-
-  const handleCopyAppLink = async () => {
-    if (typeof window === "undefined") return;
-    try {
-      await navigator.clipboard.writeText(window.location.origin);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2500);
-    } catch {
-      // Ignore clipboard failure
-    }
   };
 
   const handleLogoutAll = async () => {
@@ -1130,43 +1117,24 @@ export default function SettingsPage() {
         )}
       </section>
 
-      {/* 7. Mobile Install & Share with Friends */}
+      {/* 7. Account Session */}
       <section className="editorial-card p-4 space-y-3">
-        <div className="flex items-center gap-2">
-          <Smartphone className="h-4 w-4 text-accent" />
-          <h2 className="lab-heading text-lg">{t("sys.installMobileTitle")}</h2>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Smartphone className="h-4 w-4 text-accent" />
+            <h2 className="lab-heading text-lg">FITRAA</h2>
+          </div>
+          <span className="font-mono text-[11px] text-ink-muted">v1.1</span>
         </div>
-        <p className="text-xs leading-relaxed text-ink-secondary">
-          {t("sys.installMobileDesc")}
-        </p>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <button
-            type="button"
-            onClick={() => void handleCopyAppLink()}
-            className="btn-secondary min-h-[42px] text-xs"
-          >
-            {copiedLink ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-[#22C55E]" />
-                <span>{t("common.copied")}</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5 text-accent" />
-                <span>{t("sys.copyAppLink")}</span>
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            disabled={loggingOut}
-            onClick={() => void handleSignOut()}
-            className="btn-secondary min-h-[42px] border-accent-border text-xs text-accent hover:bg-accent-soft"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>{t("info.signOutBtn")}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={loggingOut}
+          onClick={() => void handleSignOut()}
+          className="btn-secondary min-h-[44px] w-full border-accent-border text-xs text-accent hover:bg-accent-soft"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span>{t("info.signOutBtn")}</span>
+        </button>
       </section>
 
       <TrainingToolsModal

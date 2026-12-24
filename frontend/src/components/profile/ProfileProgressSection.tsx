@@ -27,6 +27,7 @@ import { TechniqueBadge } from "@/components/StatusBadge";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { progressApi } from "@/lib/api/endpoints";
+import { getCached, setCached } from "@/lib/api/swrCache";
 import type {
   DailyConsistencyView,
   ExerciseProgressDetailResponse,
@@ -641,12 +642,17 @@ export function ProfileProgressSection() {
     null
   );
 
-  const [overview, setOverview] = useState<ProgressOverviewResponse | null>(
-    null
+  const initialKey = `progress:${selectedYear}-${selectedMonth}`;
+  const [overview, setOverview] = useState<ProgressOverviewResponse | null>(() =>
+    getCached<ProgressOverviewResponse>(initialKey)
   );
   const [coachOverview, setCoachOverview] =
-    useState<SystemicCoachOverview | null>(null);
-  const [loading, setLoading] = useState(true);
+    useState<SystemicCoachOverview | null>(() =>
+      getCached<SystemicCoachOverview>(`coach:${language}`)
+    );
+  const [loading, setLoading] = useState(
+    () => !getCached<ProgressOverviewResponse>(initialKey)
+  );
   const [error, setError] = useState<unknown>(null);
 
   const [search, setSearch] = useState("");
@@ -661,8 +667,18 @@ export function ProfileProgressSection() {
 
   useEffect(() => {
     let active = true;
-    const loadOverview = async () => {
+    const key = `progress:${selectedYear}-${selectedMonth}`;
+    const coachKey = `coach:${language}`;
+    const cached = getCached<ProgressOverviewResponse>(key);
+    const cachedCoach = getCached<SystemicCoachOverview>(coachKey);
+    if (cached) {
+      setOverview(cached);
+      if (cachedCoach) setCoachOverview(cachedCoach);
+      setLoading(false);
+    } else {
       setLoading(true);
+    }
+    const loadOverview = async () => {
       setError(null);
       try {
         const [res, coachRes] = await Promise.all([
@@ -673,11 +689,13 @@ export function ProfileProgressSection() {
           progressApi.getCoach(language).catch(() => null),
         ]);
         if (!active) return;
+        setCached(key, res);
+        if (coachRes) setCached(coachKey, coachRes);
         setOverview(res);
         setCoachOverview(coachRes);
         setSelectedDay(null);
       } catch (err) {
-        if (active) setError(err);
+        if (active && !cached) setError(err);
       } finally {
         if (active) setLoading(false);
       }

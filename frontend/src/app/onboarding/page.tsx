@@ -89,8 +89,7 @@ function OnboardingContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = sanitizeNextPath(searchParams.get("next"));
-  const { user, isLoading, isAuthenticated, setUser, refreshProfile, logout } =
-    useAuth();
+  const { user, isLoading, isAuthenticated, setUser, logout } = useAuth();
   const { language, t } = useLanguage();
 
   const [step, setStep] = useState(1);
@@ -302,8 +301,9 @@ function OnboardingContent() {
       });
 
       setUser(updated);
-      await refreshProfile();
       setCompleted(true);
+      router.prefetch("/today");
+      router.prefetch("/calendar");
     } catch (err) {
       setError(err);
     } finally {

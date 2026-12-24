@@ -21,6 +21,7 @@ import { StatusBadge, TechniqueBadge } from "@/components/StatusBadge";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { calendarApi, splitsApi, workoutsApi } from "@/lib/api/endpoints";
+import { getCached, setCached } from "@/lib/api/swrCache";
 import type {
   AnnualCalendarView,
   CalendarDayView,
@@ -67,12 +68,20 @@ export function CalendarAgendaSection({
   const todayIso = getTodayIsoDate();
 
   const [year, setYear] = useState<number>(new Date().getFullYear());
-  const [calendar, setCalendar] = useState<AnnualCalendarView | null>(null);
-  const [splits, setSplits] = useState<WorkoutSplitSummaryView[]>([]);
-  const [splitsLoaded, setSplitsLoaded] = useState(false);
+  const [calendar, setCalendar] = useState<AnnualCalendarView | null>(() =>
+    getCached<AnnualCalendarView>(`calendar:${new Date().getFullYear()}`)
+  );
+  const [splits, setSplits] = useState<WorkoutSplitSummaryView[]>(() =>
+    getCached<WorkoutSplitSummaryView[]>("splits:list") ?? []
+  );
+  const [splitsLoaded, setSplitsLoaded] = useState(
+    () => Boolean(getCached<WorkoutSplitSummaryView[]>("splits:list"))
+  );
   const [selectedSplitId, setSelectedSplitId] = useState<string>("");
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => !getCached<AnnualCalendarView>(`calendar:${new Date().getFullYear()}`)
+  );
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -104,14 +113,20 @@ export function CalendarAgendaSection({
   const loadCalendar = useCallback(
     async (targetYear: number, options?: { silent?: boolean }) => {
       const seq = ++calendarSeqRef.current;
-      const silent = options?.silent ?? false;
-      if (!silent) {
+      const cacheKey = `calendar:${targetYear}`;
+      const cached = getCached<AnnualCalendarView>(cacheKey);
+      const silent = options?.silent ?? Boolean(cached);
+      if (cached) {
+        setCalendar(cached);
+        setLoading(false);
+      } else if (!silent) {
         setLoading(true);
         setError(null);
       }
       try {
         const data = await calendarApi.getYear(targetYear);
         if (seq !== calendarSeqRef.current) return;
+        setCached(cacheKey, data);
         setCalendar(data);
       } catch (err) {
         if (seq !== calendarSeqRef.current) return;
@@ -119,7 +134,7 @@ export function CalendarAgendaSection({
           setError(err);
         }
       } finally {
-        if (seq === calendarSeqRef.current && !silent) {
+        if (seq === calendarSeqRef.current) {
           setLoading(false);
         }
       }
@@ -137,6 +152,7 @@ export function CalendarAgendaSection({
       try {
         const list = await splitsApi.list();
         if (!active) return;
+        setCached("splits:list", list);
         setSplits(list);
         const activeSplit = list.find((s) => s.active);
         if (activeSplit) {

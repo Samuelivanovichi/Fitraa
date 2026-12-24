@@ -1,10 +1,19 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Crown,
   Dumbbell,
@@ -12,6 +21,7 @@ import {
   Handshake,
   ImagePlus,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -26,6 +36,7 @@ import { ErrorBanner } from "@/components/ErrorBanner";
 import { ModalPortal } from "@/components/ModalPortal";
 import { normalizeMediaUrl } from "@/components/ExerciseMedia";
 import { socialApi } from "@/lib/api/endpoints";
+import { getCached, setCached } from "@/lib/api/swrCache";
 import type {
   FriendProfileView,
   FriendSummaryView,
@@ -113,12 +124,76 @@ const EMOJI_UI: { key: ReactionEmoji; icon: string; label: string }[] = [
   { key: "CLAP", icon: "👏", label: "Mandou bem" },
 ];
 
-export default function FriendsPage() {
+/**
+ * Compresses large smartphone photos (e.g. 12–50MP camera captures) to a crisp
+ * max-1280px JPEG (~200–350 KB) before upload so posts succeed reliably & fast on mobile!
+ */
+async function compressImageForUpload(file: File): Promise<File> {
+  if (typeof window === "undefined" || file.size <= 450 * 1024) {
+    return file;
+  }
+  return new Promise<File>((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxSide = 1280;
+        let { naturalWidth: w, naturalHeight: h } = img;
+        if (w > maxSide || h > maxSide) {
+          const ratio = Math.min(maxSide / w, maxSide / h);
+          w = Math.max(1, Math.round(w * ratio));
+          h = Math.max(1, Math.round(h * ratio));
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(file);
+          return;
+        }
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob(
+          (blob) => {
+            URL.revokeObjectURL(objectUrl);
+            if (!blob || blob.size >= file.size) {
+              resolve(file);
+              return;
+            }
+            const baseName = file.name.replace(/\.[^.]+$/, "") || "treino";
+            resolve(new File([blob], `${baseName}.jpg`, { type: "image/jpeg" }));
+          },
+          "image/jpeg",
+          0.84
+        );
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve(file);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+    img.src = objectUrl;
+  });
+}
+
+function FriendsContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
 
   const [tab, setTab] = useState<SocialTab>("FEED");
-  const [overview, setOverview] = useState<SocialOverviewView | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [overview, setOverview] = useState<SocialOverviewView | null>(() =>
+    getCached<SocialOverviewView>("social:overview")
+  );
+  const [loading, setLoading] = useState(
+    () => !getCached<SocialOverviewView>("social:overview")
+  );
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
@@ -154,22 +229,33 @@ export default function FriendsPage() {
   const [postPreviewUrl, setPostPreviewUrl] = useState<string | null>(null);
   const [uploadingPost, setUploadingPost] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
-  const loadOverview = useCallback(async () => {
+  const loadOverview = useCallback(async (manual = false) => {
+    if (manual) setRefreshing(true);
     try {
       const data = await socialApi.getOverview();
+      setCached("social:overview", data);
       setOverview(data);
       setError(null);
     } catch (err) {
       setError(err);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
+
+  useEffect(() => {
+    if (searchParams.get("post") === "1") {
+      setPostType("FEED");
+      setPostModalOpen(true);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (!postFile) {
@@ -374,7 +460,8 @@ export default function FriendsPage() {
     setUploadingPost(true);
     setError(null);
     try {
-      await socialApi.createPost(postFile, postType, postCaption);
+      const optimized = await compressImageForUpload(postFile);
+      await socialApi.createPost(optimized, postType, postCaption);
       triggerHaptic([20, 30, 20]);
       setPostModalOpen(false);
       setPostFile(null);
@@ -388,21 +475,63 @@ export default function FriendsPage() {
     }
   };
 
+  const handleCancelOutgoing = async (friendshipId: string) => {
+    setBusyId(friendshipId);
+    setError(null);
+    try {
+      await socialApi.removeFriendship(friendshipId);
+      showToast("Convite cancelado.");
+      await loadOverview();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleReact = async (postId: string, emoji: ReactionEmoji) => {
+    triggerHaptic(10);
+    // Instant optimistic UI update
+    const applyOptimistic = (p: WorkoutPostView): WorkoutPostView => {
+      if (p.id !== postId) return p;
+      const counts = { ...(p.reactionCounts ?? { FIRE: 0, MUSCLE: 0, CLAP: 0 }) };
+      if (p.myReaction === emoji) {
+        counts[emoji] = Math.max(0, (counts[emoji] ?? 1) - 1);
+        return { ...p, myReaction: null, reactionCounts: counts };
+      }
+      if (p.myReaction) {
+        counts[p.myReaction] = Math.max(0, (counts[p.myReaction] ?? 1) - 1);
+      }
+      counts[emoji] = (counts[emoji] ?? 0) + 1;
+      return { ...p, myReaction: emoji, reactionCounts: counts };
+    };
+    setOverview((prev) =>
+      prev
+        ? {
+            ...prev,
+            stories: prev.stories.map(applyOptimistic),
+            feedPosts: prev.feedPosts.map(applyOptimistic),
+          }
+        : prev
+    );
+    setActiveStory((cur) => (cur ? applyOptimistic(cur) : cur));
+
     try {
       const updated = await socialApi.reactToPost(postId, emoji);
-      triggerHaptic(10);
       setOverview((prev) => {
         if (!prev) return prev;
-        return {
+        const next = {
           ...prev,
           stories: prev.stories.map((p) => (p.id === postId ? updated : p)),
           feedPosts: prev.feedPosts.map((p) => (p.id === postId ? updated : p)),
         };
+        setCached("social:overview", next);
+        return next;
       });
       setActiveStory((cur) => (cur && cur.id === postId ? updated : cur));
     } catch (err) {
       setError(err);
+      void loadOverview();
     }
   };
 
@@ -450,17 +579,28 @@ export default function FriendsPage() {
             {(overview?.friends.length ?? 0) === 1 ? "amigo" : "amigos"}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setPostType("STORY");
-            setPostModalOpen(true);
-          }}
-          className="btn-primary min-h-[38px] rounded-full px-3.5 text-xs"
-        >
-          <Camera className="h-3.5 w-3.5" />
-          <span>Postar treino</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => void loadOverview(true)}
+            aria-label="Atualizar"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-hairline bg-surface text-ink-secondary active:scale-95"
+          >
+            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin text-accent" : ""}`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPostType("STORY");
+              setPostModalOpen(true);
+            }}
+            className="btn-primary min-h-[38px] rounded-full px-3.5 text-xs"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            <span>Postar treino</span>
+          </button>
+        </div>
       </div>
 
       {banner && (
@@ -838,6 +978,37 @@ export default function FriendsPage() {
                       Aceitar
                     </button>
                   </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Outgoing sent requests */}
+          {overview && overview.outgoingRequests.length > 0 && (
+            <div className="rounded-3xl border border-hairline bg-surface p-3.5 space-y-2">
+              <p className="text-xs font-bold text-ink-secondary">
+                Convites enviados ({overview.outgoingRequests.length})
+              </p>
+              {overview.outgoingRequests.map((req) => (
+                <div
+                  key={req.friendshipId}
+                  className="flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-canvas px-3 py-2"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <AvatarCircle name={req.fullName} avatarUrl={req.avatarUrl} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-ink">{req.fullName}</p>
+                      <p className="text-[10px] text-ink-muted">Aguardando resposta</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyId === req.friendshipId}
+                    onClick={() => void handleCancelOutgoing(req.friendshipId)}
+                    className="btn-secondary min-h-[32px] rounded-xl px-2.5 text-[11px]"
+                  >
+                    Cancelar
+                  </button>
                 </div>
               ))}
             </div>
@@ -1243,7 +1414,15 @@ export default function FriendsPage() {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => setPostFile(e.target.files?.[0] ?? null)}
+                />
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
                   className="hidden"
                   onChange={(e) => setPostFile(e.target.files?.[0] ?? null)}
                 />
@@ -1264,17 +1443,24 @@ export default function FriendsPage() {
                     </button>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex h-44 w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-hairline-strong bg-canvas text-ink-muted hover:border-accent hover:text-accent"
-                  >
-                    <Camera className="h-8 w-8" />
-                    <span className="text-xs font-bold">
-                      Tirar foto ou escolher da galeria
-                    </span>
-                    <span className="text-[11px]">JPEG, PNG ou WebP · até 5 MB</span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => cameraInputRef.current?.click()}
+                      className="flex h-36 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-accent/50 bg-accent-soft/30 text-accent hover:border-accent"
+                    >
+                      <Camera className="h-7 w-7" />
+                      <span className="text-xs font-bold">Tirar foto</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex h-36 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-hairline-strong bg-canvas text-ink-secondary hover:border-accent hover:text-accent"
+                    >
+                      <ImagePlus className="h-7 w-7" />
+                      <span className="text-xs font-bold">Da galeria</span>
+                    </button>
+                  </div>
                 )}
 
                 <input
@@ -1438,6 +1624,34 @@ export default function FriendsPage() {
                   alt={activeStory.caption || "Storie do treino"}
                   className="max-h-[65dvh] w-full object-contain"
                 />
+                {overview && overview.stories.length > 1 && (() => {
+                  const idx = overview.stories.findIndex((s) => s.id === activeStory.id);
+                  if (idx === -1) return null;
+                  return (
+                    <>
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveStory(overview.stories[idx - 1])}
+                          aria-label="Storie anterior"
+                          className="absolute left-2 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white"
+                        >
+                          <ChevronLeft className="h-5 w-5" />
+                        </button>
+                      )}
+                      {idx < overview.stories.length - 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveStory(overview.stories[idx + 1])}
+                          aria-label="Próximo storie"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white"
+                        >
+                          <ChevronRight className="h-5 w-5" />
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
               <div className="space-y-2.5 bg-zinc-950 px-4 py-3.5 text-white">
@@ -1706,5 +1920,20 @@ export default function FriendsPage() {
         </ModalPortal>
       )}
     </div>
+  );
+}
+
+export default function FriendsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex flex-col items-center gap-3 py-16 text-center">
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-hairline border-t-accent" />
+          <p className="text-xs text-ink-muted">Carregando comunidade...</p>
+        </div>
+      }
+    >
+      <FriendsContent />
+    </Suspense>
   );
 }

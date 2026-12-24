@@ -72,7 +72,8 @@ export function GoogleSignInButton({
         },
         auto_select: false,
         cancel_on_tap_outside: true,
-      });
+        use_fedcm_for_prompt: false,
+      } as Parameters<GoogleAccountsId["initialize"]>[0]);
 
       containerRef.current.innerHTML = "";
       const width = Math.min(360, Math.max(240, containerRef.current.offsetWidth || 320));

@@ -911,3 +911,20 @@
     cursor: not-allowed;
   }
 }
+
+/* Native Mobile App Feel: zero 300ms tap delay, no blue tap highlight, no rubber-band bounce */
+html,
+body {
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+button,
+a,
+[role="button"],
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}

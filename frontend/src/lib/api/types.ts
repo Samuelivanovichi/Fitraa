@@ -1153,3 +1153,141 @@ export interface ImportSharedWorkoutRequest {
   activate?: boolean | null;
   calendarYear?: number | null;
 }
+
+// --- Google Auth & Support ---
+
+export interface GoogleLoginRequest {
+  idToken: string;
+  lgpdConsentAccepted?: boolean;
+}
+
+export interface SupportTicketView {
+  id: string;
+  protocol: string;
+  category: string;
+  subject: string;
+  message: string;
+  status: "OPEN" | "REPLIED" | "CLOSED";
+  supportEmail: string;
+  createdAt: string;
+}
+
+export interface CreateSupportTicketRequest {
+  category: string;
+  subject: string;
+  message: string;
+}
+
+// --- Friends & Social Ecosystem ---
+
+export type JointWorkoutMode = "SENDER_WORKOUT" | "RECEIVER_WORKOUT" | "HYBRID";
+export type JointWorkoutStatus = "PENDING" | "ACCEPTED" | "DECLINED" | "COMPLETED";
+export type WorkoutPostType = "STORY" | "FEED";
+export type ReactionEmoji = "FIRE" | "MUSCLE" | "CLAP";
+
+export interface FriendSummaryView {
+  friendshipId: string;
+  userId: string;
+  fullName: string;
+  avatarUrl: string | null;
+  streakDays: number;
+  sharedStreakDays: number;
+  trainedToday: boolean;
+  lastTrainedDate: string | null;
+}
+
+export interface FriendRequestView {
+  friendshipId: string;
+  userId: string;
+  fullName: string;
+  avatarUrl: string | null;
+  incoming: boolean;
+  createdAt: string;
+}
+
+export interface UserSearchResultView {
+  userId: string;
+  fullName: string;
+  maskedEmail: string;
+  avatarUrl: string | null;
+  relationshipStatus: "NONE" | "PENDING_SENT" | "PENDING_RECEIVED" | "FRIENDS";
+  friendshipId: string | null;
+}
+
+export interface JointInviteView {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderAvatarUrl: string | null;
+  receiverId: string;
+  receiverName: string;
+  receiverAvatarUrl: string | null;
+  scheduledDate: string;
+  mode: JointWorkoutMode;
+  status: JointWorkoutStatus;
+  workoutTitle: string | null;
+  note: string | null;
+  incoming: boolean;
+  createdAt: string;
+}
+
+export interface WorkoutPostView {
+  id: string;
+  userId: string;
+  authorName: string;
+  authorAvatarUrl: string | null;
+  postType: WorkoutPostType;
+  mediaUrl: string;
+  caption: string | null;
+  workoutTitle: string | null;
+  streakDays: number;
+  isMine: boolean;
+  myReaction: ReactionEmoji | null;
+  reactionCounts: Record<ReactionEmoji, number>;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface LeaderboardEntryView {
+  rank: number;
+  userId: string;
+  fullName: string;
+  avatarUrl: string | null;
+  isMe: boolean;
+  totalVolumeKg: number;
+  completedWorkouts28d: number;
+  completedSets28d: number;
+  streakDays: number;
+  sharedStreakDays: number;
+  bestLoadKg: number;
+}
+
+export interface ExerciseDuelParticipantView {
+  userId: string;
+  fullName: string;
+  avatarUrl: string | null;
+  isMe: boolean;
+  bestWeightKg: number;
+  repsAtBest: number;
+  estimated1RmKg: number;
+}
+
+export interface ExerciseDuelView {
+  exerciseId: string;
+  exerciseName: string;
+  targetMuscle: string;
+  participants: ExerciseDuelParticipantView[];
+}
+
+export interface SocialOverviewView {
+  myStreakDays: number;
+  myTrainedToday: boolean;
+  friends: FriendSummaryView[];
+  incomingRequests: FriendRequestView[];
+  outgoingRequests: FriendRequestView[];
+  jointInvites: JointInviteView[];
+  stories: WorkoutPostView[];
+  feedPosts: WorkoutPostView[];
+  leaderboard: LeaderboardEntryView[];
+  exerciseDuels: ExerciseDuelView[];
+}

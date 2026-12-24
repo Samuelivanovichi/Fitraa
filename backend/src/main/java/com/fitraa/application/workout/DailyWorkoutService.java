@@ -6,6 +6,7 @@ import com.fitraa.application.progress.UserProgressService;
 import com.fitraa.application.progress.UserProgressService.StreakResult;
 import com.fitraa.application.routine.WorkoutItemView;
 import com.fitraa.application.routine.WorkoutSplitAssembler;
+import com.fitraa.application.social.SocialService;
 import com.fitraa.domain.calendar.BrazilianHolidayCalendar;
 import com.fitraa.domain.calendar.BrazilianHolidayCalendar.BrazilianHoliday;
 import com.fitraa.domain.calendar.WeeklyHolidayScheduler.ScheduledDayAssignment;
@@ -73,6 +74,7 @@ public class DailyWorkoutService {
     private final WorkoutSplitAssembler assembler;
     private final MediaStoragePort mediaStoragePort;
     private final UserProgressService userProgressService;
+    private final SocialService socialService;
 
     public DailyWorkoutService(
             TrainingLogRepository trainingLogRepository,
@@ -84,7 +86,8 @@ public class DailyWorkoutService {
             UserRepository userRepository,
             WorkoutSplitAssembler assembler,
             MediaStoragePort mediaStoragePort,
-            UserProgressService userProgressService
+            UserProgressService userProgressService,
+            SocialService socialService
     ) {
         this.trainingLogRepository = trainingLogRepository;
         this.splitRepository = splitRepository;
@@ -96,6 +99,7 @@ public class DailyWorkoutService {
         this.assembler = assembler;
         this.mediaStoragePort = mediaStoragePort;
         this.userProgressService = userProgressService;
+        this.socialService = socialService;
     }
 
     @Transactional
@@ -361,6 +365,9 @@ public class DailyWorkoutService {
 
         log.complete(durationSeconds, notes, Instant.now());
         TrainingLog saved = trainingLogRepository.save(log);
+        if (socialService != null) {
+            socialService.onWorkoutCompleted(authenticatedUserId, saved.getScheduledDate());
+        }
         return assembleDailyWorkout(saved);
     }
 
@@ -437,7 +444,14 @@ public class DailyWorkoutService {
         List<Exercise> fullCatalog = exerciseRepository.findAll();
         Map<UUID, Exercise> byId = fullCatalog.stream()
                 .collect(Collectors.toMap(Exercise::getId, Function.identity()));
-        return HomeCalisthenicsEngine.buildHomeSwap(splitDay.getName(), gymItems, byId, fullCatalog, lang);
+        return HomeCalisthenicsEngine.buildHomeSwap(
+                splitDay.getName(),
+                gymItems,
+                byId,
+                fullCatalog,
+                lang,
+                user != null ? user.getInjuriesLimitations() : List.of()
+        );
     }
 
     // =========================================================================

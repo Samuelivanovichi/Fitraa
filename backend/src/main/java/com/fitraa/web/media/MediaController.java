@@ -69,6 +69,26 @@ public class MediaController {
         return buildMediaResponse(stored, "private, max-age=86400, no-transform", true);
     }
 
+    @GetMapping("/social/{userId}/{filename:.+}")
+    @Operation(summary = "Transmite foto de treino (storie ou post) com validação estrita de UUID e nome de arquivo")
+    public ResponseEntity<byte[]> getSocialMedia(
+            @PathVariable String userId,
+            @PathVariable String filename
+    ) {
+        if (userId == null || !UUID_PATTERN.matcher(userId).matches()) {
+            throw new BadRequestException("invalid-social-user-id", "Identificador de usuário inválido para mídia social.");
+        }
+        if (filename == null || !AVATAR_FILENAME_PATTERN.matcher(filename).matches()) {
+            throw new BadRequestException("invalid-social-filename", "Nome de arquivo de mídia inválido.");
+        }
+
+        String objectKey = "social/" + userId + "/" + filename;
+        MediaStoragePort.StoredMedia stored = mediaStoragePort.download(objectKey)
+                .orElseThrow(() -> new ResourceNotFoundException("Foto de treino não encontrada."));
+
+        return buildMediaResponse(stored, "private, max-age=86400, no-transform", true);
+    }
+
     private ResponseEntity<byte[]> buildMediaResponse(MediaStoragePort.StoredMedia stored, String cacheControl) {
         return buildMediaResponse(stored, cacheControl, false);
     }

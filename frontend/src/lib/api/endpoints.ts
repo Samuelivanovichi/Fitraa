@@ -7,6 +7,7 @@ import type {
   CoachAnswer,
   CompleteWorkoutRequest,
   CreateSplitRequest,
+  CreateSupportTicketRequest,
   CustomDailyWorkoutPreviewView,
   DailyWorkoutView,
   DuplicateSplitRequest,
@@ -15,8 +16,12 @@ import type {
   ExercisePageResponse,
   ExerciseProgressDetailResponse,
   ExerciseSearchParams,
+  FriendRequestView,
+  GoogleLoginRequest,
   HomeSwapPreview,
   ImportSharedWorkoutRequest,
+  JointInviteView,
+  JointWorkoutMode,
   LoadRiskAssessment,
   LocalAiAppliedPlanView,
   LocalAiApplyRequest,
@@ -26,6 +31,7 @@ import type {
   ProgressOverviewResponse,
   QuestionnaireMode,
   QuestionnaireQuestion,
+  ReactionEmoji,
   RecordSetLogRequest,
   RegisterRequest,
   ReorderItemsRequest,
@@ -34,16 +40,21 @@ import type {
   SharedWorkoutDetailView,
   SharedWorkoutSummaryView,
   SkipWorkoutRequest,
+  SocialOverviewView,
   SplitDayView,
   SplitProfile,
   SupplementPlanView,
+  SupportTicketView,
   SystemicCoachOverview,
   UpdateProfileRequest,
   UpdateSplitRequest,
   UpsertDayRequest,
   UserProfile,
+  UserSearchResultView,
   WorkoutItemRequest,
   WorkoutItemView,
+  WorkoutPostType,
+  WorkoutPostView,
   WorkoutSetLogView,
   WorkoutSplitDetailView,
   WorkoutSplitSummaryView,
@@ -63,6 +74,17 @@ export const authApi = {
 
   async register(payload: RegisterRequest): Promise<AuthResponse> {
     const session = await apiRequest<AuthResponse>("/api/v1/auth/register", {
+      method: "POST",
+      body: payload,
+      auth: false,
+      retryOnUnauthorized: false,
+    });
+    setAccessToken(session.accessToken);
+    return session;
+  },
+
+  async loginWithGoogle(payload: GoogleLoginRequest): Promise<AuthResponse> {
+    const session = await apiRequest<AuthResponse>("/api/v1/auth/google", {
       method: "POST",
       body: payload,
       auth: false,
@@ -617,5 +639,104 @@ export const progressApi = {
         body: { weight },
       }
     );
+  },
+};
+
+export const supportApi = {
+  createTicket(payload: CreateSupportTicketRequest): Promise<SupportTicketView> {
+    return apiRequest<SupportTicketView>("/api/v1/support/contact", {
+      method: "POST",
+      body: payload,
+    });
+  },
+
+  listMyTickets(): Promise<SupportTicketView[]> {
+    return apiRequest<SupportTicketView[]>("/api/v1/support/tickets");
+  },
+};
+
+export const socialApi = {
+  getOverview(): Promise<SocialOverviewView> {
+    return apiRequest<SocialOverviewView>("/api/v1/social/overview");
+  },
+
+  searchUsers(q: string): Promise<UserSearchResultView[]> {
+    return apiRequest<UserSearchResultView[]>("/api/v1/social/search", {
+      query: { q },
+    });
+  },
+
+  sendFriendRequest(payload: {
+    targetUserId?: string;
+    email?: string;
+  }): Promise<FriendRequestView> {
+    return apiRequest<FriendRequestView>("/api/v1/social/friends/request", {
+      method: "POST",
+      body: payload,
+    });
+  },
+
+  respondFriendRequest(friendshipId: string, accept: boolean): Promise<void> {
+    return apiRequest<void>(`/api/v1/social/friends/${friendshipId}/respond`, {
+      method: "POST",
+      body: { accept },
+    });
+  },
+
+  removeFriendship(friendshipId: string): Promise<void> {
+    return apiRequest<void>(`/api/v1/social/friends/${friendshipId}`, {
+      method: "DELETE",
+    });
+  },
+
+  inviteJointWorkout(payload: {
+    friendUserId: string;
+    mode: JointWorkoutMode;
+    note?: string;
+  }): Promise<JointInviteView> {
+    return apiRequest<JointInviteView>("/api/v1/social/joint-workouts/invite", {
+      method: "POST",
+      body: payload,
+    });
+  },
+
+  respondJointWorkout(inviteId: string, accept: boolean): Promise<JointInviteView> {
+    return apiRequest<JointInviteView>(
+      `/api/v1/social/joint-workouts/${inviteId}/respond`,
+      {
+        method: "POST",
+        body: { accept },
+      }
+    );
+  },
+
+  createPost(
+    file: File,
+    postType: WorkoutPostType,
+    caption?: string
+  ): Promise<WorkoutPostView> {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("postType", postType);
+    if (caption && caption.trim()) {
+      formData.append("caption", caption.trim());
+    }
+    return apiRequest<WorkoutPostView>("/api/v1/social/posts", {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  reactToPost(postId: string, emoji: ReactionEmoji): Promise<WorkoutPostView> {
+    return apiRequest<WorkoutPostView>(`/api/v1/social/posts/${postId}/react`, {
+      method: "POST",
+      body: { emoji },
+    });
+  },
+
+  deletePost(postId: string): Promise<void> {
+    return apiRequest<void>(`/api/v1/social/posts/${postId}`, {
+      method: "DELETE",
+    });
   },
 };

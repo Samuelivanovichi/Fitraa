@@ -8,6 +8,7 @@ import {
   Dumbbell,
   Settings,
   User,
+  Users,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -37,6 +38,12 @@ const NAV_TABS: NavTab[] = [
       p.startsWith("/calendar/") ||
       p === "/routines" ||
       p === "/generator",
+  },
+  {
+    href: "/friends",
+    labelKey: "nav.friends",
+    icon: Users,
+    matches: (p) => p === "/friends" || p.startsWith("/friends/"),
   },
   {
     href: "/profile",
@@ -146,7 +153,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           className="fixed inset-x-0 bottom-0 z-30 select-none pointer-events-none"
         >
           <div className="pointer-events-auto mx-auto w-full max-w-lg border-t border-hairline/80 bg-surface/95 px-3 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] backdrop-blur-xl sm:border-x sm:border-hairline/60">
-            <div className="grid grid-cols-3 gap-1">
+            <div className="grid grid-cols-4 gap-1">
               {NAV_TABS.map((tab) => {
                 const Icon = tab.icon;
                 const active = tab.matches(pathname);

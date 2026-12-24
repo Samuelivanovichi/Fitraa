@@ -1,0 +1,1367 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Camera,
+  Check,
+  Crown,
+  Dumbbell,
+  Flame,
+  Handshake,
+  ImagePlus,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  Trophy,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import { ErrorBanner } from "@/components/ErrorBanner";
+import { ModalPortal } from "@/components/ModalPortal";
+import { normalizeMediaUrl } from "@/components/ExerciseMedia";
+import { socialApi } from "@/lib/api/endpoints";
+import type {
+  FriendSummaryView,
+  JointInviteView,
+  JointWorkoutMode,
+  ReactionEmoji,
+  SocialOverviewView,
+  UserSearchResultView,
+  WorkoutPostType,
+  WorkoutPostView,
+} from "@/lib/api/types";
+import { triggerHaptic } from "@/contexts/AppearanceContext";
+
+type SocialTab = "FEED" | "FRIENDS" | "JOINT" | "DUELS";
+
+function AvatarCircle({
+  name,
+  avatarUrl,
+  size = "md",
+  ring = false,
+}: {
+  name: string;
+  avatarUrl: string | null;
+  size?: "sm" | "md" | "lg";
+  ring?: boolean;
+}) {
+  const src = normalizeMediaUrl(avatarUrl);
+  const initials = (name || "A")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? "")
+    .join("");
+  const sizeClass =
+    size === "sm"
+      ? "h-9 w-9 text-xs"
+      : size === "lg"
+        ? "h-14 w-14 text-base"
+        : "h-11 w-11 text-xs";
+
+  return (
+    <div
+      className={`relative shrink-0 overflow-hidden rounded-full ${sizeClass} ${
+        ring ? "ring-2 ring-accent ring-offset-2 ring-offset-canvas" : "border border-hairline-strong"
+      }`}
+    >
+      {src ? (
+        <img src={src} alt={name} className="h-full w-full object-cover" />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center bg-accent-soft font-bold text-accent">
+          {initials || "A"}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function formatRelativeTime(iso: string): string {
+  const diffMs = Date.now() - new Date(iso).getTime();
+  const mins = Math.max(1, Math.floor(diffMs / 60000));
+  if (mins < 60) return `${mins} min`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
+}
+
+const MODE_LABELS: Record<JointWorkoutMode, { title: string; desc: string }> = {
+  SENDER_WORKOUT: {
+    title: "Meu treino",
+    desc: "Vocês dois fazem o seu treino de hoje",
+  },
+  RECEIVER_WORKOUT: {
+    title: "Treino do amigo",
+    desc: "Vocês dois fazem o treino do seu amigo hoje",
+  },
+  HYBRID: {
+    title: "Misto (50/50)",
+    desc: "Combina os exercícios dos dois em uma sessão única",
+  },
+};
+
+const EMOJI_UI: { key: ReactionEmoji; icon: string; label: string }[] = [
+  { key: "FIRE", icon: "🔥", label: "Fogo" },
+  { key: "MUSCLE", icon: "💪", label: "Força" },
+  { key: "CLAP", icon: "👏", label: "Mandou bem" },
+];
+
+export default function FriendsPage() {
+  const router = useRouter();
+
+  const [tab, setTab] = useState<SocialTab>("FEED");
+  const [overview, setOverview] = useState<SocialOverviewView | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+
+  // Search & Add friend
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<UserSearchResultView[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Confirm remove friend modal (zero native window.confirm!)
+  const [confirmRemove, setConfirmRemove] = useState<FriendSummaryView | null>(null);
+
+  // Joint workout invite modal
+  const [inviteTarget, setInviteTarget] = useState<FriendSummaryView | null>(null);
+  const [inviteMode, setInviteMode] = useState<JointWorkoutMode>("SENDER_WORKOUT");
+  const [inviteNote, setInviteNote] = useState("");
+  const [sendingInvite, setSendingInvite] = useState(false);
+
+  // Story viewer modal
+  const [activeStory, setActiveStory] = useState<WorkoutPostView | null>(null);
+
+  // Post photo modal
+  const [postModalOpen, setPostModalOpen] = useState(false);
+  const [postType, setPostType] = useState<WorkoutPostType>("STORY");
+  const [postCaption, setPostCaption] = useState("");
+  const [postFile, setPostFile] = useState<File | null>(null);
+  const [postPreviewUrl, setPostPreviewUrl] = useState<string | null>(null);
+  const [uploadingPost, setUploadingPost] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadOverview = useCallback(async () => {
+    try {
+      const data = await socialApi.getOverview();
+      setOverview(data);
+      setError(null);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadOverview();
+  }, [loadOverview]);
+
+  useEffect(() => {
+    if (!postFile) {
+      setPostPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(postFile);
+    setPostPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [postFile]);
+
+  const showToast = (msg: string) => {
+    setBanner(msg);
+    setTimeout(() => setBanner((cur) => (cur === msg ? null : cur)), 4000);
+  };
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchQuery.trim();
+    if (q.length < 2) return;
+    setSearching(true);
+    setError(null);
+    try {
+      const res = await socialApi.searchUsers(q);
+      setSearchResults(res);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleSendFriendRequest = async (targetUserId: string) => {
+    setBusyId(targetUserId);
+    setError(null);
+    try {
+      await socialApi.sendFriendRequest({ targetUserId });
+      triggerHaptic(15);
+      showToast("Convite de amizade enviado!");
+      setSearchResults((prev) =>
+        prev.map((u) =>
+          u.userId === targetUserId ? { ...u, relationshipStatus: "PENDING_SENT" } : u
+        )
+      );
+      await loadOverview();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRespondFriend = async (friendshipId: string, accept: boolean) => {
+    setBusyId(friendshipId);
+    setError(null);
+    try {
+      await socialApi.respondFriendRequest(friendshipId, accept);
+      triggerHaptic(15);
+      showToast(accept ? "Amizade confirmada!" : "Convite recusado.");
+      await loadOverview();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmRemoveFriend = async () => {
+    if (!confirmRemove) return;
+    setBusyId(confirmRemove.friendshipId);
+    setError(null);
+    try {
+      await socialApi.removeFriendship(confirmRemove.friendshipId);
+      setConfirmRemove(null);
+      showToast("Amizade removida.");
+      await loadOverview();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSendJointInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteTarget) return;
+    setSendingInvite(true);
+    setError(null);
+    try {
+      await socialApi.inviteJointWorkout({
+        friendUserId: inviteTarget.userId,
+        mode: inviteMode,
+        note: inviteNote.trim() || undefined,
+      });
+      triggerHaptic([15, 25, 15]);
+      showToast(`Convite enviado para ${inviteTarget.fullName}! Aguardando confirmação.`);
+      setInviteTarget(null);
+      setInviteNote("");
+      setTab("JOINT");
+      await loadOverview();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSendingInvite(false);
+    }
+  };
+
+  const handleRespondJointInvite = async (invite: JointInviteView, accept: boolean) => {
+    setBusyId(invite.id);
+    setError(null);
+    try {
+      await socialApi.respondJointWorkout(invite.id, accept);
+      triggerHaptic([20, 30, 20]);
+      if (accept) {
+        showToast("Treino em dupla confirmado e aplicado em Hoje!");
+      } else {
+        showToast("Convite recusado.");
+      }
+      await loadOverview();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCreatePost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!postFile) return;
+    setUploadingPost(true);
+    setError(null);
+    try {
+      await socialApi.createPost(postFile, postType, postCaption);
+      triggerHaptic([20, 30, 20]);
+      setPostModalOpen(false);
+      setPostFile(null);
+      setPostCaption("");
+      showToast(postType === "STORY" ? "Storie publicado por 24h!" : "Foto publicada no feed dos amigos!");
+      await loadOverview();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setUploadingPost(false);
+    }
+  };
+
+  const handleReact = async (postId: string, emoji: ReactionEmoji) => {
+    try {
+      const updated = await socialApi.reactToPost(postId, emoji);
+      triggerHaptic(10);
+      setOverview((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          stories: prev.stories.map((p) => (p.id === postId ? updated : p)),
+          feedPosts: prev.feedPosts.map((p) => (p.id === postId ? updated : p)),
+        };
+      });
+      setActiveStory((cur) => (cur && cur.id === postId ? updated : cur));
+    } catch (err) {
+      setError(err);
+    }
+  };
+
+  const handleDeletePost = async (postId: string) => {
+    setBusyId(postId);
+    try {
+      await socialApi.deletePost(postId);
+      setActiveStory((cur) => (cur && cur.id === postId ? null : cur));
+      showToast("Publicação removida.");
+      await loadOverview();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const pendingJointCount = useMemo(
+    () =>
+      overview?.jointInvites.filter((i) => i.incoming && i.status === "PENDING")
+        .length ?? 0,
+    [overview]
+  );
+
+  const pendingFriendCount = overview?.incomingRequests.length ?? 0;
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center gap-3 py-16 text-center">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-hairline border-t-accent" />
+        <p className="text-xs text-ink-muted">Carregando comunidade...</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4 pb-6">
+      {/* Header + Quick Post Button */}
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-ink">Amigos</h1>
+          <p className="text-xs text-ink-muted">
+            Sequência: <strong className="text-ink">{overview?.myStreakDays ?? 0}d</strong> ·{" "}
+            {overview?.friends.length ?? 0}{" "}
+            {(overview?.friends.length ?? 0) === 1 ? "amigo" : "amigos"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setPostType("STORY");
+            setPostModalOpen(true);
+          }}
+          className="btn-primary min-h-[38px] rounded-full px-3.5 text-xs"
+        >
+          <Camera className="h-3.5 w-3.5" />
+          <span>Postar treino</span>
+        </button>
+      </div>
+
+      {banner && (
+        <div className="rounded-2xl border border-[#22C55E]/35 bg-[#22C55E]/10 px-3.5 py-2.5 text-xs font-semibold text-[#22C55E]">
+          {banner}
+        </div>
+      )}
+      <ErrorBanner error={error} />
+
+      {/* 24h Stories Strip */}
+      <section className="no-scrollbar flex items-center gap-3 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => {
+            setPostType("STORY");
+            setPostModalOpen(true);
+          }}
+          className="flex shrink-0 flex-col items-center gap-1.5"
+        >
+          <div className="relative flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed border-accent/60 bg-accent-soft text-accent transition-transform active:scale-95">
+            <Plus className="h-6 w-6" strokeWidth={2.2} />
+          </div>
+          <span className="max-w-[68px] truncate text-[11px] font-semibold text-ink-secondary">
+            Seu storie
+          </span>
+        </button>
+
+        {overview?.stories.map((story) => (
+          <button
+            key={story.id}
+            type="button"
+            onClick={() => setActiveStory(story)}
+            className="flex shrink-0 flex-col items-center gap-1.5 transition-transform active:scale-95"
+          >
+            <div className="rounded-full bg-gradient-to-tr from-[#F97316] via-accent to-[#EC4899] p-[2.5px]">
+              <div className="rounded-full bg-canvas p-[2px]">
+                <AvatarCircle
+                  name={story.authorName}
+                  avatarUrl={story.authorAvatarUrl}
+                  size="lg"
+                />
+              </div>
+            </div>
+            <span className="max-w-[68px] truncate text-[11px] font-semibold text-ink">
+              {story.isMine ? "Você" : story.authorName.split(" ")[0]}
+            </span>
+          </button>
+        ))}
+
+        {(!overview?.stories || overview.stories.length === 0) && (
+          <div className="rounded-2xl border border-hairline bg-surface/70 px-3.5 py-3 text-xs text-ink-muted">
+            Nenhum storie nas últimas 24h. Poste uma foto do treino para provar que foi hoje!
+          </div>
+        )}
+      </section>
+
+      {/* Clean Native Segmented Tabs */}
+      <div className="grid grid-cols-4 gap-1 rounded-2xl border border-hairline bg-surface p-1">
+        {(
+          [
+            { id: "FEED" as SocialTab, label: "Feed", badge: 0 },
+            { id: "FRIENDS" as SocialTab, label: "Amigos", badge: pendingFriendCount },
+            { id: "JOINT" as SocialTab, label: "Juntos", badge: pendingJointCount },
+            { id: "DUELS" as SocialTab, label: "Disputa", badge: 0 },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setTab(item.id)}
+            className={`relative flex min-h-[36px] items-center justify-center gap-1 rounded-xl text-xs font-bold transition-all ${
+              tab === item.id
+                ? "bg-accent text-accent-fg shadow-sm"
+                : "text-ink-secondary hover:text-ink"
+            }`}
+          >
+            <span>{item.label}</span>
+            {item.badge > 0 && (
+              <span
+                className={`flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-extrabold ${
+                  tab === item.id
+                    ? "bg-white text-accent"
+                    : "bg-accent text-accent-fg"
+                }`}
+              >
+                {item.badge}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: FEED */}
+      {tab === "FEED" && (
+        <section className="space-y-3">
+          {overview?.feedPosts && overview.feedPosts.length > 0 ? (
+            overview.feedPosts.map((post) => (
+              <article
+                key={post.id}
+                className="overflow-hidden rounded-3xl border border-hairline bg-surface shadow-sm"
+              >
+                <div className="flex items-center justify-between gap-2 px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <AvatarCircle
+                      name={post.authorName}
+                      avatarUrl={post.authorAvatarUrl}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-ink">
+                        {post.authorName}
+                      </p>
+                      <p className="truncate text-[11px] text-ink-muted">
+                        {post.workoutTitle || "Treino do Dia"} · {formatRelativeTime(post.createdAt)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#F97316]/15 px-2.5 py-1 text-[11px] font-bold text-[#F97316]">
+                      <Flame className="h-3 w-3 fill-current" />
+                      {post.streakDays}d
+                    </span>
+                    {post.isMine && (
+                      <button
+                        type="button"
+                        disabled={busyId === post.id}
+                        onClick={() => void handleDeletePost(post.id)}
+                        aria-label="Excluir foto"
+                        className="rounded-full p-1.5 text-ink-muted hover:bg-elevated hover:text-[#EF4444]"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="relative aspect-[4/5] w-full bg-black">
+                  <img
+                    src={normalizeMediaUrl(post.mediaUrl) ?? post.mediaUrl}
+                    alt={post.caption || post.workoutTitle || "Foto do treino"}
+                    className="h-full w-full object-cover"
+                    loading="lazy"
+                  />
+                </div>
+
+                <div className="space-y-2.5 px-4 py-3">
+                  {post.caption && (
+                    <p className="text-sm leading-relaxed text-ink">
+                      <strong className="mr-1.5">{post.authorName.split(" ")[0]}</strong>
+                      {post.caption}
+                    </p>
+                  )}
+                  <div className="flex items-center gap-2">
+                    {EMOJI_UI.map((em) => {
+                      const count = post.reactionCounts?.[em.key] ?? 0;
+                      const active = post.myReaction === em.key;
+                      return (
+                        <button
+                          key={em.key}
+                          type="button"
+                          onClick={() => void handleReact(post.id, em.key)}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
+                            active
+                              ? "border-accent bg-accent-soft text-accent"
+                              : "border-hairline bg-canvas text-ink-secondary hover:border-hairline-strong"
+                          }`}
+                        >
+                          <span>{em.icon}</span>
+                          {count > 0 && <span>{count}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </article>
+            ))
+          ) : (
+            <div className="rounded-3xl border border-hairline bg-surface px-5 py-10 text-center space-y-3">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+                <ImagePlus className="h-6 w-6" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-base font-bold text-ink">
+                  Feed exclusivo dos seus amigos
+                </h2>
+                <p className="text-xs leading-relaxed text-ink-muted">
+                  Poste uma foto pós-treino para registrar presença no FITRAA e incentivar quem treina com você.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPostType("FEED");
+                  setPostModalOpen(true);
+                }}
+                className="btn-primary min-h-[42px] rounded-2xl px-5 text-xs"
+              >
+                <Camera className="h-4 w-4" />
+                <span>Publicar primeira foto</span>
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 2: AMIGOS */}
+      {tab === "FRIENDS" && (
+        <section className="space-y-4">
+          {/* Search box */}
+          <form onSubmit={handleSearch} className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar amigo por nome ou e-mail..."
+                className="editorial-input min-h-[44px] pl-10 text-xs"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={searching || searchQuery.trim().length < 2}
+              className="btn-primary min-h-[44px] rounded-2xl px-4 text-xs"
+            >
+              {searching ? "..." : "Buscar"}
+            </button>
+          </form>
+
+          {/* Search results */}
+          {searchResults.length > 0 && (
+            <div className="rounded-3xl border border-hairline bg-surface p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold text-ink-secondary">
+                  Resultados da busca
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSearchResults([])}
+                  className="text-xs font-semibold text-ink-muted hover:text-ink"
+                >
+                  Limpar
+                </button>
+              </div>
+              {searchResults.map((u) => (
+                <div
+                  key={u.userId}
+                  className="flex items-center justify-between gap-2.5 rounded-2xl border border-hairline bg-canvas px-3 py-2.5"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <AvatarCircle name={u.fullName} avatarUrl={u.avatarUrl} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-ink">{u.fullName}</p>
+                      <p className="truncate text-[11px] text-ink-muted">{u.maskedEmail}</p>
+                    </div>
+                  </div>
+                  {u.relationshipStatus === "FRIENDS" ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#22C55E]/15 px-2.5 py-1 text-[11px] font-bold text-[#22C55E]">
+                      <UserCheck className="h-3.5 w-3.5" />
+                      Amigo
+                    </span>
+                  ) : u.relationshipStatus === "PENDING_SENT" ? (
+                    <span className="rounded-full border border-hairline bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink-muted">
+                      Enviado
+                    </span>
+                  ) : u.relationshipStatus === "PENDING_RECEIVED" && u.friendshipId ? (
+                    <button
+                      type="button"
+                      disabled={busyId === u.friendshipId}
+                      onClick={() => void handleRespondFriend(u.friendshipId!, true)}
+                      className="btn-primary min-h-[34px] rounded-xl px-3 text-xs"
+                    >
+                      Aceitar
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyId === u.userId}
+                      onClick={() => void handleSendFriendRequest(u.userId)}
+                      className="btn-primary min-h-[34px] rounded-xl px-3 text-xs"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      <span>Adicionar</span>
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Incoming requests */}
+          {overview && overview.incomingRequests.length > 0 && (
+            <div className="rounded-3xl border border-accent-border bg-accent-soft/40 p-3.5 space-y-2.5">
+              <p className="text-xs font-bold text-accent">
+                Convites recebidos ({overview.incomingRequests.length})
+              </p>
+              {overview.incomingRequests.map((req) => (
+                <div
+                  key={req.friendshipId}
+                  className="flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-2.5"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <AvatarCircle name={req.fullName} avatarUrl={req.avatarUrl} size="sm" />
+                    <p className="truncate text-sm font-bold text-ink">{req.fullName}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busyId === req.friendshipId}
+                      onClick={() => void handleRespondFriend(req.friendshipId, false)}
+                      className="btn-secondary min-h-[34px] rounded-xl px-2.5 text-xs"
+                    >
+                      Recusar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === req.friendshipId}
+                      onClick={() => void handleRespondFriend(req.friendshipId, true)}
+                      className="btn-primary min-h-[34px] rounded-xl px-3 text-xs"
+                    >
+                      Aceitar
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Friends list */}
+          <div className="space-y-2.5">
+            {overview && overview.friends.length > 0 ? (
+              overview.friends.map((friend) => (
+                <div
+                  key={friend.friendshipId}
+                  className="rounded-3xl border border-hairline bg-surface p-3.5 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <AvatarCircle
+                        name={friend.fullName}
+                        avatarUrl={friend.avatarUrl}
+                        size="md"
+                        ring={friend.trainedToday}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-sm font-bold text-ink">
+                            {friend.fullName}
+                          </p>
+                          {friend.trainedToday && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-[#22C55E]/15 px-2 py-0.5 text-[10px] font-bold text-[#22C55E]">
+                              <Check className="h-3 w-3" />
+                              Hoje
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                          <span className="inline-flex items-center gap-1 font-semibold text-ink-secondary">
+                            <Flame className="h-3 w-3 text-[#F97316]" />
+                            {friend.streakDays}d sequência
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-bold text-accent">
+                            <Handshake className="h-3 w-3" />
+                            {friend.sharedStreakDays}d juntos
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRemove(friend)}
+                      aria-label="Remover amigo"
+                      className="rounded-full p-2 text-ink-muted hover:bg-elevated hover:text-[#EF4444]"
+                    >
+                      <UserMinus className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInviteTarget(friend);
+                      setInviteMode("SENDER_WORKOUT");
+                      setInviteNote("");
+                    }}
+                    className="btn-secondary min-h-[38px] w-full rounded-2xl text-xs"
+                  >
+                    <Dumbbell className="h-3.5 w-3.5 text-accent" />
+                    <span>Convidar para treinar hoje</span>
+                  </button>
+                </div>
+              ))
+            ) : (
+              <div className="rounded-3xl border border-hairline bg-surface px-5 py-10 text-center space-y-2">
+                <Users className="mx-auto h-9 w-9 text-ink-muted" />
+                <p className="text-sm font-bold text-ink">Nenhum amigo adicionado ainda</p>
+                <p className="text-xs text-ink-muted">
+                  Busque seus amigos pelo nome ou e-mail cadastrado acima para comparar sequências, treinar juntos e disputar evolução!
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 3: TREINAR JUNTOS */}
+      {tab === "JOINT" && (
+        <section className="space-y-3">
+          {overview && overview.friends.length > 0 && (
+            <div className="rounded-3xl border border-hairline bg-surface p-4 space-y-2.5">
+              <p className="text-xs font-bold text-ink">Chamar amigo para treinar hoje</p>
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                {overview.friends.map((f) => (
+                  <button
+                    key={f.userId}
+                    type="button"
+                    onClick={() => {
+                      setInviteTarget(f);
+                      setInviteMode("SENDER_WORKOUT");
+                      setInviteNote("");
+                    }}
+                    className="flex shrink-0 items-center gap-2 rounded-2xl border border-hairline bg-canvas px-3 py-2 text-xs font-bold text-ink hover:border-accent"
+                  >
+                    <AvatarCircle name={f.fullName} avatarUrl={f.avatarUrl} size="sm" />
+                    <span>{f.fullName.split(" ")[0]}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {overview && overview.jointInvites.length > 0 ? (
+            overview.jointInvites.map((inv) => {
+              const partnerName = inv.incoming ? inv.senderName : inv.receiverName;
+              const partnerAvatar = inv.incoming ? inv.senderAvatarUrl : inv.receiverAvatarUrl;
+              const modeMeta = MODE_LABELS[inv.mode] ?? MODE_LABELS.SENDER_WORKOUT;
+
+              return (
+                <div
+                  key={inv.id}
+                  className="rounded-3xl border border-hairline bg-surface p-4 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <AvatarCircle name={partnerName} avatarUrl={partnerAvatar} size="md" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-ink">
+                          {inv.incoming
+                            ? `${partnerName} te chamou`
+                            : `Convite para ${partnerName}`}
+                        </p>
+                        <p className="truncate text-xs text-ink-secondary">
+                          {inv.workoutTitle || "Treino em Dupla"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                        inv.status === "ACCEPTED" || inv.status === "COMPLETED"
+                          ? "bg-[#22C55E]/15 text-[#22C55E]"
+                          : inv.status === "DECLINED"
+                            ? "bg-elevated text-ink-muted"
+                            : "bg-accent-soft text-accent"
+                      }`}
+                    >
+                      {inv.status === "PENDING"
+                        ? "Aguardando"
+                        : inv.status === "ACCEPTED"
+                          ? "Confirmado"
+                          : inv.status === "COMPLETED"
+                            ? "Concluído ✓"
+                            : "Recusado"}
+                    </span>
+                  </div>
+
+                  <div className="rounded-2xl bg-canvas px-3 py-2 text-xs text-ink-secondary">
+                    <span className="font-bold text-ink">Modo:</span> {modeMeta.title}
+                    {inv.note && <p className="mt-1 text-ink-muted">&ldquo;{inv.note}&rdquo;</p>}
+                  </div>
+
+                  {inv.incoming && inv.status === "PENDING" && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={busyId === inv.id}
+                        onClick={() => void handleRespondJointInvite(inv, false)}
+                        className="btn-secondary min-h-[40px] rounded-2xl text-xs"
+                      >
+                        Recusar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === inv.id}
+                        onClick={() => void handleRespondJointInvite(inv, true)}
+                        className="btn-primary min-h-[40px] rounded-2xl text-xs"
+                      >
+                        <Check className="h-4 w-4" />
+                        <span>Confirmar treino</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {inv.status === "ACCEPTED" && (
+                    <button
+                      type="button"
+                      onClick={() => router.push("/today")}
+                      className="btn-primary min-h-[40px] w-full rounded-2xl text-xs"
+                    >
+                      <Dumbbell className="h-4 w-4" />
+                      <span>Ir para o treino de hoje</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          ) : (
+            <div className="rounded-3xl border border-hairline bg-surface px-5 py-10 text-center space-y-2">
+              <Handshake className="mx-auto h-9 w-9 text-ink-muted" />
+              <p className="text-sm font-bold text-ink">Treine junto com seus amigos</p>
+              <p className="text-xs text-ink-muted">
+                Convide um amigo escolhendo seu treino, o treino dele ou um treino misto. Assim que ele confirmar, o treino já fica sincronizado na aba Hoje!
+              </p>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 4: DISPUTA DE EVOLUÇÃO */}
+      {tab === "DUELS" && (
+        <section className="space-y-4">
+          {/* 28-day Leaderboard */}
+          <div className="rounded-3xl border border-hairline bg-surface p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Trophy className="h-4 w-4 text-[#F59E0B]" />
+                <h2 className="text-sm font-bold text-ink">
+                  Ranking de Evolução (28 dias)
+                </h2>
+              </div>
+              <span className="text-[11px] font-semibold text-ink-muted">
+                Peso × Reps
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {overview?.leaderboard.map((entry) => (
+                <div
+                  key={entry.userId}
+                  className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3 py-2.5 ${
+                    entry.isMe
+                      ? "border-accent/50 bg-accent-soft/40"
+                      : "border-hairline bg-canvas"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="w-6 text-center text-sm font-extrabold">
+                      {entry.rank === 1
+                        ? "🥇"
+                        : entry.rank === 2
+                          ? "🥈"
+                          : entry.rank === 3
+                            ? "🥉"
+                            : `#${entry.rank}`}
+                    </span>
+                    <AvatarCircle
+                      name={entry.fullName}
+                      avatarUrl={entry.avatarUrl}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold text-ink">
+                        {entry.fullName} {entry.isMe ? "(Você)" : ""}
+                      </p>
+                      <p className="text-[11px] text-ink-muted">
+                        {entry.completedWorkouts28d} treinos · {entry.completedSets28d} séries · 🔥 {entry.streakDays}d
+                      </p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-mono text-xs font-extrabold text-ink">
+                      {Math.round(entry.totalVolumeKg).toLocaleString("pt-BR")} kg
+                    </p>
+                    {entry.bestLoadKg > 0 && (
+                      <p className="font-mono text-[10px] text-ink-muted">
+                        pico {entry.bestLoadKg} kg
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Exercise-by-Exercise Duels */}
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2 px-1">
+              <Sparkles className="h-4 w-4 text-accent" />
+              <h2 className="text-sm font-bold text-ink">
+                Duelo por Exercício (Carga + Reps)
+              </h2>
+            </div>
+
+            {overview && overview.exerciseDuels.length > 0 ? (
+              overview.exerciseDuels.map((duel) => (
+                <div
+                  key={duel.exerciseId}
+                  className="rounded-3xl border border-hairline bg-surface p-4 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="truncate text-sm font-bold text-ink">
+                      {duel.exerciseName}
+                    </h3>
+                    <span className="shrink-0 rounded-full bg-canvas px-2 py-0.5 text-[10px] font-semibold uppercase text-ink-muted">
+                      1RM estimado
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {duel.participants.map((p, idx) => (
+                      <div
+                        key={p.userId}
+                        className="flex items-center justify-between gap-2 rounded-2xl bg-canvas px-3 py-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          {idx === 0 ? (
+                            <Crown className="h-4 w-4 shrink-0 text-[#F59E0B]" />
+                          ) : (
+                            <span className="w-4 text-center font-mono text-[11px] font-bold text-ink-muted">
+                              {idx + 1}
+                            </span>
+                          )}
+                          <AvatarCircle name={p.fullName} avatarUrl={p.avatarUrl} size="sm" />
+                          <span className="truncate text-xs font-bold text-ink">
+                            {p.fullName.split(" ")[0]} {p.isMe ? "(Você)" : ""}
+                          </span>
+                        </div>
+                        <div className="shrink-0 text-right font-mono">
+                          <span className="text-xs font-extrabold text-ink">
+                            {p.bestWeightKg} kg × {p.repsAtBest}
+                          </span>
+                          <span className="ml-2 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent">
+                            {p.estimated1RmKg} kg
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div className="rounded-3xl border border-hairline bg-surface px-5 py-8 text-center text-xs text-ink-muted">
+                Registre suas séries com carga nos treinos — assim que você e seus amigos treinarem os mesmos exercícios, os duelos aparecem aqui!
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* MODAL: Postar Foto / Storie */}
+      {postModalOpen && (
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
+            onClick={() => !uploadingPost && setPostModalOpen(false)}
+          >
+            <form
+              onSubmit={handleCreatePost}
+              onClick={(e) => e.stopPropagation()}
+              className="animate-sheet-up sm:animate-modal-in w-full max-w-md overflow-hidden rounded-t-[28px] border border-hairline-strong bg-surface shadow-2xl sm:rounded-3xl"
+            >
+              <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
+                <div className="h-1 w-10 rounded-full bg-hairline-strong" />
+              </div>
+              <div className="flex items-center justify-between border-b border-hairline px-5 py-3.5">
+                <h3 className="text-base font-bold text-ink">Postar foto do treino</h3>
+                <button
+                  type="button"
+                  disabled={uploadingPost}
+                  onClick={() => setPostModalOpen(false)}
+                  className="rounded-full p-1 text-ink-muted hover:bg-elevated hover:text-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3.5 p-5">
+                <div className="grid grid-cols-2 gap-2 rounded-2xl bg-canvas p-1">
+                  {(
+                    [
+                      { id: "STORY" as WorkoutPostType, label: "Storie (24h)" },
+                      { id: "FEED" as WorkoutPostType, label: "Feed dos amigos" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPostType(opt.id)}
+                      className={`min-h-[36px] rounded-xl text-xs font-bold ${
+                        postType === opt.id
+                          ? "bg-accent text-accent-fg"
+                          : "text-ink-secondary"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => setPostFile(e.target.files?.[0] ?? null)}
+                />
+
+                {postPreviewUrl ? (
+                  <div className="relative overflow-hidden rounded-2xl border border-hairline bg-black">
+                    <img
+                      src={postPreviewUrl}
+                      alt="Prévia da foto"
+                      className="max-h-64 w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="absolute bottom-2.5 right-2.5 rounded-full bg-black/75 px-3 py-1.5 text-xs font-bold text-white backdrop-blur"
+                    >
+                      Trocar foto
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex h-44 w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-hairline-strong bg-canvas text-ink-muted hover:border-accent hover:text-accent"
+                  >
+                    <Camera className="h-8 w-8" />
+                    <span className="text-xs font-bold">
+                      Tirar foto ou escolher da galeria
+                    </span>
+                    <span className="text-[11px]">JPEG, PNG ou WebP · até 5 MB</span>
+                  </button>
+                )}
+
+                <input
+                  type="text"
+                  maxLength={280}
+                  value={postCaption}
+                  onChange={(e) => setPostCaption(e.target.value)}
+                  placeholder="Legenda opcional (ex: Treino pago hoje! 💪)"
+                  className="editorial-input text-xs"
+                />
+
+                <p className="text-[11px] text-ink-muted">
+                  Visível somente no FITRAA para você e seus amigos confirmados. Metadados GPS/EXIF são removidos automaticamente.
+                </p>
+
+                <button
+                  type="submit"
+                  disabled={!postFile || uploadingPost}
+                  className="btn-primary min-h-[46px] w-full rounded-2xl text-xs"
+                >
+                  {uploadingPost ? "Publicando..." : "Publicar agora"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </ModalPortal>
+      )}
+
+      {/* MODAL: Convidar para Treinar Juntos */}
+      {inviteTarget && (
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
+            onClick={() => !sendingInvite && setInviteTarget(null)}
+          >
+            <form
+              onSubmit={handleSendJointInvite}
+              onClick={(e) => e.stopPropagation()}
+              className="animate-sheet-up sm:animate-modal-in w-full max-w-md overflow-hidden rounded-t-[28px] border border-hairline-strong bg-surface shadow-2xl sm:rounded-3xl"
+            >
+              <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
+                <div className="h-1 w-10 rounded-full bg-hairline-strong" />
+              </div>
+              <div className="flex items-center justify-between border-b border-hairline px-5 py-3.5">
+                <h3 className="text-base font-bold text-ink">
+                  Treinar com {inviteTarget.fullName.split(" ")[0]}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setInviteTarget(null)}
+                  className="rounded-full p-1 text-ink-muted hover:bg-elevated hover:text-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3 p-5">
+                <p className="text-xs text-ink-secondary">
+                  Escolha qual treino vocês farão juntos hoje. Seu amigo precisará confirmar no app:
+                </p>
+
+                <div className="space-y-2">
+                  {(["SENDER_WORKOUT", "RECEIVER_WORKOUT", "HYBRID"] as JointWorkoutMode[]).map(
+                    (mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setInviteMode(mode)}
+                        className={`flex w-full items-start justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors ${
+                          inviteMode === mode
+                            ? "border-accent bg-accent-soft"
+                            : "border-hairline bg-canvas hover:border-hairline-strong"
+                        }`}
+                      >
+                        <div>
+                          <p className="text-xs font-bold text-ink">
+                            {MODE_LABELS[mode].title}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-ink-muted">
+                            {MODE_LABELS[mode].desc}
+                          </p>
+                        </div>
+                        {inviteMode === mode && (
+                          <Check className="h-4 w-4 shrink-0 text-accent" />
+                        )}
+                      </button>
+                    )
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={inviteNote}
+                  onChange={(e) => setInviteNote(e.target.value)}
+                  placeholder="Recado opcional (ex: Bora às 19h na academia?)"
+                  className="editorial-input text-xs"
+                />
+
+                <button
+                  type="submit"
+                  disabled={sendingInvite}
+                  className="btn-primary min-h-[46px] w-full rounded-2xl text-xs"
+                >
+                  {sendingInvite ? "Enviando..." : "Enviar convite de treino"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </ModalPortal>
+      )}
+
+      {/* MODAL: Story Viewer */}
+      {activeStory && (
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/95 p-3"
+            onClick={() => setActiveStory(null)}
+          >
+            <div
+              className="relative flex max-h-[92dvh] w-full max-w-sm flex-col overflow-hidden rounded-3xl bg-zinc-950 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 to-transparent px-4 py-3 text-white">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <AvatarCircle
+                    name={activeStory.authorName}
+                    avatarUrl={activeStory.authorAvatarUrl}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold">{activeStory.authorName}</p>
+                    <p className="truncate text-[10px] text-white/70">
+                      {activeStory.workoutTitle || "Treino do Dia"} · 🔥 {activeStory.streakDays}d · {formatRelativeTime(activeStory.createdAt)}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  {activeStory.isMine && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeletePost(activeStory.id)}
+                      className="rounded-full p-2 text-white/80 hover:bg-white/10 hover:text-red-400"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveStory(null)}
+                    className="rounded-full p-2 text-white/80 hover:bg-white/10"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative flex-1 overflow-hidden bg-black">
+                <img
+                  src={normalizeMediaUrl(activeStory.mediaUrl) ?? activeStory.mediaUrl}
+                  alt={activeStory.caption || "Storie do treino"}
+                  className="max-h-[65dvh] w-full object-contain"
+                />
+              </div>
+
+              <div className="space-y-2.5 bg-zinc-950 px-4 py-3.5 text-white">
+                {activeStory.caption && (
+                  <p className="text-xs leading-relaxed text-white/90">
+                    {activeStory.caption}
+                  </p>
+                )}
+                <div className="flex items-center justify-center gap-2">
+                  {EMOJI_UI.map((em) => {
+                    const count = activeStory.reactionCounts?.[em.key] ?? 0;
+                    const active = activeStory.myReaction === em.key;
+                    return (
+                      <button
+                        key={em.key}
+                        type="button"
+                        onClick={() => void handleReact(activeStory.id, em.key)}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-transform active:scale-95 ${
+                          active
+                            ? "border-accent bg-accent text-white"
+                            : "border-white/20 bg-white/10 text-white"
+                        }`}
+                      >
+                        <span>{em.icon}</span>
+                        {count > 0 && <span>{count}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
+
+      {/* MODAL: Confirmar Remover Amigo (Zero browser confirm) */}
+      {confirmRemove && (
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
+            onClick={() => setConfirmRemove(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="animate-sheet-up sm:animate-modal-in w-full max-w-sm rounded-t-[28px] border border-hairline-strong bg-surface p-5 shadow-2xl sm:rounded-3xl space-y-4"
+            >
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-ink">Remover amigo?</h3>
+                <p className="text-xs text-ink-secondary">
+                  Você e <strong>{confirmRemove.fullName}</strong> deixarão de ver os stories, ranking e sequência em conjunto.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmRemove(null)}
+                  className="btn-secondary min-h-[42px] rounded-2xl text-xs"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === confirmRemove.friendshipId}
+                  onClick={() => void handleConfirmRemoveFriend()}
+                  className="min-h-[42px] rounded-2xl bg-[#EF4444] text-xs font-bold text-white"
+                >
+                  Remover
+                </button>
+              </div>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
+    </div>
+  );
+}

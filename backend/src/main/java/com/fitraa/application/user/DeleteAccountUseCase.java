@@ -11,8 +11,11 @@ import com.fitraa.domain.model.User;
 import com.fitraa.domain.repository.RefreshTokenRepository;
 import com.fitraa.domain.repository.UserRepository;
 import com.fitraa.domain.security.OwnershipGuard;
+import com.fitraa.infrastructure.persistence.entity.WorkoutPostJpaEntity;
+import com.fitraa.infrastructure.persistence.repository.WorkoutPostJpaRepository;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -35,6 +38,7 @@ public class DeleteAccountUseCase {
     private final TokenBlacklistPort tokenBlacklistPort;
     private final MediaStoragePort mediaStoragePort;
     private final SecurityAuditService securityAuditService;
+    private final WorkoutPostJpaRepository workoutPostJpaRepository;
 
     public DeleteAccountUseCase(
             UserRepository userRepository,
@@ -43,7 +47,8 @@ public class DeleteAccountUseCase {
             AccessTokenPort accessTokenPort,
             TokenBlacklistPort tokenBlacklistPort,
             MediaStoragePort mediaStoragePort,
-            SecurityAuditService securityAuditService
+            SecurityAuditService securityAuditService,
+            WorkoutPostJpaRepository workoutPostJpaRepository
     ) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
@@ -52,6 +57,7 @@ public class DeleteAccountUseCase {
         this.tokenBlacklistPort = tokenBlacklistPort;
         this.mediaStoragePort = mediaStoragePort;
         this.securityAuditService = securityAuditService;
+        this.workoutPostJpaRepository = workoutPostJpaRepository;
     }
 
     @Transactional
@@ -82,6 +88,10 @@ public class DeleteAccountUseCase {
         Instant now = Instant.now();
         String avatarKey = user.getAvatarObjectKey();
         UUID deletedUserId = user.getId();
+        List<String> socialMediaKeys = workoutPostJpaRepository.findByUserId(deletedUserId).stream()
+                .map(WorkoutPostJpaEntity::getMediaObjectKey)
+                .filter(k -> k != null && !k.isBlank())
+                .toList();
 
         // 1. Revoke all refresh tokens and invalidate active JWTs immediately
         refreshTokenRepository.revokeAllActiveByUserId(deletedUserId, now);
@@ -92,12 +102,15 @@ public class DeleteAccountUseCase {
             );
         }
 
-        // 2. Delete user (DB ON DELETE CASCADE removes splits, days, items, logs, sets, tokens, shares)
+        // 2. Delete user (DB ON DELETE CASCADE removes splits, days, items, logs, sets, tokens, shares, social)
         userRepository.deleteById(deletedUserId);
 
-        // 3. Remove avatar binary from S3/MinIO storage
+        // 3. Remove avatar and social post binaries from S3/MinIO storage
         if (avatarKey != null && !avatarKey.isBlank()) {
             mediaStoragePort.delete(avatarKey);
+        }
+        for (String key : socialMediaKeys) {
+            mediaStoragePort.delete(key);
         }
 
         // 4. Record anonymized audit event (user_id = null, SHA-256 subject hash only — zero PII retained)

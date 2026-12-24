@@ -4,6 +4,7 @@ const ptBR = {
   // Navigation & Shell
   "nav.workout": "Treino",
   "nav.calendar": "Calendário",
+  "nav.friends": "Amigos",
   "nav.profile": "Perfil",
   "nav.mainAria": "Navegação principal",
   "shell.loadingSession": "Inicializando sessão FITRAA...",
@@ -800,6 +801,7 @@ const en: Record<TranslationKey, string> = {
   // Navigation & Shell
   "nav.workout": "Workout",
   "nav.calendar": "Calendar",
+  "nav.friends": "Friends",
   "nav.profile": "Profile",
   "nav.mainAria": "Main navigation",
   "shell.loadingSession": "Starting FITRAA session...",
@@ -1599,6 +1601,7 @@ const es: Record<TranslationKey, string> = {
   // Navigation & Shell
   "nav.workout": "Entreno",
   "nav.calendar": "Calendario",
+  "nav.friends": "Amigos",
   "nav.profile": "Perfil",
   "nav.mainAria": "Navegación principal",
   "shell.loadingSession": "Iniciando sesión FITRAA...",

@@ -14,7 +14,10 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -66,6 +69,15 @@ public class ExerciseController {
         );
         PageResult<ExerciseSummaryResult> result = searchExercisesUseCase.execute(criteria);
         return ResponseEntity.ok(ExercisePageResponse.from(result));
+    }
+
+    @GetMapping("/catalog-compact")
+    @Operation(summary = "Retorna resumo compacto de todo o catálogo para sincronização offline local no celular")
+    public ResponseEntity<List<SearchExercisesUseCase.CompactExerciseItem>> listCompactCatalog() {
+        List<SearchExercisesUseCase.CompactExerciseItem> items = searchExercisesUseCase.listCompactCatalog();
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.maxAge(6, TimeUnit.HOURS).cachePrivate())
+                .body(items);
     }
 
     @GetMapping("/filters")

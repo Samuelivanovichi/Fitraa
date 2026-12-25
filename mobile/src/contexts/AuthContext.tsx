@@ -24,6 +24,7 @@ import {
   warmUpBackend,
 } from "../lib/apiClient";
 import { authApi, profileApi } from "../lib/endpoints";
+import { scheduleBackgroundPreload } from "../lib/backgroundSync";
 import type {
   LoginRequest,
   RegisterRequest,
@@ -83,6 +84,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     return () => registerSessionInvalidatedHandler(null);
   }, []);
+
+  useEffect(() => {
+    if (user?.id) {
+      scheduleBackgroundPreload(user.id);
+    }
+  }, [user?.id]);
 
   // Offline-first instant boot (< 150ms): NEVER block splash screen on Render!
   useEffect(() => {

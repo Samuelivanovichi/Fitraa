@@ -7,6 +7,7 @@ import com.fitraa.domain.model.PageResult;
 import com.fitraa.domain.repository.ExerciseRepository;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -53,6 +54,35 @@ public class SearchExercisesUseCase {
 
         catalogCache.putPage(criteria, result);
         return result;
+    }
+
+    public record CompactExerciseItem(
+            UUID id,
+            String namePt,
+            String nameEn,
+            String bodyPart,
+            String targetMuscle,
+            String equipment,
+            String mediaUrl
+    ) {
+    }
+
+    public List<CompactExerciseItem> listCompactCatalog() {
+        List<Exercise> all = readOnlyTransaction.execute(status -> exerciseRepository.findAll());
+        if (all == null || all.isEmpty()) {
+            return List.of();
+        }
+        return all.stream()
+                .map(ex -> new CompactExerciseItem(
+                        ex.getId(),
+                        ex.getNamePt(),
+                        ex.getNameEn(),
+                        ex.getBodyPart(),
+                        ex.getTargetMuscle(),
+                        ex.getEquipment(),
+                        mediaStorage.resolveUrl(ex.getMediaObjectKey())
+                ))
+                .toList();
     }
 
     private ExerciseSummaryResult toSummary(Exercise exercise) {

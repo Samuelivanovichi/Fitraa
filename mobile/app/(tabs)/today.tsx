@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  PanResponder,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -54,6 +55,7 @@ import {
   formatVolume,
   getTodayIsoDate,
   MAX_BARBELL_TOTAL_KG,
+  pluralize,
   shiftIsoDate,
 } from "../../src/lib/format";
 import {
@@ -248,18 +250,42 @@ export default function TodayScreen() {
     [cacheKey, selectedDate, todayIso, prefetchAdjacentDays]
   );
 
-  const switchDate = (nextIso: string) => {
-    if (hapticsEnabled) fitraaNative.vibrate("tick");
-    setDetailItem(null);
-    setTimerItem(null);
-    setError(null);
-    setSelectedDate(nextIso);
-    const instant = getCachedSync<DailyWorkoutView>(`workout_day_${nextIso}`);
-    if (instant) {
-      setWorkout(instant);
-      setLoading(false);
-    }
-  };
+  const switchDate = useCallback(
+    (nextIso: string) => {
+      if (hapticsEnabled) fitraaNative.vibrate("tick");
+      setDetailItem(null);
+      setTimerItem(null);
+      setError(null);
+      setSelectedDate(nextIso);
+      const instant = getCachedSync<DailyWorkoutView>(`workout_day_${nextIso}`);
+      if (instant) {
+        setWorkout(instant);
+        setLoading(false);
+      }
+    },
+    [hapticsEnabled]
+  );
+
+  const selectedDateRef = useRef(selectedDate);
+  selectedDateRef.current = selectedDate;
+  const switchDateRef = useRef(switchDate);
+  switchDateRef.current = switchDate;
+
+  const dateSwipe = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, g) =>
+          Math.abs(g.dx) > 22 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+        onPanResponderRelease: (_, g) => {
+          if (g.dx < -40) {
+            switchDateRef.current(shiftIsoDate(selectedDateRef.current, 1));
+          } else if (g.dx > 40) {
+            switchDateRef.current(shiftIsoDate(selectedDateRef.current, -1));
+          }
+        },
+      }),
+    []
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -624,11 +650,11 @@ export default function TodayScreen() {
           />
         }
       >
-        {/* Navegador de Dias */}
-        <View style={styles.dateRow}>
+        {/* Navegador de Dias (deslize para os lados para trocar de dia) */}
+        <View style={styles.dateRow} {...dateSwipe.panHandlers}>
           <View style={[styles.dateLeft, { borderLeftColor: colors.accent }]}>
             <Text style={[styles.eyebrow, { color: colors.accent }]}>
-              {isToday ? "TREINO DE HOJE" : "VISUALIZAÇÃO"}
+              {isToday ? "Treino de hoje" : "Outro dia"}
             </Text>
             <Text style={[styles.dateTitle, { color: colors.ink }]} numberOfLines={1}>
               {formatDateHeader(selectedDate)}
@@ -869,10 +895,11 @@ export default function TodayScreen() {
 
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                 <Text style={{ color: colors.inkSecondary, fontSize: 12, fontWeight: "600" }}>
-                  {workout.items.length} exercícios
+                  {pluralize(workout.items.length, "exercício", "exercícios")}
                 </Text>
                 <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "800" }}>
-                  {completedSetsCount}/{totalSetsTarget} séries
+                  {completedSetsCount}/{totalSetsTarget}{" "}
+                  {totalSetsTarget === 1 ? "série" : "séries"}
                 </Text>
               </View>
               <View style={[styles.progressTrack, { backgroundColor: colors.surfaceAlt }]}>
@@ -888,7 +915,7 @@ export default function TodayScreen() {
               </View>
             </View>
 
-            {/* Coach de Progressão */}
+            {/* Acompanhamento de Carga */}
             {workout.coachSummary ? (
               <View
                 style={[
@@ -897,7 +924,7 @@ export default function TodayScreen() {
                 ]}
               >
                 <Text style={[styles.eyebrow, { color: colors.accent }]}>
-                  COACH DE PROGRESSÃO
+                  Acompanhamento de carga
                 </Text>
                 <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800", marginTop: 2 }}>
                   {workout.coachSummary.headline}
@@ -910,11 +937,11 @@ export default function TodayScreen() {
 
             {/* Lista de Exercícios */}
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
-                EXERCÍCIOS
+              <Text style={[styles.eyebrow, { color: colors.ink }]}>
+                Exercícios
               </Text>
               <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                Toque para ver detalhes ou iniciar
+                Toque para abrir ou iniciar
               </Text>
             </View>
 
@@ -1134,8 +1161,9 @@ export default function TodayScreen() {
                       textAlign: "center",
                     }}
                   >
-                    Conclua pelo menos 20% do treino ({minExercisesRequired}{" "}
-                    exercício(s)) para finalizar.
+                    Conclua pelo menos 20% do treino (
+                    {pluralize(minExercisesRequired, "exercício", "exercícios")})
+                    para finalizar.
                   </Text>
                 ) : null}
 
@@ -1190,18 +1218,18 @@ export default function TodayScreen() {
                 style={[
                   styles.coachDetailCard,
                   {
-                    backgroundColor: colors.accentSoft,
-                    borderColor: `${colors.accent}55`,
+                    backgroundColor: colors.surfaceAlt,
+                    borderColor: colors.border,
                   },
                 ]}
               >
-                <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "800" }}>
-                  COACH DE PROGRESSÃO · {detailRec.targetRepRange} REPS
+                <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "700" }}>
+                  Sugestão de carga · {detailRec.targetRepRange} reps
                 </Text>
-                <Text style={{ color: colors.ink, fontSize: 15, fontWeight: "900", marginTop: 3 }}>
+                <Text style={{ color: colors.ink, fontSize: 15, fontWeight: "800", marginTop: 4 }}>
                   {detailRec.headline}
                 </Text>
-                <Text style={{ color: colors.inkSecondary, fontSize: 12, marginTop: 3, lineHeight: 18 }}>
+                <Text style={{ color: colors.inkSecondary, fontSize: 12.5, marginTop: 3, lineHeight: 18 }}>
                   {detailRec.rationale}
                 </Text>
                 <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700", marginTop: 6 }}>
@@ -1308,8 +1336,8 @@ export default function TodayScreen() {
             {/* Séries registradas hoje */}
             {setsForItem(detailItem).length > 0 ? (
               <View style={{ gap: 6 }}>
-                <Text style={[styles.micro, { color: colors.inkMuted }]}>
-                  SÉRIES FEITAS HOJE
+                <Text style={[styles.micro, { color: colors.inkSecondary }]}>
+                  Séries feitas hoje
                 </Text>
                 {setsForItem(detailItem).map((s) => (
                   <View
@@ -1325,10 +1353,14 @@ export default function TodayScreen() {
                     </Text>
                     {isToday && workout?.status !== "COMPLETED" ? (
                       <Pressable
-                        onPress={async () => {
+                        onPress={() => {
                           if (!workout?.logId) return;
-                          await workoutsApi.deleteSetLog(workout.logId, s.id);
+                          // Remoção otimista imediata (0ms)
                           handleSetDeleted(s.id);
+                          if (hapticsEnabled) fitraaNative.vibrate("tick");
+                          void workoutsApi
+                            .deleteSetLog(workout.logId, s.id)
+                            .catch(() => void loadDay({ silent: true, force: true }));
                         }}
                       >
                         <Trash2 size={15} color={colors.danger} />
@@ -1342,8 +1374,8 @@ export default function TodayScreen() {
             {/* Passo a passo */}
             {(detailItem.exercise?.instructionsPt?.length ?? 0) > 0 ? (
               <View style={{ gap: 5 }}>
-                <Text style={[styles.micro, { color: colors.inkMuted }]}>
-                  PASSO A PASSO DA EXECUÇÃO
+                <Text style={[styles.micro, { color: colors.inkSecondary }]}>
+                  Como executar
                 </Text>
                 {detailItem.exercise!.instructionsPt.map((step, idx) => (
                   <Text
@@ -1731,9 +1763,8 @@ const styles = StyleSheet.create({
     paddingLeft: 10,
   },
   eyebrow: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1.1,
+    fontSize: 12.5,
+    fontWeight: "700",
   },
   dateTitle: {
     fontSize: 17,
@@ -1905,9 +1936,8 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   micro: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 0.9,
+    fontSize: 11.5,
+    fontWeight: "700",
   },
   loggedRow: {
     flexDirection: "row",

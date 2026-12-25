@@ -216,6 +216,22 @@ export const exercisesApi = {
   getFilters(): Promise<ExerciseFiltersResponse> {
     return apiRequest<ExerciseFiltersResponse>("/api/v1/exercises/filters");
   },
+
+  catalogCompact(): Promise<
+    {
+      id: string;
+      namePt: string;
+      nameEn: string;
+      bodyPart: string;
+      targetMuscle: string;
+      equipment: string;
+      mediaUrl: string | null;
+    }[]
+  > {
+    return apiRequest("/api/v1/exercises/catalog-compact", {
+      timeoutMs: 30000,
+    });
+  },
 };
 
 export const splitsApi = {

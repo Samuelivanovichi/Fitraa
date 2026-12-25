@@ -1,34 +1,86 @@
 import * as SQLite from "expo-sqlite";
 
-const DB_NAME = "fitraa_cache_v1.db";
+const DB_NAME = "fitraa_cache_v2.db";
+// Mantém no máximo 16 objetos quentes em RAM (LRU) para rodar liso em celulares com pouca memória,
+// enquanto toda a base pré-carregada fica salva no armazenamento interno (SQLite WAL).
+const MAX_MEM_ENTRIES = 16;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
+let dbOpeningPromise: Promise<SQLite.SQLiteDatabase | null> | null = null;
 let initialized = false;
 let currentOwner = "anon";
 const memCache = new Map<string, { data: unknown; updatedAt: number }>();
 const fetchedAtMap = new Map<string, number>();
 
-async function getDb(): Promise<SQLite.SQLiteDatabase | null> {
-  try {
-    if (!dbInstance) {
-      dbInstance = await SQLite.openDatabaseAsync(DB_NAME);
-    }
-    if (!initialized) {
-      await dbInstance.execAsync(`
-        CREATE TABLE IF NOT EXISTS kv_cache (
-          cache_key TEXT PRIMARY KEY NOT NULL,
-          owner_id TEXT NOT NULL,
-          payload TEXT NOT NULL,
-          updated_at INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_kv_owner ON kv_cache(owner_id);
-      `);
-      initialized = true;
-    }
-    return dbInstance;
-  } catch {
-    return null;
+function touchMemCache(key: string, value: { data: unknown; updatedAt: number }) {
+  if (memCache.has(key)) {
+    memCache.delete(key);
   }
+  memCache.set(key, value);
+  while (memCache.size > MAX_MEM_ENTRIES) {
+    const oldestKey = memCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      memCache.delete(oldestKey);
+    } else {
+      break;
+    }
+  }
+}
+
+export async function getSharedDb(): Promise<SQLite.SQLiteDatabase | null> {
+  if (dbInstance && initialized) return dbInstance;
+  if (dbOpeningPromise) return dbOpeningPromise;
+
+  dbOpeningPromise = (async () => {
+    try {
+      if (!dbInstance) {
+        dbInstance = await SQLite.openDatabaseAsync(DB_NAME);
+      }
+      if (!initialized) {
+        await dbInstance.execAsync(`
+          PRAGMA journal_mode = WAL;
+          PRAGMA synchronous = NORMAL;
+          PRAGMA temp_store = MEMORY;
+          PRAGMA cache_size = -2000;
+
+          CREATE TABLE IF NOT EXISTS kv_cache (
+            cache_key TEXT PRIMARY KEY NOT NULL,
+            owner_id TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_kv_owner ON kv_cache(owner_id);
+
+          CREATE TABLE IF NOT EXISTS exercises_catalog (
+            id TEXT PRIMARY KEY NOT NULL,
+            name_pt TEXT NOT NULL,
+            name_en TEXT NOT NULL,
+            body_part TEXT NOT NULL,
+            target_muscle TEXT NOT NULL,
+            equipment TEXT NOT NULL,
+            media_url TEXT,
+            search_text TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_ex_bp ON exercises_catalog(body_part);
+          CREATE INDEX IF NOT EXISTS idx_ex_eq ON exercises_catalog(equipment);
+          CREATE INDEX IF NOT EXISTS idx_ex_name ON exercises_catalog(name_pt);
+
+          CREATE TABLE IF NOT EXISTS catalog_meta (
+            meta_key TEXT PRIMARY KEY NOT NULL,
+            meta_value TEXT NOT NULL
+          );
+        `);
+        initialized = true;
+      }
+      return dbInstance;
+    } catch {
+      return null;
+    } finally {
+      dbOpeningPromise = null;
+    }
+  })();
+
+  return dbOpeningPromise;
 }
 
 export function setCacheOwner(userId: string | null) {
@@ -43,7 +95,7 @@ export function setCacheOwner(userId: string | null) {
 export async function clearAllCache() {
   memCache.clear();
   fetchedAtMap.clear();
-  const db = await getDb();
+  const db = await getSharedDb();
   if (!db) return;
   try {
     await db.execAsync("DELETE FROM kv_cache;");
@@ -57,8 +109,13 @@ function scopedKey(key: string): string {
 }
 
 export function getCachedSync<T>(key: string): T | null {
-  const hit = memCache.get(scopedKey(key));
-  return hit ? (hit.data as T) : null;
+  const sk = scopedKey(key);
+  const hit = memCache.get(sk);
+  if (!hit) return null;
+  // Move para o fim da fila LRU
+  memCache.delete(sk);
+  memCache.set(sk, hit);
+  return hit.data as T;
 }
 
 export function isCacheFresh(key: string, maxAgeMs = 45000): boolean {
@@ -72,15 +129,17 @@ export function markCacheFresh(key: string) {
 
 export async function getCached<T>(
   key: string,
-  maxAgeMs = 1000 * 60 * 60 * 24 * 7
+  maxAgeMs = 1000 * 60 * 60 * 24 * 14
 ): Promise<T | null> {
   const sk = scopedKey(key);
   const mem = memCache.get(sk);
   if (mem && Date.now() - mem.updatedAt <= maxAgeMs) {
+    memCache.delete(sk);
+    memCache.set(sk, mem);
     return mem.data as T;
   }
 
-  const db = await getDb();
+  const db = await getSharedDb();
   if (!db) return null;
   try {
     const row = await db.getFirstAsync<{ payload: string; updated_at: number }>(
@@ -90,7 +149,7 @@ export async function getCached<T>(
     if (!row) return null;
     if (Date.now() - row.updated_at > maxAgeMs) return null;
     const parsed = JSON.parse(row.payload) as T;
-    memCache.set(sk, { data: parsed, updatedAt: row.updated_at });
+    touchMemCache(sk, { data: parsed, updatedAt: row.updated_at });
     return parsed;
   } catch {
     return null;
@@ -100,10 +159,10 @@ export async function getCached<T>(
 export async function setCached<T>(key: string, data: T): Promise<void> {
   const sk = scopedKey(key);
   const now = Date.now();
-  memCache.set(sk, { data, updatedAt: now });
+  touchMemCache(sk, { data, updatedAt: now });
   fetchedAtMap.set(sk, now);
 
-  const db = await getDb();
+  const db = await getSharedDb();
   if (!db) return;
   try {
     await db.runAsync(
@@ -127,7 +186,7 @@ export async function invalidateCachePrefix(prefix: string): Promise<void> {
       fetchedAtMap.delete(k);
     }
   }
-  const db = await getDb();
+  const db = await getSharedDb();
   if (!db) return;
   try {
     await db.runAsync(

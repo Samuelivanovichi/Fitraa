@@ -292,69 +292,101 @@ export default function FriendsScreen() {
 
   const handleDeletePost = async () => {
     if (!deletePostTarget) return;
-    setActionBusy(true);
+    const target = deletePostTarget;
+    const prevOverview = overview;
+    // Remoção otimista imediata (0ms)
+    setDeletePostTarget(null);
+    setStoryIndex(null);
     setErrorMsg(null);
+    if (overview) {
+      const next = {
+        ...overview,
+        stories: overview.stories.filter((p) => p.id !== target.id),
+        feedPosts: overview.feedPosts.filter((p) => p.id !== target.id),
+      };
+      setOverview(next);
+      void setCached("social_overview", next);
+    }
+    fitraaNative.vibrate("tap");
     try {
-      await socialApi.deletePost(deletePostTarget.id);
-      setDeletePostTarget(null);
-      setStoryIndex(null);
+      await socialApi.deletePost(target.id);
       await invalidateCachePrefix("social_");
-      await loadOverview(true, true);
+      void loadOverview(true, true);
     } catch (err) {
+      setOverview(prevOverview);
+      if (prevOverview) void setCached("social_overview", prevOverview);
       setErrorMsg(err instanceof Error ? err.message : "Erro ao excluir publicação.");
-    } finally {
-      setActionBusy(false);
     }
   };
 
   const handleSendFriendRequest = async (targetUserId: string) => {
-    setActionBusy(true);
     setErrorMsg(null);
+    setSearchResults((prev) =>
+      prev.map((u) =>
+        u.userId === targetUserId
+          ? { ...u, relationshipStatus: "PENDING_SENT" }
+          : u
+      )
+    );
+    fitraaNative.vibrate("tap");
+    setStatusMsg("Pedido de amizade enviado.");
     try {
       await socialApi.sendFriendRequest({ targetUserId });
-      setStatusMsg("Pedido de amizade enviado.");
-      setSearchResults((prev) =>
-        prev.map((u) =>
-          u.userId === targetUserId
-            ? { ...u, relationshipStatus: "PENDING_SENT" }
-            : u
-        )
-      );
-      await loadOverview(true, true);
-      fitraaNative.vibrate("tap");
+      void loadOverview(true, true);
     } catch (err) {
+      setStatusMsg(null);
       setErrorMsg(err instanceof Error ? err.message : "Erro ao enviar pedido.");
-    } finally {
-      setActionBusy(false);
     }
   };
 
   const handleRespondFriend = async (friendshipId: string, accept: boolean) => {
-    setActionBusy(true);
+    const prevOverview = overview;
     setErrorMsg(null);
+    if (overview) {
+      const next = {
+        ...overview,
+        incomingRequests: overview.incomingRequests.filter(
+          (r) => r.friendshipId !== friendshipId
+        ),
+      };
+      setOverview(next);
+      void setCached("social_overview", next);
+    }
+    fitraaNative.vibrate("tap");
     try {
       await socialApi.respondFriendRequest(friendshipId, accept);
-      await loadOverview(true, true);
-      fitraaNative.vibrate("tap");
+      void loadOverview(true, true);
     } catch (err) {
+      setOverview(prevOverview);
+      if (prevOverview) void setCached("social_overview", prevOverview);
       setErrorMsg(err instanceof Error ? err.message : "Erro ao responder pedido.");
-    } finally {
-      setActionBusy(false);
     }
   };
 
   const handleRemoveFriend = async () => {
     if (!removeFriendTarget) return;
-    setActionBusy(true);
+    const target = removeFriendTarget;
+    const prevOverview = overview;
+    setRemoveFriendTarget(null);
     setErrorMsg(null);
+    if (overview) {
+      const next = {
+        ...overview,
+        friends: overview.friends.filter(
+          (f) => f.friendshipId !== target.friendshipId
+        ),
+      };
+      setOverview(next);
+      void setCached("social_overview", next);
+    }
+    fitraaNative.vibrate("tap");
     try {
-      await socialApi.removeFriendship(removeFriendTarget.friendshipId);
-      setRemoveFriendTarget(null);
-      await loadOverview(true, true);
+      await socialApi.removeFriendship(target.friendshipId);
+      void loadOverview(true, true);
     } catch (err) {
+      setOverview(prevOverview);
+      if (prevOverview) void setCached("social_overview", prevOverview);
       setErrorMsg(err instanceof Error ? err.message : "Erro ao remover amigo.");
-    } finally {
-      setActionBusy(false);
     }
   };
 
@@ -1784,7 +1816,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   card: { borderRadius: 18, borderWidth: 1, padding: 16, gap: 10 },
-  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 1.2 },
+  eyebrow: { fontSize: 12.5, fontWeight: "700" },
   codeRow: {
     flexDirection: "row",
     alignItems: "center",

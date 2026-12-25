@@ -1,6 +1,10 @@
 server:
   port: ${PORT:${SERVER_PORT:8080}}
   shutdown: graceful
+  compression:
+    enabled: true
+    min-response-size: 1024
+    mime-types: application/json,application/xml,text/html,text/xml,text/plain,application/javascript,text/css
   error:
     include-stacktrace: never
     include-binding-errors: never
@@ -20,6 +24,8 @@ spring:
       maximum-pool-size: ${DB_POOL_MAX:10}
       minimum-idle: ${DB_POOL_MIN_IDLE:2}
       connection-timeout: 10000
+      data-source-properties:
+        reWriteBatchedInserts: true
 
   jpa:
     open-in-view: false
@@ -29,6 +35,9 @@ spring:
       hibernate:
         jdbc:
           time_zone: UTC
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
         format_sql: false
 
   flyway:
@@ -144,7 +153,7 @@ fitraa:
       salt-length: 16
       hash-length: 32
       parallelism: 1
-      memory-kb: 12288
+      memory-kb: 7168
       iterations: 2
     rate-limit:
       enabled: ${AUTH_RATE_LIMIT_ENABLED:true}

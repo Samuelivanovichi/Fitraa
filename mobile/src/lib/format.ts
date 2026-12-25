@@ -602,6 +602,14 @@ export function formatRelativeTime(iso: string): string {
   return `${days}d`;
 }
 
+export function pluralize(
+  count: number,
+  singular: string,
+  plural: string
+): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
 export function formatDateHeader(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   if (!y || !m || !d) return iso;

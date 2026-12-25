@@ -9,6 +9,8 @@ import com.fitraa.domain.repository.TrainingLogRepository;
 import com.fitraa.infrastructure.persistence.entity.TrainingLogJpaEntity;
 import com.fitraa.infrastructure.persistence.repository.TrainingLogJpaRepository;
 import jakarta.persistence.EntityManager;
+import java.sql.Array;
+import java.sql.Connection;
 import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -19,7 +21,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.jdbc.core.BatchPreparedStatementSetter;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -32,20 +34,6 @@ public class TrainingLogRepositoryAdapter implements TrainingLogRepository {
             INSERT INTO training_logs (id, user_id, workout_split_id, split_day_id, scheduled_date, status, holiday_name, rescheduled_note, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (user_id, scheduled_date) DO NOTHING
-            """;
-
-    private static final String UPSERT_SCHEDULED_SQL = """
-            INSERT INTO training_logs (id, user_id, workout_split_id, split_day_id, scheduled_date, status, holiday_name, rescheduled_note, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (user_id, scheduled_date) DO UPDATE
-              SET workout_split_id = EXCLUDED.workout_split_id,
-                  split_day_id = EXCLUDED.split_day_id,
-                  status = EXCLUDED.status,
-                  holiday_name = EXCLUDED.holiday_name,
-                  rescheduled_note = EXCLUDED.rescheduled_note,
-                  updated_at = EXCLUDED.updated_at
-            WHERE training_logs.status NOT IN ('COMPLETED', 'SKIPPED')
-              AND training_logs.session_mode = 'STANDARD'
             """;
 
     private final TrainingLogJpaRepository jpaRepository;
@@ -81,22 +69,104 @@ public class TrainingLogRepositoryAdapter implements TrainingLogRepository {
         jdbcTemplate.update(INSERT_IF_ABSENT_SQL, ps -> bindScheduledParams(ps, log));
     }
 
+    private static final String BULK_UPSERT_UNNEST_SQL = """
+            INSERT INTO training_logs (
+                id, user_id, workout_split_id, split_day_id, scheduled_date,
+                status, holiday_name, rescheduled_note, created_at, updated_at
+            )
+            SELECT *
+            FROM UNNEST(
+                ?::uuid[],
+                ?::uuid[],
+                ?::uuid[],
+                ?::uuid[],
+                ?::date[],
+                ?::text[],
+                ?::text[],
+                ?::text[],
+                ?::timestamptz[],
+                ?::timestamptz[]
+            )
+            ON CONFLICT (user_id, scheduled_date) DO UPDATE
+              SET workout_split_id = EXCLUDED.workout_split_id,
+                  split_day_id = EXCLUDED.split_day_id,
+                  status = EXCLUDED.status,
+                  holiday_name = EXCLUDED.holiday_name,
+                  rescheduled_note = EXCLUDED.rescheduled_note,
+                  updated_at = EXCLUDED.updated_at
+            WHERE training_logs.status NOT IN ('COMPLETED', 'SKIPPED')
+              AND training_logs.session_mode = 'STANDARD'
+            """;
+
     @Override
     public void upsertScheduledBatch(List<TrainingLog> logs) {
         if (logs == null || logs.isEmpty()) {
             return;
         }
         entityManager.flush();
-        jdbcTemplate.batchUpdate(UPSERT_SCHEDULED_SQL, new BatchPreparedStatementSetter() {
-            @Override
-            public void setValues(PreparedStatement ps, int i) throws SQLException {
-                bindScheduledParams(ps, logs.get(i));
-            }
+        int n = logs.size();
+        UUID[] ids = new UUID[n];
+        UUID[] userIds = new UUID[n];
+        UUID[] splitIds = new UUID[n];
+        UUID[] dayIds = new UUID[n];
+        Date[] dates = new Date[n];
+        String[] statuses = new String[n];
+        String[] holidays = new String[n];
+        String[] notes = new String[n];
+        OffsetDateTime[] createdAts = new OffsetDateTime[n];
+        OffsetDateTime[] updatedAts = new OffsetDateTime[n];
 
-            @Override
-            public int getBatchSize() {
-                return logs.size();
+        for (int i = 0; i < n; i++) {
+            TrainingLog log = logs.get(i);
+            ids[i] = log.getId();
+            userIds[i] = log.getUserId();
+            splitIds[i] = log.getWorkoutSplitId();
+            dayIds[i] = log.getSplitDayId();
+            dates[i] = Date.valueOf(log.getScheduledDate());
+            statuses[i] = log.getStatus().name();
+            holidays[i] = log.getHolidayName();
+            notes[i] = log.getRescheduledNote();
+            createdAts[i] = OffsetDateTime.ofInstant(log.getCreatedAt(), ZoneOffset.UTC);
+            updatedAts[i] = OffsetDateTime.ofInstant(log.getUpdatedAt(), ZoneOffset.UTC);
+        }
+
+        // Single SQL roundtrip for all 365 days instead of 365 individual statements!
+        jdbcTemplate.execute((ConnectionCallback<Void>) (Connection conn) -> {
+            Array idArr = conn.createArrayOf("uuid", ids);
+            Array userArr = conn.createArrayOf("uuid", userIds);
+            Array splitArr = conn.createArrayOf("uuid", splitIds);
+            Array dayArr = conn.createArrayOf("uuid", dayIds);
+            Array dateArr = conn.createArrayOf("date", dates);
+            Array statusArr = conn.createArrayOf("text", statuses);
+            Array holidayArr = conn.createArrayOf("text", holidays);
+            Array noteArr = conn.createArrayOf("text", notes);
+            Array createdArr = conn.createArrayOf("timestamptz", createdAts);
+            Array updatedArr = conn.createArrayOf("timestamptz", updatedAts);
+            try (PreparedStatement ps = conn.prepareStatement(BULK_UPSERT_UNNEST_SQL)) {
+                ps.setArray(1, idArr);
+                ps.setArray(2, userArr);
+                ps.setArray(3, splitArr);
+                ps.setArray(4, dayArr);
+                ps.setArray(5, dateArr);
+                ps.setArray(6, statusArr);
+                ps.setArray(7, holidayArr);
+                ps.setArray(8, noteArr);
+                ps.setArray(9, createdArr);
+                ps.setArray(10, updatedArr);
+                ps.executeUpdate();
+            } finally {
+                idArr.free();
+                userArr.free();
+                splitArr.free();
+                dayArr.free();
+                dateArr.free();
+                statusArr.free();
+                holidayArr.free();
+                noteArr.free();
+                createdArr.free();
+                updatedArr.free();
             }
+            return null;
         });
         entityManager.clear();
     }

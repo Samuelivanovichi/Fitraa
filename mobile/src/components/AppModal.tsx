@@ -1,6 +1,9 @@
-import React from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import {
+  Animated,
+  Dimensions,
   Modal,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,6 +12,11 @@ import {
 } from "react-native";
 import { X } from "lucide-react-native";
 import { useTheme } from "../contexts/ThemeContext";
+import { fitraaNative } from "../lib/nativeBridge";
+
+const SCREEN_HEIGHT = Dimensions.get("window").height;
+const DISMISS_OFFSET = 90;
+const DISMISS_VELOCITY = 0.65;
 
 interface AppSheetModalProps {
   visible: boolean;
@@ -27,60 +35,209 @@ export function AppSheetModal({
   children,
   centered = false,
 }: AppSheetModalProps) {
-  const { colors } = useTheme();
+  const { colors, hapticsEnabled } = useTheme();
+  const translateY = useRef(new Animated.Value(centered ? 0 : SCREEN_HEIGHT)).current;
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const onCloseRef = useRef(onClose);
+  const hapticsRef = useRef(hapticsEnabled);
+  onCloseRef.current = onClose;
+  hapticsRef.current = hapticsEnabled;
+
+  useEffect(() => {
+    if (visible) {
+      if (centered) {
+        translateY.setValue(18);
+        backdropOpacity.setValue(0);
+        Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 1,
+            duration: 170,
+            useNativeDriver: true,
+          }),
+          Animated.spring(translateY, {
+            toValue: 0,
+            speed: 22,
+            bounciness: 3,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      } else {
+        translateY.setValue(340);
+        backdropOpacity.setValue(0);
+        Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 1,
+            duration: 180,
+            useNativeDriver: true,
+          }),
+          Animated.spring(translateY, {
+            toValue: 0,
+            damping: 26,
+            stiffness: 280,
+            mass: 0.85,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      }
+    }
+  }, [visible, centered, translateY, backdropOpacity]);
+
+  const animateClose = () => {
+    Animated.parallel([
+      Animated.timing(backdropOpacity, {
+        toValue: 0,
+        duration: 150,
+        useNativeDriver: true,
+      }),
+      Animated.timing(translateY, {
+        toValue: centered ? 24 : 460,
+        duration: 165,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      onCloseRef.current();
+    });
+  };
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, g) =>
+          !centered && Math.abs(g.dy) > 6 && Math.abs(g.dy) > Math.abs(g.dx) * 1.1,
+        onPanResponderMove: (_, g) => {
+          if (g.dy >= 0) {
+            translateY.setValue(g.dy);
+            const nextOpacity = Math.max(0.2, 1 - g.dy / 380);
+            backdropOpacity.setValue(nextOpacity);
+          } else {
+            // Leve resistência elástica ao puxar para cima
+            translateY.setValue(Math.max(-18, g.dy * 0.14));
+          }
+        },
+        onPanResponderRelease: (_, g) => {
+          if (g.dy > DISMISS_OFFSET || g.vy > DISMISS_VELOCITY) {
+            if (hapticsRef.current) fitraaNative.vibrate("tick");
+            Animated.parallel([
+              Animated.timing(backdropOpacity, {
+                toValue: 0,
+                duration: 145,
+                useNativeDriver: true,
+              }),
+              Animated.timing(translateY, {
+                toValue: 520,
+                duration: 160,
+                useNativeDriver: true,
+              }),
+            ]).start(() => {
+              onCloseRef.current();
+            });
+          } else {
+            Animated.parallel([
+              Animated.spring(translateY, {
+                toValue: 0,
+                damping: 22,
+                stiffness: 260,
+                useNativeDriver: true,
+              }),
+              Animated.timing(backdropOpacity, {
+                toValue: 1,
+                duration: 140,
+                useNativeDriver: true,
+              }),
+            ]).start();
+          }
+        },
+        onPanResponderTerminate: () => {
+          Animated.parallel([
+            Animated.spring(translateY, {
+              toValue: 0,
+              damping: 22,
+              stiffness: 260,
+              useNativeDriver: true,
+            }),
+            Animated.timing(backdropOpacity, {
+              toValue: 1,
+              duration: 140,
+              useNativeDriver: true,
+            }),
+          ]).start();
+        },
+      }),
+    [centered, translateY, backdropOpacity]
+  );
 
   return (
     <Modal
       visible={visible}
       transparent
-      animationType={centered ? "fade" : "slide"}
+      animationType="none"
       statusBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={animateClose}
     >
       <View
         style={[
-          styles.backdrop,
+          styles.root,
           centered ? styles.centeredBackdrop : styles.sheetBackdrop,
         ]}
       >
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            styles.backdropBg,
+            { opacity: backdropOpacity },
+          ]}
+        >
+          <Pressable style={StyleSheet.absoluteFill} onPress={animateClose} />
+        </Animated.View>
+
+        <Animated.View
           style={[
             centered ? styles.centerCard : styles.sheetCard,
             {
               backgroundColor: colors.surface,
               borderColor: colors.border,
+              transform: [{ translateY }],
             },
           ]}
         >
-          {!centered && (
-            <View style={[styles.handle, { backgroundColor: colors.border }]} />
-          )}
-          <View style={[styles.header, { borderBottomColor: colors.border }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: colors.ink }]} numberOfLines={2}>
-                {title}
-              </Text>
-              {subtitle ? (
-                <Text
-                  style={[styles.subtitle, { color: colors.inkMuted }]}
-                  numberOfLines={2}
-                >
-                  {subtitle}
+          <View {...(!centered ? panResponder.panHandlers : {})}>
+            {!centered ? (
+              <View style={styles.handleHitArea}>
+                <View style={[styles.handle, { backgroundColor: colors.inkMuted }]} />
+              </View>
+            ) : null}
+            <View style={[styles.header, { borderBottomColor: colors.border }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.title, { color: colors.ink }]} numberOfLines={2}>
+                  {title}
                 </Text>
-              ) : null}
+                {subtitle ? (
+                  <Text
+                    style={[styles.subtitle, { color: colors.inkMuted }]}
+                    numberOfLines={2}
+                  >
+                    {subtitle}
+                  </Text>
+                ) : null}
+              </View>
+              <Pressable
+                onPress={animateClose}
+                hitSlop={12}
+                style={({ pressed }) => [
+                  styles.closeBtn,
+                  {
+                    backgroundColor: colors.surfaceAlt,
+                    borderColor: colors.border,
+                    opacity: pressed ? 0.7 : 1,
+                  },
+                ]}
+              >
+                <X size={18} color={colors.inkSecondary} />
+              </Pressable>
             </View>
-            <Pressable
-              onPress={onClose}
-              hitSlop={12}
-              style={[
-                styles.closeBtn,
-                { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-              ]}
-            >
-              <X size={18} color={colors.inkSecondary} />
-            </Pressable>
           </View>
+
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.body}
@@ -88,7 +245,7 @@ export function AppSheetModal({
           >
             {children}
           </ScrollView>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -127,9 +284,13 @@ export function ConfirmDialog({
         <Pressable
           onPress={onCancel}
           disabled={busy}
-          style={[
+          style={({ pressed }) => [
             styles.btnSecondary,
-            { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+            {
+              backgroundColor: colors.surfaceAlt,
+              borderColor: colors.border,
+              opacity: pressed ? 0.78 : 1,
+            },
           ]}
         >
           <Text style={[styles.btnText, { color: colors.ink }]}>
@@ -139,11 +300,11 @@ export function ConfirmDialog({
         <Pressable
           onPress={onConfirm}
           disabled={busy}
-          style={[
+          style={({ pressed }) => [
             styles.btnPrimary,
             {
               backgroundColor: destructive ? colors.danger : colors.accent,
-              opacity: busy ? 0.6 : 1,
+              opacity: busy ? 0.6 : pressed ? 0.82 : 1,
             },
           ]}
         >
@@ -162,8 +323,10 @@ export function ConfirmDialog({
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
+  root: {
     flex: 1,
+  },
+  backdropBg: {
     backgroundColor: "rgba(0,0,0,0.72)",
   },
   sheetBackdrop: {
@@ -188,13 +351,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: "hidden",
   },
+  handleHitArea: {
+    paddingTop: 12,
+    paddingBottom: 6,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   handle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: "center",
-    marginTop: 10,
-    marginBottom: 4,
+    width: 44,
+    height: 4.5,
+    borderRadius: 3,
+    opacity: 0.45,
   },
   header: {
     flexDirection: "row",
@@ -202,7 +369,8 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 12,
     paddingHorizontal: 18,
-    paddingVertical: 14,
+    paddingTop: 8,
+    paddingBottom: 14,
     borderBottomWidth: 1,
   },
   title: {

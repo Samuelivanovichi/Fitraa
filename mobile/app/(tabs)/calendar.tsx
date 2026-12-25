@@ -1,6 +1,7 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  PanResponder,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -247,21 +248,29 @@ export default function CalendarScreen() {
   };
 
   const handleActivateSplit = async (splitId: string) => {
-    setActionBusyId(splitId);
     setStatusMsg(null);
     setErrorMsg(null);
+    const prevSplits = splits;
+    // Atualização otimista imediata (0ms)
+    const nextSplits = splits.map((s) => ({ ...s, active: s.id === splitId }));
+    setSplits(nextSplits);
+    if (hapticsEnabled) fitraaNative.vibrate("tap");
+    setStatusMsg("Rotina ativada.");
+    void setCached("splits_list", nextSplits);
+
+    setActionBusyId(splitId);
     try {
+      // Backend já ativa a rotina e sincroniza o calendário anual em uma única chamada
       await splitsApi.activate(splitId);
-      await calendarApi.generate(year, splitId);
       await Promise.all([
         invalidateCachePrefix("workout_day_"),
         invalidateCachePrefix("calendar_"),
-        invalidateCachePrefix("splits_"),
       ]);
-      await loadData(true, true);
-      if (hapticsEnabled) fitraaNative.vibrate("tap");
-      setStatusMsg("Rotina ativada e sincronizada com Treino e Calendário.");
+      void loadData(true, true);
     } catch (err) {
+      setSplits(prevSplits);
+      void setCached("splits_list", prevSplits);
+      setStatusMsg(null);
       setErrorMsg(
         err instanceof Error ? err.message : "Não foi possível ativar a rotina."
       );
@@ -272,27 +281,35 @@ export default function CalendarScreen() {
 
   const handleDeleteSplit = async () => {
     if (!deleteTarget) return;
-    setActionBusyId(deleteTarget.id);
-    setStatusMsg(null);
+    const target = deleteTarget;
+    const prevSplits = splits;
+    const remaining = splits.filter((s) => s.id !== target.id);
+    const optimisticSplits = target.active && remaining.length > 0
+      ? remaining.map((s, idx) => ({ ...s, active: idx === 0 }))
+      : remaining;
+
+    // Fecha o modal e remove da tela na hora (0ms)
+    setDeleteTarget(null);
+    setStatusMsg("Rotina excluída.");
     setErrorMsg(null);
+    setSplits(optimisticSplits);
+    if (hapticsEnabled) fitraaNative.vibrate("tap");
+    void setCached("splits_list", optimisticSplits);
+
+    setActionBusyId(target.id);
     try {
-      const wasActive = deleteTarget.active;
-      const remaining = splits.filter((s) => s.id !== deleteTarget.id);
-      await splitsApi.delete(deleteTarget.id);
-      if (wasActive && remaining.length > 0) {
-        await splitsApi.activate(remaining[0].id);
-        await calendarApi.generate(year, remaining[0].id);
-      }
+      // Backend já exclui, ativa a próxima rotina e atualiza o calendário em 1 único roundtrip
+      await splitsApi.delete(target.id);
       await Promise.all([
         invalidateCachePrefix("workout_day_"),
         invalidateCachePrefix("calendar_"),
-        invalidateCachePrefix("splits_"),
+        invalidateCachePrefix("splits_details_"),
       ]);
-      setDeleteTarget(null);
-      await loadData(true, true);
-      if (hapticsEnabled) fitraaNative.vibrate("tap");
-      setStatusMsg("Rotina excluída.");
+      void loadData(true, true);
     } catch (err) {
+      setSplits(prevSplits);
+      void setCached("splits_list", prevSplits);
+      setStatusMsg(null);
       setErrorMsg(
         err instanceof Error ? err.message : "Erro ao excluir rotina."
       );
@@ -318,15 +335,26 @@ export default function CalendarScreen() {
   };
 
   const handleApplySwap = async (workoutItemId: string, newExerciseId: string) => {
-    setActionBusyId(workoutItemId);
     setErrorMsg(null);
+    const prevIntel = intelligence;
+    if (intelligence) {
+      setIntelligence({
+        ...intelligence,
+        swapSuggestions: intelligence.swapSuggestions.filter(
+          (sw) => sw.workoutItemId !== workoutItemId
+        ),
+      });
+    }
+    if (hapticsEnabled) fitraaNative.vibrate("tap");
+    setStatusMsg("Exercício atualizado na rotina.");
+    setActionBusyId(workoutItemId);
     try {
       await aiLocalApi.applySwap(workoutItemId, newExerciseId);
       await invalidateCachePrefix("workout_day_");
-      await loadData(true, true);
-      if (hapticsEnabled) fitraaNative.vibrate("tap");
-      setStatusMsg("Exercício atualizado na rotina.");
+      void loadData(true, true);
     } catch (err) {
+      setIntelligence(prevIntel);
+      setStatusMsg(null);
       setErrorMsg(
         err instanceof Error ? err.message : "Erro ao trocar exercício."
       );
@@ -335,19 +363,40 @@ export default function CalendarScreen() {
     }
   };
 
-  const changeMonth = (delta: number) => {
-    if (hapticsEnabled) fitraaNative.vibrate("tick");
-    const next = month + delta;
-    if (next < 1) {
-      setYear((y) => y - 1);
-      setMonth(12);
-    } else if (next > 12) {
-      setYear((y) => y + 1);
-      setMonth(1);
-    } else {
-      setMonth(next);
-    }
-  };
+  const changeMonth = useCallback(
+    (delta: number) => {
+      if (hapticsEnabled) fitraaNative.vibrate("tick");
+      setMonth((curMonth) => {
+        const next = curMonth + delta;
+        if (next < 1) {
+          setYear((y) => y - 1);
+          return 12;
+        }
+        if (next > 12) {
+          setYear((y) => y + 1);
+          return 1;
+        }
+        return next;
+      });
+    },
+    [hapticsEnabled]
+  );
+
+  const changeMonthRef = useRef(changeMonth);
+  changeMonthRef.current = changeMonth;
+
+  const calendarSwipe = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, g) =>
+          Math.abs(g.dx) > 22 && Math.abs(g.dx) > Math.abs(g.dy) * 1.6,
+        onPanResponderRelease: (_, g) => {
+          if (g.dx < -45) changeMonthRef.current(1);
+          else if (g.dx > 45) changeMonthRef.current(-1);
+        },
+      }),
+    []
+  );
 
   const firstDowOffset = useMemo(() => {
     const first = currentMonthView?.days?.[0];
@@ -505,6 +554,7 @@ export default function CalendarScreen() {
             </View>
 
             <View
+              {...calendarSwipe.panHandlers}
               style={[
                 styles.gridCard,
                 { backgroundColor: colors.card, borderColor: colors.border },
@@ -567,7 +617,7 @@ export default function CalendarScreen() {
                 ]}
               >
                 <Text style={[styles.sectionEyebrow, { color: colors.warning }]}>
-                  FERIADOS DO MÊS
+                  Feriados do mês
                 </Text>
                 {(currentMonthView?.days ?? [])
                   .filter((d) => d.holiday)
@@ -643,7 +693,7 @@ export default function CalendarScreen() {
                 ]}
               >
                 <Text style={[styles.sectionEyebrow, { color: colors.accent }]}>
-                  TROCAS PONTUAIS SUGERIDAS
+                  Trocas sugeridas
                 </Text>
                 {intelligence!.swapSuggestions.slice(0, 3).map((sw) => (
                   <View
@@ -692,8 +742,8 @@ export default function CalendarScreen() {
                   { backgroundColor: colors.card, borderColor: colors.border },
                 ]}
               >
-                <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>
-                  TREINOS NA SEMANA POR GRUPO MUSCULAR
+                <Text style={[styles.sectionEyebrow, { color: colors.ink }]}>
+                  Frequência semanal por grupo
                 </Text>
                 <View style={styles.muscleGrid}>
                   {intelligence!.muscleVolumes.slice(0, 8).map((mv) => (
@@ -718,8 +768,8 @@ export default function CalendarScreen() {
               </View>
             ) : null}
 
-            <Text style={[styles.sectionEyebrow, { color: colors.inkMuted }]}>
-              SUAS ROTINAS ({splits.length})
+            <Text style={[styles.sectionEyebrow, { color: colors.ink }]}>
+              Suas rotinas ({splits.length})
             </Text>
 
             {splits.length === 0 ? (
@@ -1285,9 +1335,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   sectionEyebrow: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1,
+    fontSize: 13.5,
+    fontWeight: "700",
   },
   swapCard: {
     borderRadius: 13,

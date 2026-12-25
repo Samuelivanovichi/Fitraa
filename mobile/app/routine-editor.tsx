@@ -24,6 +24,10 @@ import { useTheme } from "../src/contexts/ThemeContext";
 import { ExerciseGif } from "../src/components/ExerciseGif";
 import { exercisesApi, splitsApi } from "../src/lib/endpoints";
 import {
+  searchLocalCatalog,
+  syncLocalCatalogIfNeeded,
+} from "../src/lib/localCatalog";
+import {
   COMMON_TECHNIQUES,
   formatBodyPart,
   formatEquipment,
@@ -33,7 +37,12 @@ import {
   formatWeekdayLong,
   formatWeekdayShort,
 } from "../src/lib/format";
-import { invalidateCachePrefix } from "../src/lib/sqliteCache";
+import {
+  getCached,
+  getCachedSync,
+  invalidateCachePrefix,
+  setCached,
+} from "../src/lib/sqliteCache";
 import { fitraaNative } from "../src/lib/nativeBridge";
 import type {
   ExerciseSummary,
@@ -122,15 +131,40 @@ export default function RoutineEditorScreen() {
       return;
     }
     setError(null);
+    const cacheKey = `split_detail_${splitId}`;
+    const syncHit = getCachedSync<WorkoutSplitDetailView>(cacheKey);
+    if (syncHit) {
+      setSplit(syncHit);
+      const firstT = syncHit.days.find((d) => !d.restDay) ?? syncHit.days[0];
+      const initDow = firstT?.dayOfWeek ?? 1;
+      setSelectedDow(initDow);
+      syncDraftForDay(syncHit, initDow);
+      setLoading(false);
+    } else {
+      const diskHit = await getCached<WorkoutSplitDetailView>(cacheKey);
+      if (diskHit) {
+        setSplit(diskHit);
+        const firstT = diskHit.days.find((d) => !d.restDay) ?? diskHit.days[0];
+        const initDow = firstT?.dayOfWeek ?? 1;
+        setSelectedDow(initDow);
+        syncDraftForDay(diskHit, initDow);
+        setLoading(false);
+      }
+    }
     try {
       const detail = await splitsApi.getById(splitId);
       setSplit(detail);
-      const firstTraining = detail.days.find((d) => !d.restDay) ?? detail.days[0];
-      const initialDow = firstTraining?.dayOfWeek ?? 1;
-      setSelectedDow(initialDow);
-      syncDraftForDay(detail, initialDow);
+      await setCached(cacheKey, detail);
+      if (!syncHit) {
+        const firstTraining = detail.days.find((d) => !d.restDay) ?? detail.days[0];
+        const initialDow = firstTraining?.dayOfWeek ?? 1;
+        setSelectedDow(initialDow);
+        syncDraftForDay(detail, initialDow);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar rotina.");
+      if (!syncHit) {
+        setError(err instanceof Error ? err.message : "Erro ao carregar rotina.");
+      }
     } finally {
       setLoading(false);
     }
@@ -140,20 +174,32 @@ export default function RoutineEditorScreen() {
     void loadSplit();
   }, [loadSplit]);
 
-  // Busca na base completa de 1.324 exercícios (em RAM no backend)
+  // Busca instantânea (~3ms) no catálogo local em SQLite (1.324 exercícios) com fallback para API
   useEffect(() => {
     if (mode !== "PICKER") return;
     let active = true;
     const timer = setTimeout(async () => {
-      setExSearching(true);
+      const queryParams = {
+        name: exSearch.trim() || undefined,
+        bodyPart: exBodyPart || undefined,
+        equipment: exEquipment || undefined,
+        size: 60,
+        page: 0,
+      };
+      const localPage = await searchLocalCatalog(queryParams);
+      if (localPage && active) {
+        setExResults(localPage.content);
+        setExPage(0);
+        setExTotal(localPage.totalElements);
+        setExHasNext(localPage.hasNext);
+        setExSearching(false);
+        return;
+      }
+
+      void syncLocalCatalogIfNeeded(false);
+      if (active) setExSearching(true);
       try {
-        const page = await exercisesApi.search({
-          name: exSearch.trim() || undefined,
-          bodyPart: exBodyPart || undefined,
-          equipment: exEquipment || undefined,
-          size: 60,
-          page: 0,
-        });
+        const page = await exercisesApi.search(queryParams);
         if (active) {
           setExResults(page.content);
           setExPage(0);
@@ -169,7 +215,7 @@ export default function RoutineEditorScreen() {
       } finally {
         if (active) setExSearching(false);
       }
-    }, 150);
+    }, 55);
     return () => {
       active = false;
       clearTimeout(timer);
@@ -181,13 +227,16 @@ export default function RoutineEditorScreen() {
     const nextPage = exPage + 1;
     setExLoadingMore(true);
     try {
-      const page = await exercisesApi.search({
+      const queryParams = {
         name: exSearch.trim() || undefined,
         bodyPart: exBodyPart || undefined,
         equipment: exEquipment || undefined,
         size: 60,
         page: nextPage,
-      });
+      };
+      const page =
+        (await searchLocalCatalog(queryParams)) ??
+        (await exercisesApi.search(queryParams));
       setExResults((prev) => {
         const seen = new Set(prev.map((e) => e.id));
         return [...prev, ...page.content.filter((e) => !seen.has(e.id))];

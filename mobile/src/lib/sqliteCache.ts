@@ -6,6 +6,7 @@ let dbInstance: SQLite.SQLiteDatabase | null = null;
 let initialized = false;
 let currentOwner = "anon";
 const memCache = new Map<string, { data: unknown; updatedAt: number }>();
+const fetchedAtMap = new Map<string, number>();
 
 async function getDb(): Promise<SQLite.SQLiteDatabase | null> {
   try {
@@ -35,11 +36,13 @@ export function setCacheOwner(userId: string | null) {
   if (next !== currentOwner) {
     currentOwner = next;
     memCache.clear();
+    fetchedAtMap.clear();
   }
 }
 
 export async function clearAllCache() {
   memCache.clear();
+  fetchedAtMap.clear();
   const db = await getDb();
   if (!db) return;
   try {
@@ -58,9 +61,18 @@ export function getCachedSync<T>(key: string): T | null {
   return hit ? (hit.data as T) : null;
 }
 
+export function isCacheFresh(key: string, maxAgeMs = 45000): boolean {
+  const ts = fetchedAtMap.get(scopedKey(key));
+  return ts != null && Date.now() - ts < maxAgeMs;
+}
+
+export function markCacheFresh(key: string) {
+  fetchedAtMap.set(scopedKey(key), Date.now());
+}
+
 export async function getCached<T>(
   key: string,
-  maxAgeMs = 1000 * 60 * 60 * 12
+  maxAgeMs = 1000 * 60 * 60 * 24 * 7
 ): Promise<T | null> {
   const sk = scopedKey(key);
   const mem = memCache.get(sk);
@@ -89,6 +101,7 @@ export async function setCached<T>(key: string, data: T): Promise<void> {
   const sk = scopedKey(key);
   const now = Date.now();
   memCache.set(sk, { data, updatedAt: now });
+  fetchedAtMap.set(sk, now);
 
   const db = await getDb();
   if (!db) return;
@@ -107,6 +120,11 @@ export async function invalidateCachePrefix(prefix: string): Promise<void> {
   for (const k of Array.from(memCache.keys())) {
     if (k.startsWith(fullPrefix)) {
       memCache.delete(k);
+    }
+  }
+  for (const k of Array.from(fetchedAtMap.keys())) {
+    if (k.startsWith(fullPrefix)) {
+      fetchedAtMap.delete(k);
     }
   }
   const db = await getDb();

@@ -16,7 +16,11 @@ import {
   bumpSessionGeneration,
   getSessionGeneration,
   GOOGLE_WEB_CLIENT_ID,
+  hydrateStoredSession,
+  readRefreshToken,
+  refreshSessionDetailed,
   registerSessionInvalidatedHandler,
+  saveCachedUser,
   warmUpBackend,
 } from "../lib/apiClient";
 import { authApi, profileApi } from "../lib/endpoints";
@@ -56,37 +60,65 @@ function ensureGoogleConfigured() {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const [user, setUserState] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  const setUser: React.Dispatch<React.SetStateAction<UserProfile | null>> =
+    useCallback((updater) => {
+      setUserState((prev) => {
+        const next =
+          typeof updater === "function"
+            ? (updater as (p: UserProfile | null) => UserProfile | null)(prev)
+            : updater;
+        void saveCachedUser(next);
+        return next;
+      });
+    }, []);
 
   useEffect(() => {
     ensureGoogleConfigured();
     warmUpBackend();
     registerSessionInvalidatedHandler(() => {
-      setUser(null);
+      setUserState(null);
     });
     return () => registerSessionInvalidatedHandler(null);
   }, []);
 
+  // Offline-first instant boot (< 150ms): NEVER block splash screen on Render!
   useEffect(() => {
     let active = true;
     const startGen = getSessionGeneration();
 
     const bootstrap = async () => {
-      try {
-        const session = await authApi.refresh();
-        if (!active || getSessionGeneration() !== startGen) return;
-        if (session?.user) {
-          setUser(session.user);
-        } else {
-          setUser(null);
-        }
-      } catch {
-        if (!active || getSessionGeneration() !== startGen) return;
-        setUser(null);
-      } finally {
-        if (active) setIsLoading(false);
+      const hydrated = await hydrateStoredSession();
+      if (!active || getSessionGeneration() !== startGen) return;
+
+      if (hydrated) {
+        // Enter the app IMMEDIATELY with cached profile + local SQLite data
+        setUserState(hydrated.user);
+        setIsLoading(false);
+
+        // Silently sync fresh token/profile in background — NEVER log out on timeout/offline
+        void refreshSessionDetailed().then((outcome) => {
+          if (!active || getSessionGeneration() !== startGen) return;
+          if (outcome.status === "OK" && outcome.session.user) {
+            setUserState(outcome.session.user);
+          } else if (outcome.status === "REVOKED") {
+            setUserState(null);
+          }
+        });
+        return;
       }
+
+      // Upgrade bridge: if a refresh token already exists from an older version without cachedUser
+      const legacyRefresh = await readRefreshToken();
+      if (legacyRefresh && active && getSessionGeneration() === startGen) {
+        const outcome = await refreshSessionDetailed();
+        if (active && getSessionGeneration() === startGen && outcome.status === "OK" && outcome.session.user) {
+          setUserState(outcome.session.user);
+        }
+      }
+      if (active) setIsLoading(false);
     };
 
     void bootstrap();
@@ -97,14 +129,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(async (payload: LoginRequest) => {
     const session = await authApi.login(payload);
-    setUser(session.user);
+    setUserState(session.user);
     setIsLoading(false);
     return session.user;
   }, []);
 
   const register = useCallback(async (payload: RegisterRequest) => {
     const session = await authApi.register(payload);
-    setUser(session.user);
+    setUserState(session.user);
     setIsLoading(false);
     return session.user;
   }, []);
@@ -135,7 +167,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           idToken,
           lgpdConsentAccepted,
         });
-        setUser(session.user);
+        setUserState(session.user);
         setIsLoading(false);
         return session.user;
       } catch (err: unknown) {
@@ -151,12 +183,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           if (err.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
             throw new Error(
-              "Google Play Services indisponivel ou desatualizado neste aparelho."
+              "Google Play Services indisponível ou desatualizado neste aparelho."
             );
           }
-          if (String(err.code) === "10" || String(err.message).includes("DEVELOPER_ERROR")) {
+          if (
+            String(err.code) === "10" ||
+            String(err.message).includes("DEVELOPER_ERROR")
+          ) {
             throw new Error(
-              "Falta cadastrar a assinatura SHA-1 do APK Android no Google Cloud Console (Cliente OAuth Android)."
+              "Falta cadastrar a assinatura SHA-1 do APK Android no Google Cloud Console."
             );
           }
         }
@@ -173,7 +208,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       await applySession(null);
     } finally {
-      setUser(null);
+      setUserState(null);
     }
   }, []);
 
@@ -185,7 +220,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       return null;
     }
-  }, []);
+  }, [setUser]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -207,6 +242,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signInWithGoogleNative,
       logout,
       refreshProfile,
+      setUser,
     ]
   );
 

@@ -133,8 +133,8 @@ fitraa:
     jwt:
       secret: ${JWT_SECRET:change-this-to-a-strong-256-bit-random-secret-key-at-least-32-chars}
       issuer: fitraa-api
-      access-token-ttl-minutes: ${JWT_ACCESS_TTL_MINUTES:15}
-      refresh-token-ttl-days: ${JWT_REFRESH_TTL_DAYS:30}
+      access-token-ttl-minutes: ${JWT_ACCESS_TTL_MINUTES:1440}
+      refresh-token-ttl-days: ${JWT_REFRESH_TTL_DAYS:3650}
     cookie:
       refresh-token-name: fitraa_refresh_token
       path: /api/v1/auth

@@ -53,7 +53,12 @@ import {
   SEX_OPTIONS,
   STRESS_OPTIONS,
 } from "../../src/lib/format";
-import { getCached, getCachedSync, setCached } from "../../src/lib/sqliteCache";
+import {
+  getCached,
+  getCachedSync,
+  isCacheFresh,
+  setCached,
+} from "../../src/lib/sqliteCache";
 import { fitraaNative } from "../../src/lib/nativeBridge";
 import type {
   ActivityLevel,
@@ -163,27 +168,49 @@ export default function ProfileScreen() {
   }, [user?.id, user?.updatedAt]);
 
   const loadData = useCallback(
-    async (silent = false) => {
-      const [cachedProg, cachedSocial] = await Promise.all([
-        getCached<ProgressOverviewResponse>(progKey),
-        getCached<SocialOverviewView>("social_overview"),
-      ]);
-      if (cachedProg) {
-        setProgress(cachedProg);
+    async (silent = false, force = false) => {
+      const syncProg = getCachedSync<ProgressOverviewResponse>(progKey);
+      const syncSocial = getCachedSync<SocialOverviewView>("social_overview");
+      if (syncProg) {
+        setProgress(syncProg);
         setLoading(false);
-      } else if (!silent) {
-        setLoading(true);
       }
-      if (cachedSocial?.myFriendCode) {
-        setFriendCode(cachedSocial.myFriendCode);
+      if (syncSocial?.myFriendCode) {
+        setFriendCode(syncSocial.myFriendCode);
+      }
+      if (syncProg && !force && isCacheFresh(progKey, 60000)) {
+        setRefreshing(false);
+        return;
+      }
+
+      if (!syncProg) {
+        const [cachedProg, cachedSocial] = await Promise.all([
+          getCached<ProgressOverviewResponse>(progKey),
+          getCached<SocialOverviewView>("social_overview"),
+        ]);
+        if (cachedProg) {
+          setProgress(cachedProg);
+          setLoading(false);
+        } else if (!silent) {
+          setLoading(true);
+        }
+        if (cachedSocial?.myFriendCode) {
+          setFriendCode(cachedSocial.myFriendCode);
+        }
       }
 
       try {
+        const needCoach = force || !isCacheFresh("progress_coach", 180000);
+        const needSocial = force || !friendCode;
         const [freshProg, freshCoach, freshSocial] = await Promise.all([
           progressApi.getOverview({ year: selYear, month: selMonth }),
-          progressApi.getCoach("pt-BR").catch(() => null),
-          socialApi.getOverview().catch(() => null),
-          refreshProfile(),
+          needCoach
+            ? progressApi.getCoach("pt-BR").catch(() => null)
+            : Promise.resolve(null),
+          needSocial
+            ? socialApi.getOverview().catch(() => null)
+            : Promise.resolve(null),
+          force ? refreshProfile() : Promise.resolve(null),
         ]);
         setProgress(freshProg);
         if (freshCoach) {
@@ -200,7 +227,7 @@ export default function ProfileScreen() {
         setRefreshing(false);
       }
     },
-    [progKey, selYear, selMonth, refreshProfile]
+    [progKey, selYear, selMonth, friendCode, refreshProfile]
   );
 
   useFocusEffect(
@@ -501,7 +528,7 @@ export default function ProfileScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              void loadData(true);
+              void loadData(true, true);
             }}
             tintColor={colors.accent}
           />

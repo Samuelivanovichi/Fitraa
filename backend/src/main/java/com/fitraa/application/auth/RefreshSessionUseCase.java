@@ -91,6 +91,20 @@ public class RefreshSessionUseCase {
                     return new UnauthorizedException("Usuário não encontrado para esta sessão.");
                 });
 
+        // For persistent mobile clients (Android Keystore), keep the refresh token stable
+        // and extend its expiration so flaky 4G/retries never trigger false reuse revocations.
+        if (command.mobilePersistent()) {
+            existing.extendExpiration(now.plus(refreshTokenTtl));
+            refreshTokenRepository.save(existing);
+            AccessTokenPort.IssuedAccessToken accessToken = accessTokenPort.issue(user);
+            return new AuthSessionResult(
+                    accessToken.token(),
+                    accessToken.expiresInSeconds(),
+                    command.rawRefreshToken(),
+                    UserProfileResult.from(user, mediaStoragePort.resolveUrl(user.getAvatarObjectKey()))
+            );
+        }
+
         String nextRawRefreshToken = refreshTokenGenerator.generateOpaqueToken();
         String nextRefreshHash = refreshTokenGenerator.hashToken(nextRawRefreshToken);
 
@@ -137,7 +151,11 @@ public class RefreshSessionUseCase {
     public record RefreshCommand(
             String rawRefreshToken,
             String userAgent,
-            String ipAddress
+            String ipAddress,
+            boolean mobilePersistent
     ) {
+        public RefreshCommand(String rawRefreshToken, String userAgent, String ipAddress) {
+            this(rawRefreshToken, userAgent, ipAddress, false);
+        }
     }
 }

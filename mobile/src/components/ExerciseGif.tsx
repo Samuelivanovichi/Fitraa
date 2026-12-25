@@ -12,7 +12,7 @@ interface ExerciseGifProps {
   size?: number;
 }
 
-export function ExerciseGif({
+export const ExerciseGif = React.memo(function ExerciseGif({
   externalId,
   mediaUrl,
   style,
@@ -61,10 +61,11 @@ export function ExerciseGif({
     >
       <Image
         source={{ uri }}
+        recyclingKey={uri}
         style={StyleSheet.absoluteFill}
         contentFit="contain"
-        cachePolicy="disk"
-        transition={120}
+        cachePolicy="memory-disk"
+        transition={80}
         onError={() => {
           if (idx + 1 < sources.length) {
             setIdx((n) => n + 1);
@@ -75,7 +76,7 @@ export function ExerciseGif({
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   frame: {

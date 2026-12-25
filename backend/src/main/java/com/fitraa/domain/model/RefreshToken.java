@@ -10,7 +10,7 @@ public class RefreshToken {
     private final UUID userId;
     private final String tokenHash;
     private final UUID tokenFamilyId;
-    private final Instant expiresAt;
+    private Instant expiresAt;
     private Instant revokedAt;
     private UUID replacedByTokenId;
     private final String userAgent;
@@ -79,6 +79,12 @@ public class RefreshToken {
     public void revoke(Instant now) {
         if (this.revokedAt == null) {
             this.revokedAt = now;
+        }
+    }
+
+    public void extendExpiration(Instant newExpiresAt) {
+        if (newExpiresAt != null && newExpiresAt.isAfter(this.expiresAt)) {
+            this.expiresAt = newExpiresAt;
         }
     }
 

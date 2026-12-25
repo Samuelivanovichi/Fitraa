@@ -45,6 +45,7 @@ import {
   getCached,
   getCachedSync,
   invalidateCachePrefix,
+  isCacheFresh,
   setCached,
 } from "../../src/lib/sqliteCache";
 import { fitraaNative } from "../../src/lib/nativeBridge";
@@ -108,23 +109,39 @@ export default function CalendarScreen() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadData = useCallback(
-    async (silent = false) => {
+    async (silent = false, force = false) => {
       const calKey = `calendar_${year}`;
       const spKey = "splits_list";
-      const [cCal, cSp] = await Promise.all([
-        getCached<AnnualCalendarView>(calKey),
-        getCached<WorkoutSplitSummaryView[]>(spKey),
-      ]);
-      if (cCal) setCalendar(cCal);
-      if (cSp) setSplits(cSp);
-      if (cCal || cSp) setLoading(false);
-      else if (!silent) setLoading(true);
+
+      const syncCal = getCachedSync<AnnualCalendarView>(calKey);
+      const syncSp = getCachedSync<WorkoutSplitSummaryView[]>(spKey);
+      if (syncCal) setCalendar(syncCal);
+      if (syncSp) setSplits(syncSp);
+      if (syncCal || syncSp) {
+        setLoading(false);
+        if (!force && isCacheFresh(calKey, 60000) && isCacheFresh(spKey, 60000)) {
+          setRefreshing(false);
+          return;
+        }
+      } else {
+        const [cCal, cSp] = await Promise.all([
+          getCached<AnnualCalendarView>(calKey),
+          getCached<WorkoutSplitSummaryView[]>(spKey),
+        ]);
+        if (cCal) setCalendar(cCal);
+        if (cSp) setSplits(cSp);
+        if (cCal || cSp) setLoading(false);
+        else if (!silent) setLoading(true);
+      }
 
       try {
+        const needIntel = force || !isCacheFresh("athlete_intel", 180000);
         const [freshCal, freshSplits, freshIntel] = await Promise.all([
           calendarApi.getYear(year),
           splitsApi.list(),
-          aiLocalApi.getIntelligence("pt-BR").catch(() => null),
+          needIntel
+            ? aiLocalApi.getIntelligence("pt-BR").catch(() => null)
+            : Promise.resolve(null),
         ]);
         setCalendar(freshCal);
         setSplits(freshSplits);
@@ -137,7 +154,7 @@ export default function CalendarScreen() {
           setCached(spKey, freshSplits),
         ]);
       } catch (err) {
-        if (!cCal && !cSp) {
+        if (!syncCal && !syncSp) {
           setErrorMsg(
             err instanceof Error ? err.message : "Erro ao carregar calendário."
           );
@@ -217,7 +234,7 @@ export default function CalendarScreen() {
       ]);
       setSheetView("NONE");
       setImportCode("");
-      await loadData(true);
+      await loadData(true, true);
       if (hapticsEnabled) fitraaNative.vibrate("workout_done");
       setStatusMsg("Rotina importada e ativada.");
     } catch (err) {
@@ -241,7 +258,7 @@ export default function CalendarScreen() {
         invalidateCachePrefix("calendar_"),
         invalidateCachePrefix("splits_"),
       ]);
-      await loadData(true);
+      await loadData(true, true);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
       setStatusMsg("Rotina ativada e sincronizada com Treino e Calendário.");
     } catch (err) {
@@ -272,7 +289,7 @@ export default function CalendarScreen() {
         invalidateCachePrefix("splits_"),
       ]);
       setDeleteTarget(null);
-      await loadData(true);
+      await loadData(true, true);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
       setStatusMsg("Rotina excluída.");
     } catch (err) {
@@ -306,7 +323,7 @@ export default function CalendarScreen() {
     try {
       await aiLocalApi.applySwap(workoutItemId, newExerciseId);
       await invalidateCachePrefix("workout_day_");
-      await loadData(true);
+      await loadData(true, true);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
       setStatusMsg("Exercício atualizado na rotina.");
     } catch (err) {
@@ -407,7 +424,7 @@ export default function CalendarScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              void loadData(true);
+              void loadData(true, true);
             }}
             tintColor={colors.accent}
           />

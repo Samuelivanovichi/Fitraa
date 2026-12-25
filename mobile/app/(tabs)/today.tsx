@@ -60,6 +60,7 @@ import {
   getCached,
   getCachedSync,
   invalidateCachePrefix,
+  isCacheFresh,
   setCached,
 } from "../../src/lib/sqliteCache";
 import { fitraaNative } from "../../src/lib/nativeBridge";
@@ -170,29 +171,31 @@ export default function TodayScreen() {
     }
   }, []);
 
-  // Background prefetch surrounding 6 days (-3..+3) for 0ms instant day switching
+  // Prefetch leve e sequencial apenas de ontem e amanhã após 900ms (sem sobrecarregar a rede)
   const prefetchAdjacentDays = useCallback((centerIso: string) => {
-    const offsets = [-1, 1, -2, 2, -3, 3];
-    for (const off of offsets) {
-      const targetIso = shiftIsoDate(centerIso, off);
-      const key = `workout_day_${targetIso}`;
-      if (prefetchedRef.current.has(targetIso) || getCachedSync(key)) continue;
-      prefetchedRef.current.add(targetIso);
+    const offsets = [-1, 1];
+    setTimeout(() => {
       void (async () => {
-        try {
-          const existing = await getCached<DailyWorkoutView>(key);
-          if (existing) return;
-          const data = await workoutsApi.getByDate(targetIso);
-          await setCached(key, data);
-        } catch {
-          /* silent prefetch */
+        for (const off of offsets) {
+          const targetIso = shiftIsoDate(centerIso, off);
+          const key = `workout_day_${targetIso}`;
+          if (prefetchedRef.current.has(targetIso) || getCachedSync(key)) continue;
+          prefetchedRef.current.add(targetIso);
+          try {
+            const existing = await getCached<DailyWorkoutView>(key);
+            if (existing) continue;
+            const data = await workoutsApi.getByDate(targetIso);
+            await setCached(key, data);
+          } catch {
+            /* silent prefetch */
+          }
         }
       })();
-    }
+    }, 900);
   }, []);
 
   const loadDay = useCallback(
-    async (opts?: { silent?: boolean }) => {
+    async (opts?: { silent?: boolean; force?: boolean }) => {
       const seq = ++reqSeq.current;
       if (!opts?.silent) setError(null);
 
@@ -201,6 +204,10 @@ export default function TodayScreen() {
       if (syncHit) {
         setWorkout(syncHit);
         setLoading(false);
+        if (!opts?.force && isCacheFresh(cacheKey, 45000)) {
+          setRefreshing(false);
+          return;
+        }
       } else {
         // 2. Fast local SQLite hit
         const diskHit = await getCached<DailyWorkoutView>(cacheKey);
@@ -224,10 +231,9 @@ export default function TodayScreen() {
         setWorkout(fresh);
         await setCached(cacheKey, fresh);
         prefetchAdjacentDays(selectedDate);
-        void warmSplitsDetails(false);
       } catch (err) {
         if (seq !== reqSeq.current) return;
-        if (!syncHit) {
+        if (!syncHit && !workout) {
           setError(
             err instanceof Error ? err.message : "Erro ao carregar treino."
           );
@@ -239,7 +245,7 @@ export default function TodayScreen() {
         }
       }
     },
-    [cacheKey, selectedDate, todayIso, prefetchAdjacentDays, warmSplitsDetails]
+    [cacheKey, selectedDate, todayIso, prefetchAdjacentDays]
   );
 
   const switchDate = (nextIso: string) => {
@@ -432,6 +438,9 @@ export default function TodayScreen() {
     if (cachedDisk && cachedDisk.length > 0) {
       setAllSplits(cachedDisk);
       setLoadingSplits(false);
+      if (isCacheFresh(SPLITS_DETAILS_CACHE_KEY, 600000)) {
+        return;
+      }
     } else {
       setLoadingSplits(true);
     }
@@ -609,7 +618,7 @@ export default function TodayScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              void loadDay({ silent: true });
+              void loadDay({ silent: true, force: true });
             }}
             tintColor={colors.accent}
           />

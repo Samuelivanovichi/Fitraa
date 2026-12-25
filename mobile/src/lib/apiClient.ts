@@ -1,6 +1,7 @@
 import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
-import type { AuthResponse, ProblemDetail } from "./types";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import type { AuthResponse, ProblemDetail, UserProfile } from "./types";
 import { clearAllCache, setCacheOwner } from "./sqliteCache";
 
 const extra = (Constants.expoConfig?.extra ?? {}) as {
@@ -18,11 +19,18 @@ export const GOOGLE_WEB_CLIENT_ID = (
 ).trim();
 
 const REFRESH_TOKEN_STORE_KEY = "fitraa_native_refresh_token_v1";
+const ACCESS_TOKEN_STORE_KEY = "fitraa_native_access_token_v1";
+const CACHED_USER_STORE_KEY = "fitraa_cached_user_v1";
 
 let accessToken: string | null = null;
 let sessionGeneration = 0;
-let refreshPromise: Promise<AuthResponse | null> | null = null;
+let refreshPromise: Promise<RefreshOutcome> | null = null;
 let onSessionInvalidated: (() => void) | null = null;
+
+export type RefreshOutcome =
+  | { status: "OK"; session: AuthResponse }
+  | { status: "REVOKED" }
+  | { status: "OFFLINE" };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -59,21 +67,69 @@ export function registerSessionInvalidatedHandler(fn: (() => void) | null) {
   onSessionInvalidated = fn;
 }
 
-export async function saveRefreshToken(token: string | null | undefined) {
+async function saveSecure(key: string, value: string | null | undefined) {
   try {
-    if (token && token.trim()) {
-      await SecureStore.setItemAsync(REFRESH_TOKEN_STORE_KEY, token.trim());
+    if (value && value.trim()) {
+      await SecureStore.setItemAsync(key, value.trim());
     } else {
-      await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORE_KEY);
+      await SecureStore.deleteItemAsync(key);
     }
   } catch {
     /* ignore secure store failure */
   }
 }
 
-export async function readRefreshToken(): Promise<string | null> {
+async function readSecure(key: string): Promise<string | null> {
   try {
-    return await SecureStore.getItemAsync(REFRESH_TOKEN_STORE_KEY);
+    return await SecureStore.getItemAsync(key);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveRefreshToken(token: string | null | undefined) {
+  await saveSecure(REFRESH_TOKEN_STORE_KEY, token);
+}
+
+export async function readRefreshToken(): Promise<string | null> {
+  return readSecure(REFRESH_TOKEN_STORE_KEY);
+}
+
+export async function saveCachedUser(user: UserProfile | null) {
+  try {
+    if (user) {
+      await AsyncStorage.setItem(CACHED_USER_STORE_KEY, JSON.stringify(user));
+    } else {
+      await AsyncStorage.removeItem(CACHED_USER_STORE_KEY);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function hydrateStoredSession(): Promise<{
+  user: UserProfile;
+  accessToken: string | null;
+  refreshToken: string;
+} | null> {
+  try {
+    const [storedRefresh, storedAccess, rawUser] = await Promise.all([
+      readSecure(REFRESH_TOKEN_STORE_KEY),
+      readSecure(ACCESS_TOKEN_STORE_KEY),
+      AsyncStorage.getItem(CACHED_USER_STORE_KEY),
+    ]);
+    if (!storedRefresh || !rawUser) {
+      return null;
+    }
+    const parsedUser = JSON.parse(rawUser) as UserProfile;
+    if (!parsedUser?.id) return null;
+    accessToken = storedAccess;
+    setCacheOwner(parsedUser.id);
+    return {
+      user: parsedUser,
+      accessToken: storedAccess,
+      refreshToken: storedRefresh,
+    };
   } catch {
     return null;
   }
@@ -93,10 +149,22 @@ export async function applySession(
     setCacheOwner(null);
   }
   if (session === null) {
-    await saveRefreshToken(null);
-    await clearAllCache();
-  } else if (session.refreshToken) {
-    await saveRefreshToken(session.refreshToken);
+    await Promise.all([
+      saveSecure(REFRESH_TOKEN_STORE_KEY, null),
+      saveSecure(ACCESS_TOKEN_STORE_KEY, null),
+      saveCachedUser(null),
+      clearAllCache(),
+    ]);
+  } else {
+    await Promise.all([
+      session.refreshToken
+        ? saveSecure(REFRESH_TOKEN_STORE_KEY, session.refreshToken)
+        : Promise.resolve(),
+      session.accessToken
+        ? saveSecure(ACCESS_TOKEN_STORE_KEY, session.accessToken)
+        : Promise.resolve(),
+      session.user ? saveCachedUser(session.user) : Promise.resolve(),
+    ]);
   }
 }
 
@@ -148,7 +216,7 @@ function buildUrl(
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
-  timeoutMs = 25000
+  timeoutMs = 20000
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -167,14 +235,14 @@ export function warmUpBackend() {
   ).catch(() => undefined);
 }
 
-export async function refreshSessionToken(): Promise<AuthResponse | null> {
+export async function refreshSessionDetailed(): Promise<RefreshOutcome> {
   if (refreshPromise) return refreshPromise;
   const startGen = sessionGeneration;
 
-  refreshPromise = (async () => {
+  refreshPromise = (async (): Promise<RefreshOutcome> => {
     const storedRefresh = await readRefreshToken();
     if (!storedRefresh) {
-      return null;
+      return { status: "REVOKED" };
     }
     try {
       const res = await fetchWithTimeout(
@@ -187,32 +255,41 @@ export async function refreshSessionToken(): Promise<AuthResponse | null> {
             "X-Refresh-Token": storedRefresh,
           },
         },
-        30000
+        45000
       );
 
       if (!res.ok) {
-        if (res.status === 401 || res.status === 403) {
+        if (res.status === 401) {
+          // Only treat explicit 401 from /auth/refresh as revoked session
           if (sessionGeneration === startGen) {
             await applySession(null, { bumpGeneration: false });
           }
+          return { status: "REVOKED" };
         }
-        return null;
+        // 5xx / 429 / 403 gateway / Render waking up -> NEVER log the user out!
+        return { status: "OFFLINE" };
       }
 
       const data = (await res.json()) as AuthResponse;
       if (sessionGeneration !== startGen) {
-        return null;
+        return { status: "OFFLINE" };
       }
       await applySession(data, { bumpGeneration: false });
-      return data;
+      return { status: "OK", session: data };
     } catch {
-      return null;
+      // Timeout / network drop -> NEVER log the user out!
+      return { status: "OFFLINE" };
     } finally {
       refreshPromise = null;
     }
   })();
 
   return refreshPromise;
+}
+
+export async function refreshSessionToken(): Promise<AuthResponse | null> {
+  const outcome = await refreshSessionDetailed();
+  return outcome.status === "OK" ? outcome.session : null;
 }
 
 export interface ApiRequestOptions {
@@ -235,7 +312,7 @@ export async function apiRequest<T>(
     query,
     auth = true,
     retryOnUnauthorized = true,
-    timeoutMs = 25000,
+    timeoutMs = 20000,
     extraHeaders,
   } = options;
 
@@ -272,7 +349,6 @@ export async function apiRequest<T>(
       return await fetchWithTimeout(url, init, timeoutMs);
     } catch (err) {
       if (method === "GET") {
-        // Automatic single retry on GET for cold-start / flaky gym 4G
         return fetchWithTimeout(url, init, Math.max(timeoutMs, 30000));
       }
       throw err;
@@ -293,13 +369,19 @@ export async function apiRequest<T>(
   }
 
   if (res.status === 401 && auth && retryOnUnauthorized) {
-    const refreshed = await refreshSessionToken();
-    if (refreshed?.accessToken) {
-      res = await execute(refreshed.accessToken);
-    } else {
+    const outcome = await refreshSessionDetailed();
+    if (outcome.status === "OK" && outcome.session.accessToken) {
+      res = await execute(outcome.session.accessToken);
+    } else if (outcome.status === "REVOKED") {
       await applySession(null);
       onSessionInvalidated?.();
-      throw new ApiError(401, "Sua sessão expirou. Faça login novamente.");
+      throw new ApiError(401, "Sua sessão foi encerrada. Faça login novamente.");
+    } else {
+      // Temporary offline / Render wake-up: keep session intact, just surface network error
+      throw new ApiError(
+        0,
+        "Reconectando ao servidor. Tente novamente em alguns segundos."
+      );
     }
   }
 

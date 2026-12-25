@@ -53,6 +53,7 @@ import {
   getCached,
   getCachedSync,
   invalidateCachePrefix,
+  isCacheFresh,
   setCached,
 } from "../../src/lib/sqliteCache";
 import { fitraaNative } from "../../src/lib/nativeBridge";
@@ -128,20 +129,30 @@ export default function FriendsScreen() {
   const [deletePostTarget, setDeletePostTarget] = useState<WorkoutPostView | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
 
-  const loadOverview = useCallback(async (silent = false) => {
-    const cached = await getCached<SocialOverviewView>("social_overview");
-    if (cached) {
-      setOverview(cached);
+  const loadOverview = useCallback(async (silent = false, force = false) => {
+    const syncHit = getCachedSync<SocialOverviewView>("social_overview");
+    if (syncHit) {
+      setOverview(syncHit);
       setLoading(false);
-    } else if (!silent) {
-      setLoading(true);
+      if (!force && isCacheFresh("social_overview", 45000)) {
+        setRefreshing(false);
+        return;
+      }
+    } else {
+      const cached = await getCached<SocialOverviewView>("social_overview");
+      if (cached) {
+        setOverview(cached);
+        setLoading(false);
+      } else if (!silent) {
+        setLoading(true);
+      }
     }
     try {
       const fresh = await socialApi.getOverview();
       setOverview(fresh);
       await setCached("social_overview", fresh);
     } catch (err) {
-      if (!cached) {
+      if (!syncHit) {
         setErrorMsg(
           err instanceof Error ? err.message : "Erro ao carregar aba Amigos."
         );
@@ -215,7 +226,7 @@ export default function FriendsScreen() {
       setGalleryPreviewUri(null);
       setGalleryCaption("");
       await invalidateCachePrefix("social_");
-      await loadOverview(true);
+      await loadOverview(true, true);
       fitraaNative.vibrate("workout_done");
       setStatusMsg("Foto publicada no feed dos amigos.");
     } catch (err) {
@@ -268,7 +279,7 @@ export default function FriendsScreen() {
     try {
       await socialApi.sendFriendRequest({ friendCode: cleaned });
       setStatusMsg(`Pedido de amizade enviado para ${cleaned}.`);
-      await loadOverview(true);
+      await loadOverview(true, true);
       fitraaNative.vibrate("workout_done");
     } catch (err) {
       setErrorMsg(
@@ -288,7 +299,7 @@ export default function FriendsScreen() {
       setDeletePostTarget(null);
       setStoryIndex(null);
       await invalidateCachePrefix("social_");
-      await loadOverview(true);
+      await loadOverview(true, true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Erro ao excluir publicação.");
     } finally {
@@ -309,7 +320,7 @@ export default function FriendsScreen() {
             : u
         )
       );
-      await loadOverview(true);
+      await loadOverview(true, true);
       fitraaNative.vibrate("tap");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Erro ao enviar pedido.");
@@ -323,7 +334,7 @@ export default function FriendsScreen() {
     setErrorMsg(null);
     try {
       await socialApi.respondFriendRequest(friendshipId, accept);
-      await loadOverview(true);
+      await loadOverview(true, true);
       fitraaNative.vibrate("tap");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Erro ao responder pedido.");
@@ -339,7 +350,7 @@ export default function FriendsScreen() {
     try {
       await socialApi.removeFriendship(removeFriendTarget.friendshipId);
       setRemoveFriendTarget(null);
-      await loadOverview(true);
+      await loadOverview(true, true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Erro ao remover amigo.");
     } finally {
@@ -352,7 +363,7 @@ export default function FriendsScreen() {
     setErrorMsg(null);
     try {
       await socialApi.removeFriendship(friendshipId);
-      await loadOverview(true);
+      await loadOverview(true, true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Erro ao cancelar pedido.");
     } finally {
@@ -387,7 +398,7 @@ export default function FriendsScreen() {
       setJointTarget(null);
       setJointNote("");
       setStatusMsg(`Convite de treino enviado para ${jointTarget.fullName}.`);
-      await loadOverview(true);
+      await loadOverview(true, true);
       fitraaNative.vibrate("workout_done");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Erro ao convidar.");
@@ -405,7 +416,7 @@ export default function FriendsScreen() {
         await invalidateCachePrefix("workout_day_");
         setStatusMsg("Treino em dupla confirmado e sincronizado no seu dia.");
       }
-      await loadOverview(true);
+      await loadOverview(true, true);
       fitraaNative.vibrate("tap");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Erro ao responder convite.");
@@ -506,7 +517,7 @@ export default function FriendsScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              void loadOverview(true);
+              void loadOverview(true, true);
             }}
             tintColor={colors.accent}
           />

@@ -149,18 +149,20 @@ public class AuthController {
             HttpServletResponse httpResponse
     ) {
         String rawRefreshToken = extractRefreshToken(httpRequest);
+        boolean mobile = isMobileClient(httpRequest);
         try {
             AuthSessionResult session = refreshSessionUseCase.execute(new RefreshSessionUseCase.RefreshCommand(
                     rawRefreshToken,
                     httpRequest.getHeader(HttpHeaders.USER_AGENT),
-                    clientIpResolver.resolve(httpRequest)
+                    clientIpResolver.resolve(httpRequest),
+                    mobile
             ));
 
             return ResponseEntity.ok()
                     .header(HttpHeaders.SET_COOKIE, cookieFactory.create(session.rawRefreshToken()).toString())
                     .header(HttpHeaders.PRAGMA, "no-cache")
                     .cacheControl(CacheControl.noStore())
-                    .body(AuthResponse.from(session, isMobileClient(httpRequest)));
+                    .body(AuthResponse.from(session, mobile));
         } catch (UnauthorizedException ex) {
             httpResponse.addHeader(HttpHeaders.SET_COOKIE, cookieFactory.clear().toString());
             throw ex;

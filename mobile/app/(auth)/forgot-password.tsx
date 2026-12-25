@@ -55,7 +55,7 @@ export default function ForgotPasswordScreen() {
           Recuperar senha
         </Text>
         <Text style={[styles.subtitle, { color: colors.inkSecondary }]}>
-          Enviaremos um link de redefinição pelo e-mail oficial do FITRAA.
+          Enviaremos um link de redefinição pelo e-mail oficial do Fitraa.
         </Text>
 
         {sentMessage ? (

@@ -112,7 +112,7 @@ export default function SettingsScreen() {
       if (info) setManualUpdate(info);
       else
         setNotice(
-          `Seu FITRAA (${getInstalledAppVersion()}) já está na versão mais recente.`
+          `Seu Fitraa (${getInstalledAppVersion()}) já está na versão mais recente.`
         );
     } finally {
       setCheckingUpdate(false);
@@ -596,7 +596,7 @@ export default function SettingsScreen() {
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Mail size={16} color={colors.accent} />
             <Text style={[styles.eyebrow, { color: colors.ink }]}>
-              SUPORTE FITRAA
+              Suporte Fitraa
             </Text>
           </View>
           <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
@@ -780,7 +780,7 @@ export default function SettingsScreen() {
           </Pressable>
 
           <Text style={{ color: colors.inkMuted, fontSize: 11, textAlign: "center", marginTop: 4 }}>
-            FITRAA v{getInstalledAppVersion()}
+            Fitraa v{getInstalledAppVersion()}
           </Text>
         </View>
       </ScrollView>

@@ -12,6 +12,7 @@ import { Download, Flame, Share2 } from "lucide-react-native";
 import { useTheme } from "../contexts/ThemeContext";
 import { AppSheetModal } from "./AppModal";
 import { AvatarView } from "./AvatarView";
+import { FitraaLogoGlyph } from "./FitraaMark";
 import { FitraaMark } from "./FitraaMark";
 import { fitraaNative } from "../lib/nativeBridge";
 import { formatDateHeader, formatVolume } from "../lib/format";
@@ -90,7 +91,7 @@ export function WorkoutShareCardModal({
       if (canShare) {
         await Sharing.shareAsync(uri, {
           mimeType: "image/png",
-          dialogTitle: "Compartilhar treino FITRAA",
+          dialogTitle: "Compartilhar treino Fitraa",
         });
       }
     } catch {
@@ -108,11 +109,11 @@ export function WorkoutShareCardModal({
       if (!uri) return;
       const saved = await fitraaNative.saveImageToGallery(
         uri,
-        `FITRAA_${dateIso}_${styleMode.toLowerCase()}.png`
+        `Fitraa_${dateIso}_${styleMode.toLowerCase()}.png`
       );
       if (saved) {
         fitraaNative.vibrate("workout_done");
-        setFeedback("Salvo na galeria (Pictures/FITRAA).");
+        setFeedback("Salvo na galeria (Pictures/Fitraa).");
       } else {
         await Sharing.shareAsync(uri, { mimeType: "image/png" });
       }
@@ -265,9 +266,16 @@ export function WorkoutShareCardModal({
             </View>
 
             <View style={styles.cardFooter}>
-              <Text style={[styles.brandTag, { color: mutedText }]}>
-                FITRAA
-              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <FitraaLogoGlyph
+                  size={16}
+                  primaryColor={primaryText}
+                  accentColor={colors.accent}
+                />
+                <Text style={[styles.brandTag, { color: primaryText }]}>
+                  Fitraa
+                </Text>
+              </View>
               <Text style={[styles.brandSub, { color: mutedText }]}>
                 Treino concluído
               </Text>
@@ -393,7 +401,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingTop: 4,
   },
-  brandTag: { fontSize: 12, fontWeight: "900", letterSpacing: 2 },
+  brandTag: { fontSize: 13.5, fontWeight: "900", letterSpacing: -0.3 },
   brandSub: { fontSize: 11, fontWeight: "600" },
   hint: { fontSize: 12, textAlign: "center", marginBottom: 12 },
   feedback: {

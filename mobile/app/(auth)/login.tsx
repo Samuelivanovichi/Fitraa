@@ -117,13 +117,10 @@ export default function LoginScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.brandHeader}>
-            <FitraaMark size={40} showWordmark />
+            <FitraaMark size={44} showWordmark />
           </View>
 
           <View style={[styles.titleBlock, { borderLeftColor: colors.accent }]}>
-            <Text style={[styles.eyebrow, { color: colors.accent }]}>
-              ACESSO
-            </Text>
             <Text style={[styles.title, { color: colors.ink }]}>
               Entrar na sua conta
             </Text>
@@ -156,7 +153,7 @@ export default function LoginScreen() {
 
             <View style={styles.field}>
               <Text style={[styles.label, { color: colors.inkSecondary }]}>
-                E-MAIL
+                E-mail
               </Text>
               <View
                 style={[
@@ -182,7 +179,7 @@ export default function LoginScreen() {
             <View style={styles.field}>
               <View style={styles.labelRow}>
                 <Text style={[styles.label, { color: colors.inkSecondary }]}>
-                  SENHA
+                  Senha
                 </Text>
                 <Pressable
                   onPress={() => router.push("/(auth)/forgot-password")}

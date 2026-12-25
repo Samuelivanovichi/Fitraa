@@ -1,32 +1,32 @@
 {
   "expo": {
-    "name": "FITRAA",
+    "name": "Fitraa",
     "slug": "fitraa",
-    "version": "2.5.0",
+    "version": "2.6.0",
     "orientation": "portrait",
     "scheme": "fitraa",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#08080A",
+    "backgroundColor": "#0A0A0E",
     "icon": "./assets/icon.png",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#08080A"
+      "backgroundColor": "#0A0A0E"
     },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.fitraa.app",
       "infoPlist": {
-        "NSCameraUsageDescription": "O FITRAA usa a camera para registrar fotos e stories dos seus treinos.",
-        "NSPhotoLibraryUsageDescription": "O FITRAA acessa sua galeria para escolher foto de perfil e fotos de treino."
+        "NSCameraUsageDescription": "O Fitraa usa a câmera para registrar fotos e stories dos seus treinos.",
+        "NSPhotoLibraryUsageDescription": "O Fitraa acessa sua galeria para escolher foto de perfil e fotos de treino."
       }
     },
     "android": {
       "package": "com.fitraa.app",
-      "versionCode": 11,
+      "versionCode": 12,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#08080A"
+        "backgroundColor": "#131319"
       },
       "permissions": [
         "android.permission.CAMERA",
@@ -44,14 +44,14 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Permita o acesso a camera para registrar stories e fotos de treino no FITRAA."
+          "cameraPermission": "Permita o acesso à câmera para registrar stories e fotos de treino no Fitraa."
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Permita o acesso a galeria para escolher sua foto de perfil e publicar fotos de treino.",
-          "cameraPermission": "Permita o acesso a camera para tirar fotos do seu treino."
+          "photosPermission": "Permita o acesso à galeria para escolher sua foto de perfil e publicar fotos de treino.",
+          "cameraPermission": "Permita o acesso à câmera para tirar fotos do seu treino."
         }
       ],
       "@react-native-google-signin/google-signin",

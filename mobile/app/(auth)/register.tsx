@@ -157,11 +157,8 @@ export default function RegisterScreen() {
           </Pressable>
 
           <View style={[styles.titleBlock, { borderLeftColor: colors.accent }]}>
-            <Text style={[styles.eyebrow, { color: colors.accent }]}>
-              NOVO CADASTRO
-            </Text>
             <Text style={[styles.title, { color: colors.ink }]}>
-              Criar conta FITRAA
+              Criar conta Fitraa
             </Text>
             <Text style={[styles.subtitle, { color: colors.inkSecondary }]}>
               Leva menos de 1 minuto.
@@ -409,7 +406,7 @@ export default function RegisterScreen() {
             </Text>
           </View>
           <Text style={[styles.lgpdBody, { color: colors.inkSecondary }]}>
-            O FITRAA coleta peso, altura, idade, sexo e lesões exclusivamente para calcular cargas, volume semanal e proteger suas articulações.
+            O Fitraa coleta peso, altura, idade, sexo e lesões exclusivamente para calcular cargas, volume semanal e proteger suas articulações.
           </Text>
           <Text style={[styles.lgpdBody, { color: colors.inkSecondary }]}>
             Seu e-mail nunca aparece para outros usuários. Na aba Amigos, conexões acontecem apenas por nome, QR Code ou código de amizade.

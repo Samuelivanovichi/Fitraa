@@ -98,7 +98,7 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
     return {
       currentVersion,
       latestVersion,
-      releaseTitle: data.name?.trim() || `FITRAA ${latestVersion}`,
+      releaseTitle: data.name?.trim() || `Fitraa ${latestVersion}`,
       releaseNotes: sanitizeReleaseNotes(data.body, latestVersion),
       downloadUrl: apkAsset.browser_download_url,
       sizeBytes: apkAsset.size || 0,

@@ -1703,7 +1703,7 @@ export default function TodayScreen() {
         <WorkoutShareCardModal
           visible={shareOpen}
           onClose={() => setShareOpen(false)}
-          athleteName={user?.fullName || "Atleta FITRAA"}
+          athleteName={user?.fullName || "Atleta Fitraa"}
           avatarUrl={user?.avatarUrl ?? null}
           workoutTitle={workout.splitDayName || "Treino Concluído"}
           dateIso={workout.date}

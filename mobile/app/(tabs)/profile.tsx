@@ -374,7 +374,7 @@ export default function ProfileScreen() {
     if (!friendCode) return;
     try {
       await Share.share({
-        message: `Me adicione no FITRAA usando meu código de amizade: ${friendCode}`,
+        message: `Me adicione no Fitraa usando meu código de amizade: ${friendCode}`,
       });
     } catch {
       /* user cancelled */
@@ -1316,7 +1316,7 @@ export default function ProfileScreen() {
                 ringColor={colors.accent}
               />
               <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "900" }}>
-                {user?.fullName || "Atleta FITRAA"}
+                {user?.fullName || "Atleta Fitraa"}
               </Text>
               <Text
                 style={{

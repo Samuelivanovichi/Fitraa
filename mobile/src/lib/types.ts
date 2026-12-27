@@ -1365,4 +1365,5 @@ export interface MobileBootstrapSyncView {
   dailyLogs: CompactDailyLogSync[];
   coachSummary: SystemicCoachOverview | null;
   coachRecommendations: ExerciseCoachRecommendation[];
+  progressOverview?: ProgressOverviewResponse | null;
 }

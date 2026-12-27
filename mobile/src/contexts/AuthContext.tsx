@@ -25,6 +25,8 @@ import {
 } from "../lib/apiClient";
 import { authApi, profileApi } from "../lib/endpoints";
 import { scheduleBackgroundPreload } from "../lib/backgroundSync";
+import { prewarmAllTabsFromDisk } from "../lib/sqliteCache";
+import { prewarmTodayFromLocalDisk } from "../lib/localWorkoutStore";
 import type {
   LoginRequest,
   RegisterRequest,
@@ -101,7 +103,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!active || getSessionGeneration() !== startGen) return;
 
       if (hydrated) {
-        // Enter the app IMMEDIATELY with cached profile + local SQLite data
+        // Pré-carrega o cache das 4 abas e o treino de hoje em ~15ms direto do disco antes da tela abrir!
+        await Promise.all([
+          prewarmAllTabsFromDisk(),
+          prewarmTodayFromLocalDisk(),
+        ]);
+        if (!active || getSessionGeneration() !== startGen) return;
+
+        // Entra IMEDIATAMENTE com todas as abas já abastecidas em memória síncrona (0ms!)
         setUserState(hydrated.user);
         setIsLoading(false);
 

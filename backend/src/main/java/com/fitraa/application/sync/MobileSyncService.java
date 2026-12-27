@@ -5,6 +5,7 @@ import com.fitraa.application.calendar.AnnualCalendarView;
 import com.fitraa.application.calendar.CalendarDayView;
 import com.fitraa.application.calendar.CalendarMonthView;
 import com.fitraa.application.exercise.port.MediaStoragePort;
+import com.fitraa.application.progress.ProgressOverviewView;
 import com.fitraa.application.progress.UserProgressService;
 import com.fitraa.application.progress.UserProgressService.StreakResult;
 import com.fitraa.application.routine.SplitDayView;
@@ -80,6 +81,7 @@ public class MobileSyncService {
     private final ExerciseRepository exerciseRepository;
     private final WorkoutSplitAssembler splitAssembler;
     private final MediaStoragePort mediaStoragePort;
+    private final UserProgressService userProgressService;
 
     public MobileSyncService(
             UserRepository userRepository,
@@ -90,7 +92,8 @@ public class MobileSyncService {
             WorkoutSetLogRepository workoutSetLogRepository,
             ExerciseRepository exerciseRepository,
             WorkoutSplitAssembler splitAssembler,
-            MediaStoragePort mediaStoragePort
+            MediaStoragePort mediaStoragePort,
+            UserProgressService userProgressService
     ) {
         this.userRepository = userRepository;
         this.splitRepository = splitRepository;
@@ -101,6 +104,7 @@ public class MobileSyncService {
         this.exerciseRepository = exerciseRepository;
         this.splitAssembler = splitAssembler;
         this.mediaStoragePort = mediaStoragePort;
+        this.userProgressService = userProgressService;
     }
 
     public record CompactDailyLogSync(
@@ -140,7 +144,8 @@ public class MobileSyncService {
             AnnualCalendarView calendar,
             List<CompactDailyLogSync> dailyLogs,
             SystemicCoachOverview coachSummary,
-            List<ExerciseCoachRecommendation> coachRecommendations
+            List<ExerciseCoachRecommendation> coachRecommendations,
+            ProgressOverviewView progressOverview
     ) {
     }
 
@@ -225,6 +230,11 @@ public class MobileSyncService {
         Set<UUID> neededExerciseIds = new HashSet<>();
         for (WorkoutItem item : allItems) {
             neededExerciseIds.add(item.getExerciseId());
+        }
+        for (WorkoutSetLog setLog : allUserSets) {
+            if (setLog.getExerciseId() != null) {
+                neededExerciseIds.add(setLog.getExerciseId());
+            }
         }
         for (TrainingLog tl : allUserLogs) {
             if (tl.getCustomItems() != null) {
@@ -520,6 +530,16 @@ public class MobileSyncService {
                         lang
                 );
 
+        ProgressOverviewView progressOverview = userProgressService.buildOverviewFromPreloaded(
+                allUserLogs,
+                allUserSets,
+                dayById,
+                exercisesById,
+                today,
+                today.getYear(),
+                today.getMonthValue()
+        );
+
         return new MobileBootstrapSyncView(
                 Instant.now(),
                 today,
@@ -532,7 +552,8 @@ public class MobileSyncService {
                 calendarView,
                 dailyLogs,
                 coachSummary,
-                coachRecs
+                coachRecs,
+                progressOverview
         );
     }
 

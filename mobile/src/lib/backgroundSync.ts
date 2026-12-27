@@ -1,5 +1,4 @@
-import { InteractionManager } from "react-native";
-import { progressApi, socialApi } from "./endpoints";
+import { socialApi } from "./endpoints";
 import { syncLocalCatalogIfNeeded } from "./localCatalog";
 import { syncFourMonthBundle } from "./localWorkoutStore";
 import { isCacheFresh, setCached } from "./sqliteCache";
@@ -9,11 +8,10 @@ let lastSyncAt = 0;
 let running = false;
 
 /**
- * Sincroniza em segundo plano de forma leve (sem sobrecarregar o servidor nem a RAM):
- *  1) 1 única chamada `/api/v1/sync/bootstrap` baixa TODAS as rotinas, calendário anual,
- *     coach e os treinos dos últimos 2 meses + próximos 2 meses (~125 dias) no SQLite em disco.
- *  2) Sincroniza o catálogo local de 1.324 exercícios (apenas 1x por semana).
- *  3) Atualiza Evolução e Amigos de forma escalonada somente se vencidos.
+ * Sincroniza em segundo plano sem travar a UI (sem InteractionManager):
+ *  1) 1 única chamada `/api/v1/sync/bootstrap` abastece Treino (±2 meses), Calendário, Rotinas e Perfil!
+ *  2) Atualiza Amigos se estiver vencido (> 3 min).
+ *  3) Sincroniza o catálogo de 1.324 exercícios em banco SQLite separado (apenas 1x por semana).
  */
 export function scheduleBackgroundPreload(userId: string | null) {
   if (!userId) return;
@@ -25,37 +23,27 @@ export function scheduleBackgroundPreload(userId: string | null) {
   lastSyncOwner = userId;
   lastSyncAt = now;
 
-  InteractionManager.runAfterInteractions(() => {
-    setTimeout(() => {
-      void runPreloadSteps().finally(() => {
-        running = false;
-      });
-    }, 350);
-  });
+  setTimeout(() => {
+    void runPreloadSteps().finally(() => {
+      running = false;
+    });
+  }, 150);
 }
 
 async function runPreloadSteps() {
-  // Passo 1 (prioridade máxima): 1 única chamada baixa ±2 meses de treinos + todas rotinas + calendário
+  // Passo 1: 1 chamada só atualiza Treino (±2 meses) + Calendário + Rotinas + Perfil + Coach
   await syncFourMonthBundle(false);
 
-  // Passo 2: Catálogo local de 1.324 exercícios (só baixa se ainda não estiver em disco ou > 7 dias)
+  // Passo 2: Amigos (somente se vencido > 3 min)
+  if (!isCacheFresh("social_overview", 180_000)) {
+    try {
+      const social = await socialApi.getOverview();
+      await setCached("social_overview", social);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // Passo 3: Catálogo local de 1.324 exercícios (banco isolado, 1x por semana)
   await syncLocalCatalogIfNeeded(false);
-
-  // Passo 3 (escalonado): Evolução e Amigos somente se cache antigo (> 3 min)
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth() + 1;
-  const progKey = `progress_${year}_${month}`;
-  const socialKey = "social_overview";
-
-  await Promise.allSettled([
-    !isCacheFresh(progKey, 180_000)
-      ? progressApi
-          .getOverview({ year, month })
-          .then((p) => setCached(progKey, p))
-      : Promise.resolve(),
-    !isCacheFresh(socialKey, 180_000)
-      ? socialApi.getOverview().then((s) => setCached(socialKey, s))
-      : Promise.resolve(),
-  ]);
 }

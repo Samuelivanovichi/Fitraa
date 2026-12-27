@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  InteractionManager,
   PanResponder,
   Pressable,
   RefreshControl,
@@ -337,10 +336,7 @@ export default function TodayScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      const task = InteractionManager.runAfterInteractions(() => {
-        void loadDay({ silent: true });
-      });
-      return () => task.cancel();
+      void loadDay({ silent: true });
     }, [loadDay])
   );
 

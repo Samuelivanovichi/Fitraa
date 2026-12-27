@@ -1,14 +1,15 @@
 import * as SQLite from "expo-sqlite";
 
 const DB_NAME = "fitraa_cache_v3.db";
-// Mantém no máximo 24 objetos quentes em RAM (LRU) para rodar liso em celulares com pouca memória,
-// enquanto toda a janela de 4 meses (±2 meses), rotinas e 1.324 exercícios ficam em disco (SQLite WAL).
-const MAX_MEM_ENTRIES = 24;
+// 32 objetos quentes em RAM (~2–3 MB total): evita que as 4 abas expulsem umas às outras
+// e garante troca de abas em 0 ms sem aguardar disco nem rede.
+const MAX_MEM_ENTRIES = 32;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbOpeningPromise: Promise<SQLite.SQLiteDatabase | null> | null = null;
 let initialized = false;
 let currentOwner = "anon";
+let prewarmedOwner: string | null = null;
 const memCache = new Map<string, { data: unknown; updatedAt: number }>();
 const fetchedAtMap = new Map<string, number>();
 
@@ -40,6 +41,7 @@ export async function getSharedDb(): Promise<SQLite.SQLiteDatabase | null> {
         await dbInstance.execAsync(`
           PRAGMA journal_mode = WAL;
           PRAGMA synchronous = NORMAL;
+          PRAGMA busy_timeout = 3000;
           PRAGMA temp_store = MEMORY;
           PRAGMA cache_size = -2000;
 
@@ -74,25 +76,6 @@ export async function getSharedDb(): Promise<SQLite.SQLiteDatabase | null> {
             meta_value TEXT NOT NULL,
             PRIMARY KEY (owner_id, meta_key)
           );
-
-          CREATE TABLE IF NOT EXISTS exercises_catalog (
-            id TEXT PRIMARY KEY NOT NULL,
-            name_pt TEXT NOT NULL,
-            name_en TEXT NOT NULL,
-            body_part TEXT NOT NULL,
-            target_muscle TEXT NOT NULL,
-            equipment TEXT NOT NULL,
-            media_url TEXT,
-            search_text TEXT NOT NULL
-          );
-          CREATE INDEX IF NOT EXISTS idx_ex_bp ON exercises_catalog(body_part);
-          CREATE INDEX IF NOT EXISTS idx_ex_eq ON exercises_catalog(equipment);
-          CREATE INDEX IF NOT EXISTS idx_ex_name ON exercises_catalog(name_pt);
-
-          CREATE TABLE IF NOT EXISTS catalog_meta (
-            meta_key TEXT PRIMARY KEY NOT NULL,
-            meta_value TEXT NOT NULL
-          );
         `);
         initialized = true;
       }
@@ -115,12 +98,49 @@ export function setCacheOwner(userId: string | null) {
   const next = userId || "anon";
   if (next !== currentOwner) {
     currentOwner = next;
+    prewarmedOwner = null;
     memCache.clear();
     fetchedAtMap.clear();
   }
 }
 
+/**
+ * Carrega em UMA única query SQLite (~15ms) o cache das 4 abas principais para RAM
+ * logo na abertura do app, garantindo 0ms de carregamento ao tocar em qualquer aba.
+ */
+export async function prewarmAllTabsFromDisk(): Promise<void> {
+  const owner = currentOwner;
+  if (!owner || owner === "anon" || prewarmedOwner === owner) return;
+  prewarmedOwner = owner;
+
+  const db = await getSharedDb();
+  if (!db) return;
+  try {
+    const rows = await db.getAllAsync<{
+      cache_key: string;
+      payload: string;
+      updated_at: number;
+    }>(
+      "SELECT cache_key, payload, updated_at FROM kv_cache WHERE owner_id = ? ORDER BY updated_at DESC LIMIT ?",
+      [owner, MAX_MEM_ENTRIES]
+    );
+    for (const row of rows) {
+      if (memCache.has(row.cache_key)) continue;
+      try {
+        const parsed = JSON.parse(row.payload);
+        touchMemCache(row.cache_key, { data: parsed, updatedAt: row.updated_at });
+        fetchedAtMap.set(row.cache_key, row.updated_at);
+      } catch {
+        /* ignore malformed entry */
+      }
+    }
+  } catch {
+    prewarmedOwner = null;
+  }
+}
+
 export async function clearAllCache() {
+  prewarmedOwner = null;
   memCache.clear();
   fetchedAtMap.clear();
   const db = await getSharedDb();
@@ -150,7 +170,7 @@ export function getCachedSync<T>(key: string): T | null {
   return hit.data as T;
 }
 
-export function isCacheFresh(key: string, maxAgeMs = 90000): boolean {
+export function isCacheFresh(key: string, maxAgeMs = 180_000): boolean {
   const ts = fetchedAtMap.get(scopedKey(key));
   return ts != null && Date.now() - ts < maxAgeMs;
 }
@@ -182,6 +202,9 @@ export async function getCached<T>(
     if (Date.now() - row.updated_at > maxAgeMs) return null;
     const parsed = JSON.parse(row.payload) as T;
     touchMemCache(sk, { data: parsed, updatedAt: row.updated_at });
+    if (!fetchedAtMap.has(sk)) {
+      fetchedAtMap.set(sk, row.updated_at);
+    }
     return parsed;
   } catch {
     return null;

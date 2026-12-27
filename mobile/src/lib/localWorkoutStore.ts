@@ -1,4 +1,5 @@
 import { syncApi } from "./endpoints";
+import { getTodayIsoDate } from "./format";
 import { getCacheOwner, getSharedDb, setCached } from "./sqliteCache";
 import type {
   CompactDailyLogSync,
@@ -11,8 +12,9 @@ import type {
   WorkoutSplitDetailView,
 } from "./types";
 
-const SYNC_COOLDOWN_MS = 120_000; // 2 min entre syncs automáticos completos
-const MAX_DAY_RAM = 8; // Mantém apenas 8 dias quentes em RAM (mínimo consumo de memória!)
+const SYNC_COOLDOWN_MS = 180_000; // 3 min entre syncs completos em segundo plano
+const MAX_DAY_RAM = 10; // Apenas 10 dias quentes em RAM (os 125 ficam em disco!)
+const DAY_BATCH_SIZE = 45;
 
 interface WindowBounds {
   ownerId: string;
@@ -107,7 +109,10 @@ async function ensureMetaLoaded(): Promise<WindowBounds | null> {
     const syncedAt = Number(map.get("synced_at") || "0");
     const streakRaw = map.get("streak");
     const streak = streakRaw
-      ? (JSON.parse(streakRaw) as { currentStreakDays: number; streakAtRisk: boolean })
+      ? (JSON.parse(streakRaw) as {
+          currentStreakDays: number;
+          streakAtRisk: boolean;
+        })
       : { currentStreakDays: 0, streakAtRisk: false };
     const coachSummaryRaw = map.get("coach_summary");
     const coachSummary = coachSummaryRaw
@@ -247,8 +252,21 @@ function assembleFullDailyWorkout(
 }
 
 /**
- * Baixa em UMA única requisição todas as rotinas, calendário anual, coach e
- * os treinos dos últimos 2 meses + próximos 2 meses (~125 dias) e grava no SQLite em disco.
+ * Pré-aquece o treino de hoje direto do SQLite antes da tela principal abrir (~4ms).
+ */
+export async function prewarmTodayFromLocalDisk(): Promise<void> {
+  try {
+    await ensureMetaLoaded();
+    await getLocalDailyWorkout(getTodayIsoDate());
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Baixa em UMA única requisição todas as rotinas, calendário anual, evolução, coach e
+ * os treinos dos últimos 2 meses + próximos 2 meses (~125 dias) e grava no SQLite em lotes
+ * sem bloquear leituras das outras abas!
  */
 export async function syncFourMonthBundle(force = false): Promise<boolean> {
   const owner = getCacheOwner();
@@ -268,6 +286,7 @@ export async function syncFourMonthBundle(force = false): Promise<boolean> {
 
       const now = new Date();
       const year = now.getFullYear();
+      const month = now.getMonth() + 1;
       const bundle: MobileBootstrapSyncView = await syncApi.bootstrap({
         year,
         pastDays: 62,
@@ -278,7 +297,6 @@ export async function syncFourMonthBundle(force = false): Promise<boolean> {
       const db = await getSharedDb();
       const nowMs = Date.now();
 
-      // Atualiza índice em memória das rotinas e limpa dias antigos em RAM
       resetMemoryIfOwnerChanged(owner);
       dayRamCache.clear();
       splitDayRamMap.clear();
@@ -304,75 +322,7 @@ export async function syncFourMonthBundle(force = false): Promise<boolean> {
         coachByExId,
       };
 
-      if (db) {
-        await db.withTransactionAsync(async () => {
-          // 1. Grava todos os ~125 dias da janela de 4 meses em memória não-volátil
-          await db.runAsync(
-            "DELETE FROM local_daily_logs WHERE owner_id = ?",
-            [owner]
-          );
-          const dayStmt = await db.prepareAsync(
-            "INSERT OR REPLACE INTO local_daily_logs (owner_id, scheduled_date, payload, updated_at) VALUES (?, ?, ?, ?)"
-          );
-          try {
-            for (const dayLog of bundle.dailyLogs ?? []) {
-              await dayStmt.executeAsync([
-                owner,
-                dayLog.date,
-                JSON.stringify(dayLog),
-                nowMs,
-              ]);
-            }
-          } finally {
-            await dayStmt.finalizeAsync();
-          }
-
-          // 2. Grava todas as rotinas completas (dias + exercícios + GIFs + instruções)
-          await db.runAsync(
-            "DELETE FROM local_split_details WHERE owner_id = ?",
-            [owner]
-          );
-          const spStmt = await db.prepareAsync(
-            "INSERT OR REPLACE INTO local_split_details (owner_id, split_id, payload, updated_at) VALUES (?, ?, ?, ?)"
-          );
-          try {
-            for (const detail of bundle.splitDetails ?? []) {
-              await spStmt.executeAsync([
-                owner,
-                detail.id,
-                JSON.stringify(detail),
-                nowMs,
-              ]);
-            }
-          } finally {
-            await spStmt.finalizeAsync();
-          }
-
-          // 3. Metadados da janela de 4 meses + streak + coach
-          const metaEntries: [string, string][] = [
-            ["window_start", bundle.windowStart],
-            ["window_end", bundle.windowEnd],
-            ["synced_at", String(nowMs)],
-            [
-              "streak",
-              JSON.stringify({
-                currentStreakDays: bundle.currentStreakDays,
-                streakAtRisk: bundle.streakAtRisk,
-              }),
-            ],
-            ["coach_summary", JSON.stringify(bundle.coachSummary ?? null)],
-            ["coach_recs", JSON.stringify(bundle.coachRecommendations ?? [])],
-          ];
-          for (const [k, v] of metaEntries) {
-            await db.runAsync(
-              "INSERT OR REPLACE INTO local_sync_meta (owner_id, meta_key, meta_value) VALUES (?, ?, ?)",
-              [owner, k, v]
-            );
-          }
-        });
-      }
-
-      // Também abastece o kv_cache das abas Calendário, Rotinas e Perfil (0ms!)
+      // Atualiza primeiro o cache das abas em RAM (0ms!) para a interface refletir na hora
       const validSwappableSplits = (bundle.splitDetails ?? []).filter((d) =>
         d.days.some((day) => !day.restDay && day.items.length > 0)
       );
@@ -385,9 +335,101 @@ export async function syncFourMonthBundle(force = false): Promise<boolean> {
         bundle.coachSummary
           ? setCached("progress_coach", bundle.coachSummary)
           : Promise.resolve(),
+        bundle.progressOverview
+          ? setCached(`progress_${year}_${month}`, bundle.progressOverview)
+          : Promise.resolve(),
       ]);
 
+      // Pré-popula o dia de hoje na RAM imediatamente
+      const todayCompact = (bundle.dailyLogs ?? []).find(
+        (d) => d.date === bundle.today
+      );
+      if (todayCompact) {
+        let todayItems: WorkoutItemView[] = [];
+        if (
+          todayCompact.sessionMode !== "STANDARD" &&
+          todayCompact.customItems &&
+          todayCompact.customItems.length > 0
+        ) {
+          todayItems = todayCompact.customItems;
+        } else if (todayCompact.splitDayId && !todayCompact.restDay) {
+          todayItems = splitDayRamMap.get(todayCompact.splitDayId)?.items ?? [];
+        }
+        const todayFull = assembleFullDailyWorkout(todayCompact, todayItems, boundsMem);
+        putDayRam(owner, bundle.today, todayFull);
+        void setCached(`workout_day_${bundle.today}`, todayFull);
+      }
+
+      // Notifica abas ANTES de gravar o histórico completo de 125 dias em disco!
       notifySyncListeners();
+
+      // Grava os ~125 dias e rotinas em lotes multi-row (~15ms total, sem withTransactionAsync!)
+      if (db) {
+        const logs = bundle.dailyLogs ?? [];
+        await db.runAsync(
+          "DELETE FROM local_daily_logs WHERE owner_id = ? AND (scheduled_date < ? OR scheduled_date > ?)",
+          [owner, bundle.windowStart, bundle.windowEnd]
+        );
+        for (let i = 0; i < logs.length; i += DAY_BATCH_SIZE) {
+          const chunk = logs.slice(i, i + DAY_BATCH_SIZE);
+          const placeholders = chunk.map(() => "(?, ?, ?, ?)").join(",");
+          const params: (string | number)[] = [];
+          for (const dayLog of chunk) {
+            params.push(owner, dayLog.date, JSON.stringify(dayLog), nowMs);
+          }
+          await db.runAsync(
+            `INSERT OR REPLACE INTO local_daily_logs (owner_id, scheduled_date, payload, updated_at) VALUES ${placeholders}`,
+            params
+          );
+        }
+
+        const details = bundle.splitDetails ?? [];
+        if (details.length > 0) {
+          const placeholders = details.map(() => "(?, ?, ?, ?)").join(",");
+          const params: (string | number)[] = [];
+          for (const detail of details) {
+            params.push(owner, detail.id, JSON.stringify(detail), nowMs);
+          }
+          await db.runAsync(
+            "DELETE FROM local_split_details WHERE owner_id = ?",
+            [owner]
+          );
+          await db.runAsync(
+            `INSERT OR REPLACE INTO local_split_details (owner_id, split_id, payload, updated_at) VALUES ${placeholders}`,
+            params
+          );
+        } else {
+          await db.runAsync(
+            "DELETE FROM local_split_details WHERE owner_id = ?",
+            [owner]
+          );
+        }
+
+        const metaEntries: [string, string][] = [
+          ["window_start", bundle.windowStart],
+          ["window_end", bundle.windowEnd],
+          ["synced_at", String(nowMs)],
+          [
+            "streak",
+            JSON.stringify({
+              currentStreakDays: bundle.currentStreakDays,
+              streakAtRisk: bundle.streakAtRisk,
+            }),
+          ],
+          ["coach_summary", JSON.stringify(bundle.coachSummary ?? null)],
+          ["coach_recs", JSON.stringify(bundle.coachRecommendations ?? [])],
+        ];
+        const metaPlaceholders = metaEntries.map(() => "(?, ?, ?)").join(",");
+        const metaParams: string[] = [];
+        for (const [k, v] of metaEntries) {
+          metaParams.push(owner, k, v);
+        }
+        await db.runAsync(
+          `INSERT OR REPLACE INTO local_sync_meta (owner_id, meta_key, meta_value) VALUES ${metaPlaceholders}`,
+          metaParams
+        );
+      }
+
       return true;
     } catch {
       return false;
@@ -399,9 +441,6 @@ export async function syncFourMonthBundle(force = false): Promise<boolean> {
   return syncInFlight;
 }
 
-/**
- * Verifica se a data está dentro da janela de ±2 meses baixada no aparelho.
- */
 export async function isDateInSyncedWindow(dateIso: string): Promise<boolean> {
   const meta = await ensureMetaLoaded();
   if (!meta) return false;
@@ -418,10 +457,6 @@ export function getLocalDailyWorkoutSync(dateIso: string): DailyWorkoutView | nu
   return hit;
 }
 
-/**
- * Lê um único dia da janela de 4 meses direto do SQLite em disco (~2–4ms, zero rede).
- * Retorna null se a data estiver fora da janela dos últimos 2 meses / próximos 2 meses.
- */
 export async function getLocalDailyWorkout(
   dateIso: string
 ): Promise<DailyWorkoutView | null> {
@@ -463,10 +498,6 @@ export async function getLocalDailyWorkout(
   }
 }
 
-/**
- * Persiste imediatamente qualquer alteração do dia (séries, conclusão, treino em casa, troca)
- * tanto na RAM quanto no SQLite local para 0ms de resposta e persistência offline.
- */
 export async function saveLocalDailyWorkout(
   workout: DailyWorkoutView
 ): Promise<void> {

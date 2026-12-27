@@ -65,7 +65,8 @@ export const ExerciseGif = React.memo(function ExerciseGif({
         style={StyleSheet.absoluteFill}
         contentFit="contain"
         cachePolicy="memory-disk"
-        transition={80}
+        autoplay={size >= 120}
+        transition={size >= 120 ? 80 : 0}
         onError={() => {
           if (idx + 1 < sources.length) {
             setIdx((n) => n + 1);

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  InteractionManager,
   Modal,
   Pressable,
   RefreshControl,
@@ -170,10 +169,7 @@ export default function FriendsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      const task = InteractionManager.runAfterInteractions(() => {
-        void loadOverview(true);
-      });
-      return () => task.cancel();
+      void loadOverview(true);
     }, [loadOverview])
   );
 

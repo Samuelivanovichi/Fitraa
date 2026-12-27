@@ -91,6 +91,19 @@ public class UserProgressService {
         int selectedMonth = (requestedMonth != null) ? requestedMonth : today.getMonthValue();
 
         List<TrainingLog> userLogs = trainingLogRepository.findAllByUserIdOrderByScheduledDateAsc(authenticatedUserId);
+        List<WorkoutSetLog> allSets = workoutSetLogRepository.findAllByUserIdOrdered(authenticatedUserId);
+        return buildOverviewFromPreloaded(userLogs, allSets, null, null, today, selectedYear, selectedMonth);
+    }
+
+    public ProgressOverviewView buildOverviewFromPreloaded(
+            List<TrainingLog> userLogs,
+            List<WorkoutSetLog> allSets,
+            Map<UUID, SplitDay> preloadedSplitDaysById,
+            Map<UUID, Exercise> preloadedExercisesById,
+            LocalDate today,
+            int selectedYear,
+            int selectedMonth
+    ) {
         Map<UUID, LocalDate> dateByTrainingLogId = new HashMap<>(userLogs.size());
         Map<LocalDate, TrainingLog> logByDate = new HashMap<>(userLogs.size());
         Set<UUID> splitDayIdsForSelectedMonth = new java.util.HashSet<>();
@@ -149,8 +162,6 @@ public class UserProgressService {
             monthlyConsistency.add(new MonthlyConsistencyView(m, planned, completed, skipped, rest, adherence));
         }
 
-        List<WorkoutSetLog> allSets = workoutSetLogRepository.findAllByUserIdOrdered(authenticatedUserId);
-
         int totalSetsCompleted = allSets.size();
         int totalRepsCompleted = 0;
         int completedToEndCount = 0;
@@ -173,10 +184,15 @@ public class UserProgressService {
             setsByExerciseId.computeIfAbsent(setLog.getExerciseId(), k -> new ArrayList<>()).add(setLog);
         }
 
-        Map<UUID, SplitDay> splitDayById = splitDayIdsForSelectedMonth.isEmpty()
-                ? Map.of()
-                : splitDayRepository.findAllById(splitDayIdsForSelectedMonth).stream()
-                        .collect(Collectors.toMap(SplitDay::getId, Function.identity()));
+        Map<UUID, SplitDay> splitDayById;
+        if (preloadedSplitDaysById != null) {
+            splitDayById = preloadedSplitDaysById;
+        } else {
+            splitDayById = splitDayIdsForSelectedMonth.isEmpty()
+                    ? Map.of()
+                    : splitDayRepository.findAllById(splitDayIdsForSelectedMonth).stream()
+                            .collect(Collectors.toMap(SplitDay::getId, Function.identity()));
+        }
 
         YearMonth ym = YearMonth.of(selectedYear, selectedMonth);
         List<DailyConsistencyView> dailyConsistency = new ArrayList<>(ym.lengthOfMonth());
@@ -239,10 +255,15 @@ public class UserProgressService {
         BigDecimal overallCompletionRate = calculatePercentage(completedToEndCount, totalSetsCompleted);
 
         Set<UUID> exerciseIds = setsByExerciseId.keySet();
-        Map<UUID, Exercise> exercisesById = exerciseIds.isEmpty()
-                ? Map.of()
-                : exerciseRepository.findAllById(exerciseIds).stream()
-                        .collect(Collectors.toMap(Exercise::getId, Function.identity()));
+        Map<UUID, Exercise> exercisesById;
+        if (exerciseIds.isEmpty()) {
+            exercisesById = Map.of();
+        } else if (preloadedExercisesById != null && preloadedExercisesById.keySet().containsAll(exerciseIds)) {
+            exercisesById = preloadedExercisesById;
+        } else {
+            exercisesById = exerciseRepository.findAllById(exerciseIds).stream()
+                    .collect(Collectors.toMap(Exercise::getId, Function.identity()));
+        }
 
         List<TrackedExerciseSummaryView> trackedExercises = new ArrayList<>(setsByExerciseId.size());
         for (Map.Entry<UUID, List<WorkoutSetLog>> entry : setsByExerciseId.entrySet()) {

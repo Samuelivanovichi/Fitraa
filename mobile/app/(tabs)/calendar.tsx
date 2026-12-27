@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  InteractionManager,
   PanResponder,
   Pressable,
   RefreshControl,
@@ -147,24 +146,28 @@ export default function CalendarScreen() {
       }
 
       try {
-        const needIntel = force || !isCacheFresh("athlete_intel", 600_000);
-        const [freshCal, freshSplits, freshIntel] = await Promise.all([
+        // Nunca trava calendário/rotinas esperando o relatório de inteligência!
+        const [freshCal, freshSplits] = await Promise.all([
           calendarApi.getYear(year),
           splitsApi.list(),
-          needIntel
-            ? aiLocalApi.getIntelligence("pt-BR").catch(() => null)
-            : Promise.resolve(null),
         ]);
         setCalendar(freshCal);
         setSplits(freshSplits);
-        if (freshIntel) {
-          setIntelligence(freshIntel);
-          await setCached("athlete_intel", freshIntel);
-        }
         await Promise.all([
           setCached(calKey, freshCal),
           setCached(spKey, freshSplits),
         ]);
+
+        // Busca sugestões pontuais em paralelo e desacoplada sem bloquear a aba
+        if (force || !isCacheFresh("athlete_intel", 600_000)) {
+          void aiLocalApi
+            .getIntelligence("pt-BR")
+            .then((freshIntel) => {
+              setIntelligence(freshIntel);
+              return setCached("athlete_intel", freshIntel);
+            })
+            .catch(() => undefined);
+        }
       } catch (err) {
         if (!syncCal && !syncSp) {
           setErrorMsg(
@@ -181,10 +184,7 @@ export default function CalendarScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      const task = InteractionManager.runAfterInteractions(() => {
-        void loadData(true);
-      });
-      return () => task.cancel();
+      void loadData(true);
     }, [loadData])
   );
 

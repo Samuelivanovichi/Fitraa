@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  InteractionManager,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -61,6 +60,7 @@ import {
   isCacheFresh,
   setCached,
 } from "../../src/lib/sqliteCache";
+import { subscribeLocalSync } from "../../src/lib/localWorkoutStore";
 import { fitraaNative } from "../../src/lib/nativeBridge";
 import type {
   ActivityLevel,
@@ -98,6 +98,8 @@ export default function ProfileScreen() {
   const [friendCode, setFriendCode] = useState<string>(
     () => getCachedSync<SocialOverviewView>("social_overview")?.myFriendCode ?? ""
   );
+  const friendCodeRef = useRef(friendCode);
+  friendCodeRef.current = friendCode;
   const [loading, setLoading] = useState(() => !getCachedSync(progKey));
   const [refreshing, setRefreshing] = useState(false);
 
@@ -206,44 +208,62 @@ export default function ProfileScreen() {
       }
 
       try {
-        const needCoach = force || !isCacheFresh("progress_coach", 300_000);
-        const needSocial = force || !friendCode;
-        const [freshProg, freshCoach, freshSocial] = await Promise.all([
-          progressApi.getOverview({ year: selYear, month: selMonth }),
-          needCoach
-            ? progressApi.getCoach("pt-BR").catch(() => null)
-            : Promise.resolve(null),
-          needSocial
-            ? socialApi.getOverview().catch(() => null)
-            : Promise.resolve(null),
-          force ? refreshProfile() : Promise.resolve(null),
-        ]);
+        // Carrega primeiro apenas o progresso principal para liberar a tela imediatamente
+        const freshProg = await progressApi.getOverview({
+          year: selYear,
+          month: selMonth,
+        });
         setProgress(freshProg);
-        if (freshCoach) {
-          setCoach(freshCoach);
-          await setCached("progress_coach", freshCoach);
-        }
-        if (freshSocial) {
-          setFriendCode(freshSocial.myFriendCode);
-          await setCached("social_overview", freshSocial);
-        }
         await setCached(progKey, freshProg);
+
+        // Coach e código de amizade rodam desacoplados sem travar a abertura do Perfil
+        if (force || !isCacheFresh("progress_coach", 300_000)) {
+          void progressApi
+            .getCoach("pt-BR")
+            .then((freshCoach) => {
+              setCoach(freshCoach);
+              return setCached("progress_coach", freshCoach);
+            })
+            .catch(() => undefined);
+        }
+        if (force || !friendCodeRef.current) {
+          void socialApi
+            .getOverview()
+            .then((freshSocial) => {
+              setFriendCode(freshSocial.myFriendCode);
+              return setCached("social_overview", freshSocial);
+            })
+            .catch(() => undefined);
+        }
+        if (force) {
+          void refreshProfile();
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [progKey, selYear, selMonth, friendCode, refreshProfile]
+    [progKey, selYear, selMonth, refreshProfile]
   );
 
   useFocusEffect(
     useCallback(() => {
-      const task = InteractionManager.runAfterInteractions(() => {
-        void loadData(true);
-      });
-      return () => task.cancel();
+      void loadData(true);
     }, [loadData])
   );
+
+  // Recebe os dados de evolução e coach assim que o sync único em lote finalizar
+  useEffect(() => {
+    return subscribeLocalSync(() => {
+      const p = getCachedSync<ProgressOverviewResponse>(progKey);
+      const c = getCachedSync<SystemicCoachOverview>("progress_coach");
+      if (p) {
+        setProgress(p);
+        setLoading(false);
+      }
+      if (c) setCoach(c);
+    });
+  }, [progKey]);
 
   const bmi = useMemo(
     () =>

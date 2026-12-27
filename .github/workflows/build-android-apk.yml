@@ -49,7 +49,8 @@ jobs:
         working-directory: mobile/android
         env:
           ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a,armeabi-v7a
-        run: ./gradlew assembleRelease --no-daemon
+        run: |
+          ./gradlew assembleRelease --no-daemon --stacktrace || (echo "Retrying Gradle build after transient failure..." && sleep 10 && ./gradlew assembleRelease --no-daemon --stacktrace)
 
       - name: Prepare APK and print signing SHA-1
         id: meta

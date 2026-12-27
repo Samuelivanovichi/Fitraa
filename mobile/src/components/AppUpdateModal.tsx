@@ -162,16 +162,24 @@ export function AppUpdateModal({
           <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "800" }}>
             {activeUpdate.releaseTitle}
           </Text>
-          <Text
-            style={{
-              color: colors.inkSecondary,
-              fontSize: 13,
-              lineHeight: 19,
-              marginTop: 4,
-            }}
-          >
-            {activeUpdate.releaseNotes}
-          </Text>
+          <View style={{ gap: 5, marginTop: 6 }}>
+            {activeUpdate.releaseNotes
+              .split("\n")
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .map((line, idx) => (
+                <Text
+                  key={idx}
+                  style={{
+                    color: colors.inkSecondary,
+                    fontSize: 13,
+                    lineHeight: 19,
+                  }}
+                >
+                  {line}
+                </Text>
+              ))}
+          </View>
         </View>
 
         {needsPermission ? (

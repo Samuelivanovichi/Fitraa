@@ -17,7 +17,7 @@ export interface AppUpdateInfo {
 }
 
 export function getInstalledAppVersion(): string {
-  return (Constants.expoConfig?.version || "3.1.2").trim();
+  return (Constants.expoConfig?.version || "3.1.3").trim();
 }
 
 export function compareSemver(a: string, b: string): number {
@@ -40,16 +40,22 @@ export function compareSemver(a: string, b: string): number {
 }
 
 function sanitizeReleaseNotes(raw: string | undefined, version: string): string {
-  const cleaned = (raw || "")
-    .replace(/\(?\s*app\s*100%\s*nativo\s*android\s*\)?\.?/gi, "")
-    .replace(/atualiza[cç][aã]o\s+autom[aá]tica\s+fitraa\s+[\d.]+/gi, "")
-    .replace(/\s{2,}/g, " ")
-    .replace(/^\s*[-–·.,]+\s*/g, "")
-    .trim();
-  if (!cleaned || cleaned.length < 6) {
-    return `Melhorias de desempenho e correções gerais na versão ${version}.`;
+  const lines = (raw || "")
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/\(?\s*app\s*100%\s*nativo\s*android\s*\)?\.?/gi, "")
+        .replace(/atualiza[cç][aã]o\s+autom[aá]tica\s+fitraa\s+[\d.]+/gi, "")
+        .replace(/[ \t]{2,}/g, " ")
+        .trim()
+    )
+    .filter((line) => line.length > 0);
+
+  if (lines.length === 0) {
+    return `- Melhoria geral: desempenho e estabilidade na versão ${version}.`;
   }
-  return cleaned;
+  return lines.join("\n");
 }
 
 interface GitHubReleaseResponse {

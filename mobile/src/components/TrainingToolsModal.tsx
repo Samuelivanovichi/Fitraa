@@ -16,7 +16,7 @@ interface TrainingToolsModalProps {
 }
 
 export function TrainingToolsModal({ visible, onClose }: TrainingToolsModalProps) {
-  const { colors, barbellWeightKg, soundEnabled, hapticsEnabled } = useTheme();
+  const { colors, barbellWeightKg, soundEnabled, soundProfile, hapticsEnabled } = useTheme();
   const [tool, setTool] = useState<"PLATES" | "1RM" | "TIMER">("PLATES");
 
   // Plate calculator (capped at world-record safety limit 550 kg)
@@ -42,7 +42,7 @@ export function TrainingToolsModal({ visible, onClose }: TrainingToolsModalProps
         if (prev <= 1) {
           setFreeRunning(false);
           if (hapticsEnabled) fitraaNative.vibrate("rest_end");
-          fitraaNative.playCue("rest_end", soundEnabled);
+          fitraaNative.playCue("rest_end", soundEnabled, soundProfile);
           return 0;
         }
         return prev - 1;
@@ -51,7 +51,7 @@ export function TrainingToolsModal({ visible, onClose }: TrainingToolsModalProps
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [freeRunning, hapticsEnabled, soundEnabled]);
+  }, [freeRunning, hapticsEnabled, soundEnabled, soundProfile]);
 
   const plates = useMemo(() => {
     const num = Number(totalKg.replace(",", "."));

@@ -67,7 +67,10 @@ jobs:
           APP_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           TAG="v${APP_VERSION}"
-          NOTES="Fitraa ${APP_VERSION}: corrigido travamento de rolagem nos detalhes do exercício e em todos os modais no Android, ajuste de área segura para a barra de navegação, registro rápido visível ao abrir, leitor de QR Code sem envios duplicados, correções de cache e ortografia."
+          # Padrão fixo de notas de atualização: lista curta, direta e humanizada
+          NOTES=$(printf '%s\n' \
+            "- Bug corrigido: cada um dos 8 sons de alarme agora toca com timbre próprio e distinto;" \
+            "- Melhoria: notas de atualização padronizadas em lista curta e direta.")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" FITRAA.apk --clobber
           else

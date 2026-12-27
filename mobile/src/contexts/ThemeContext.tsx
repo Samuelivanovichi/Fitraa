@@ -9,6 +9,7 @@ import React, {
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { buildThemePalette, type ThemePalette } from "../lib/format";
 import { profileApi } from "../lib/endpoints";
+import { fitraaNative } from "../lib/nativeBridge";
 import type {
   AccentColor,
   SoundProfile,
@@ -92,7 +93,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         if (a) setAccentState(a as AccentColor);
         if (p) setPresetState(p as ThemePreset);
         if (s !== null) setSoundState(s === "true");
-        if (sp) setSoundProfileState(sp as SoundProfile);
+        if (sp) {
+          setSoundProfileState(sp as SoundProfile);
+          fitraaNative.setSoundProfile(sp as SoundProfile);
+        }
         if (h !== null) setHapticsState(h === "true");
         if (ka !== null) setKeepAwakeState(ka === "true");
         if (b === "10" || b === "15" || b === "20")
@@ -122,7 +126,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       void AsyncStorage.setItem(KEY_PRESET, user.themePreset);
     }
     if (typeof user.soundEnabled === "boolean") setSoundState(user.soundEnabled);
-    if (user.soundProfile) setSoundProfileState(user.soundProfile);
+    if (user.soundProfile) {
+      setSoundProfileState(user.soundProfile);
+      fitraaNative.setSoundProfile(user.soundProfile);
+    }
   }, [
     user?.id,
     user?.themeMode,
@@ -183,6 +190,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const setSoundProfile = useCallback(
     (next: SoundProfile) => {
       setSoundProfileState(next);
+      fitraaNative.setSoundProfile(next);
       void AsyncStorage.setItem(KEY_SOUND_PROFILE, next);
       if (user) {
         setUser((prev) => (prev ? { ...prev, soundProfile: next } : prev));

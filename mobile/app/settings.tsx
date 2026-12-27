@@ -561,7 +561,7 @@ export default function SettingsScreen() {
                   key={sp.key}
                   onPress={() => {
                     setSoundProfile(sp.key);
-                    fitraaNative.playCue("rest_end", true);
+                    fitraaNative.playCue("rest_end", true, sp.key);
                   }}
                   style={[
                     styles.chip,

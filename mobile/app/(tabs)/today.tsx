@@ -355,7 +355,7 @@ export default function TodayScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ date?: string }>();
   const { user } = useAuth();
-  const { colors, hapticsEnabled, soundEnabled, weightUnit } = useTheme();
+  const { colors, hapticsEnabled, soundEnabled, soundProfile, weightUnit } = useTheme();
   const unitLabel = weightUnit === "LB" ? "lb" : "kg";
 
   const todayIso = useMemo(() => getTodayIsoDate(), []);
@@ -896,7 +896,7 @@ export default function TodayScreen() {
       await invalidateCachePrefix("social_");
       void syncFourMonthBundle(true);
       if (hapticsEnabled) fitraaNative.vibrate("workout_done");
-      fitraaNative.playCue("workout_done", soundEnabled);
+      fitraaNative.playCue("workout_done", soundEnabled, soundProfile);
       setCelebrationOpen(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao concluir treino.");

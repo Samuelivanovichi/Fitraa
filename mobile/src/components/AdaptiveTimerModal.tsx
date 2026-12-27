@@ -101,6 +101,7 @@ export function AdaptiveTimerModal({
   const {
     colors,
     soundEnabled,
+    soundProfile,
     hapticsEnabled,
     keepScreenAwake,
     prepareSeconds,
@@ -226,7 +227,7 @@ export function AdaptiveTimerModal({
     (events: TimerEvent[]) => {
       for (const ev of events) {
         if (ev.type === "COUNTDOWN_TICK") {
-          if (!muted) fitraaNative.playCue("countdown", true);
+          if (!muted) fitraaNative.playCue("countdown", true, soundProfile);
           if (hapticsEnabled) fitraaNative.vibrate("tick");
         } else if (
           ev.type === "WORK_STARTED" ||
@@ -239,12 +240,13 @@ export function AdaptiveTimerModal({
               ev.type === "WORK_STARTED" || ev.type === "REST_ENDED"
                 ? "rest_end"
                 : "prompt",
-              true
+              true,
+              soundProfile
             );
           }
           if (hapticsEnabled) fitraaNative.vibrate("rest_end");
         } else if (ev.type === "EXERCISE_COMPLETED") {
-          if (!muted) fitraaNative.playCue("workout_done", true);
+          if (!muted) fitraaNative.playCue("workout_done", true, soundProfile);
           if (hapticsEnabled) fitraaNative.vibrate("workout_done");
         } else if (ev.type === "SET_COMPLETED") {
           if (hapticsEnabled) fitraaNative.vibrate("rest_end");
@@ -264,7 +266,7 @@ export function AdaptiveTimerModal({
         }
       }
     },
-    [muted, hapticsEnabled, item?.repsTarget, history?.lastReps]
+    [muted, hapticsEnabled, soundProfile, item?.repsTarget, history?.lastReps]
   );
 
   // 200ms high-precision ticker

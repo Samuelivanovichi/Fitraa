@@ -1,9 +1,13 @@
 import { NativeModules, Platform } from "react-native";
 import * as Haptics from "expo-haptics";
+import type { SoundProfile } from "./types";
 
 interface FitraaNativeInterface {
   vibratePattern(kind: "tick" | "rest_end" | "workout_done" | "tap"): void;
-  playGymCue(kind: "countdown" | "rest_end" | "workout_done" | "prompt"): void;
+  playGymCue(
+    kind: "countdown" | "rest_end" | "workout_done" | "prompt",
+    profile?: SoundProfile
+  ): void;
   saveImageToGallery(localFileUri: string, filename: string): Promise<string>;
   canInstallPackages(): Promise<boolean>;
   installApk(localFileUri: string): Promise<"STARTED" | "NEEDS_PERMISSION">;
@@ -15,8 +19,13 @@ interface FitraaNativeInterface {
 }
 
 const nativeMod = NativeModules.FitraaNative as FitraaNativeInterface | undefined;
+let currentSoundProfile: SoundProfile = "TACTICAL_BEEP";
 
 export const fitraaNative = {
+  setSoundProfile(profile: SoundProfile) {
+    currentSoundProfile = profile;
+  },
+
   vibrate(kind: "tick" | "rest_end" | "workout_done" | "tap" = "tap") {
     if (Platform.OS === "android" && nativeMod?.vibratePattern) {
       try {
@@ -39,12 +48,13 @@ export const fitraaNative = {
 
   playCue(
     kind: "countdown" | "rest_end" | "workout_done" | "prompt",
-    enabled = true
+    enabled = true,
+    profile?: SoundProfile
   ) {
     if (!enabled) return;
     if (Platform.OS === "android" && nativeMod?.playGymCue) {
       try {
-        nativeMod.playGymCue(kind);
+        nativeMod.playGymCue(kind, profile ?? currentSoundProfile);
       } catch {
         /* ignore audio error */
       }

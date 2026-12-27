@@ -39,6 +39,8 @@ public class User {
     private ActivityLevel activityLevel;
     private List<String> injuriesLimitations;
     private List<String> priorityMuscleGroups;
+    private List<String> missingGymEquipment = List.of();
+    private List<String> homeEquipment = List.of();
     private SplitType preferredSplitType;
     private Instant lgpdConsentAcceptedAt;
     private String lgpdConsentVersion;
@@ -775,6 +777,25 @@ public class User {
         this.friendCode = (friendCode != null && !friendCode.isBlank()) ? friendCode.trim().toUpperCase() : null;
     }
 
+    public void restoreEquipmentConfiguration(List<String> missingGymEquipment, List<String> homeEquipment) {
+        this.missingGymEquipment = sanitizeStringList(missingGymEquipment);
+        this.homeEquipment = sanitizeStringList(homeEquipment);
+    }
+
+    public void updateEquipmentConfiguration(
+            List<String> missingGymEquipment,
+            List<String> homeEquipment,
+            Instant now
+    ) {
+        if (missingGymEquipment != null) {
+            this.missingGymEquipment = sanitizeStringList(missingGymEquipment);
+        }
+        if (homeEquipment != null) {
+            this.homeEquipment = sanitizeStringList(homeEquipment);
+        }
+        this.updatedAt = Objects.requireNonNull(now, "now must not be null");
+    }
+
     public String getFriendCode() {
         return friendCode;
     }
@@ -935,6 +956,14 @@ public class User {
 
     public List<String> getPriorityMuscleGroups() {
         return priorityMuscleGroups;
+    }
+
+    public List<String> getMissingGymEquipment() {
+        return missingGymEquipment;
+    }
+
+    public List<String> getHomeEquipment() {
+        return homeEquipment;
     }
 
     public SplitType getPreferredSplitType() {

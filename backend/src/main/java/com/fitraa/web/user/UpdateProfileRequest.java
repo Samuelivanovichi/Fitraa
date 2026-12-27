@@ -95,11 +95,17 @@ public record UpdateProfileRequest(
 
         ActivityLevel activityLevel,
 
-        @Size(max = 20, message = "Máximo de 20 limitações/lesões permitidas.")
+        @Size(max = 30, message = "Máximo de 30 limitações/lesões permitidas.")
         List<@Size(max = 60) String> injuriesLimitations,
 
         @Size(max = 10, message = "Máximo de 10 grupos musculares prioritários permitidos.")
         List<@Size(max = 60) String> priorityMuscleGroups,
+
+        @Size(max = 60, message = "Máximo de 60 aparelhos ausentes permitidos.")
+        List<@Size(max = 60) String> missingGymEquipment,
+
+        @Size(max = 60, message = "Máximo de 60 equipamentos de casa permitidos.")
+        List<@Size(max = 60) String> homeEquipment,
 
         SplitType preferredSplitType
 ) {

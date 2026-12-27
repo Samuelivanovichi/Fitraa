@@ -113,10 +113,28 @@ public final class HomeCalisthenicsEngine {
             AppLanguage language,
             Collection<String> injuries
     ) {
+        return buildHomeSwap(originalDayName, gymItems, exercisesById, fullCatalog, language, injuries, List.of());
+    }
+
+    public static HomeSwapPreview buildHomeSwap(
+            String originalDayName,
+            List<WorkoutItem> gymItems,
+            Map<UUID, Exercise> exercisesById,
+            List<Exercise> fullCatalog,
+            AppLanguage language,
+            Collection<String> injuries,
+            Collection<String> homeEquipment
+    ) {
         AppLanguage lang = language != null ? language : AppLanguage.PT_BR;
         Set<InjuryGuardrailEngine.InjuryArea> injuryAreas = InjuryGuardrailEngine.parseFlags(injuries);
+        Set<String> normalizedHomeGear = EquipmentCatalog.normalizeSet(homeEquipment);
+        boolean hasCustomHomeGear = !normalizedHomeGear.isEmpty();
+
         List<Exercise> rawHomePool = fullCatalog.stream()
-                .filter(HomeCalisthenicsEngine::isZeroEquipmentHomeExercise)
+                .filter(e -> hasCustomHomeGear
+                        ? EquipmentCatalog.isAllowedAtHome(e, normalizedHomeGear)
+                        : isZeroEquipmentHomeExercise(e))
+                .filter(e -> !normalize(e.getNameEn()).contains("stretch") && !normalize(e.getNameEn()).contains("circles"))
                 .sorted(Comparator.comparing(Exercise::getExternalId))
                 .toList();
         List<Exercise> safeHomePool = injuryAreas.isEmpty()
@@ -143,12 +161,65 @@ public final class HomeCalisthenicsEngine {
                 .toList();
 
         int orderIdx = 0;
+
+        // If user has active injuries, prepend a home-compatible physiotherapy warm-up / mobility drill
+        if (!injuryAreas.isEmpty()) {
+            boolean dayHasLower = ordered.stream().map(i -> exercisesById.get(i.getExerciseId()))
+                    .filter(e -> e != null)
+                    .anyMatch(e -> "upper legs".equalsIgnoreCase(e.getBodyPart()) || "lower legs".equalsIgnoreCase(e.getBodyPart()));
+            boolean dayHasUpper = ordered.stream().map(i -> exercisesById.get(i.getExerciseId()))
+                    .filter(e -> e != null)
+                    .anyMatch(e -> "chest".equalsIgnoreCase(e.getBodyPart()) || "back".equalsIgnoreCase(e.getBodyPart())
+                            || "shoulders".equalsIgnoreCase(e.getBodyPart()) || "upper arms".equalsIgnoreCase(e.getBodyPart()));
+            Exercise rehabOpener = findHomeRehabOpener(fullCatalog, normalizedHomeGear, injuryAreas, dayHasLower, dayHasUpper);
+            if (rehabOpener != null) {
+                usedHomeIds.add(rehabOpener.getId());
+                String rehabName = pickName(rehabOpener, lang);
+                String rehabReason = switch (lang) {
+                    case EN -> "Physiotherapy mobility & joint prep adapted for home based on your active injury profile.";
+                    case ES -> "Movilidad fisioterapéutica y preparación articular en casa según tus lesiones activas.";
+                    case PT_BR -> "Aquecimento fisioterapêutico e mobilidade em casa baseado na sua ficha de lesões (dor ≤ 3/10).";
+                };
+                boolean isHold = normalize(rehabOpener.getNameEn()).contains("stretch") || normalize(rehabOpener.getNameEn()).contains("plank");
+                previews.add(new SwappedExercisePreview(
+                        rehabOpener.getId(),
+                        tr(lang, "Aquecimento Fisioterapêutico", "Physiotherapy Warm-Up", "Calentamiento Fisioterapéutico"),
+                        rehabOpener.getId(),
+                        rehabName,
+                        rehabOpener.getTargetMuscle(),
+                        2,
+                        isHold ? "30s" : "12-15",
+                        30,
+                        isHold ? "ISOMETRIA" : "3-1-2-0",
+                        rehabReason
+                ));
+                specs.add(new CustomWorkoutItemSpec(
+                        UUID.randomUUID(),
+                        rehabOpener.getId(),
+                        orderIdx++,
+                        SetMode.STANDARD,
+                        isHold ? TrainingTechnique.STRAIGHT_SETS : TrainingTechnique.TEMPO_TRAINING,
+                        isHold ? null : "3-1-2-0",
+                        null,
+                        2,
+                        isHold ? "30s" : "12-15",
+                        35,
+                        30,
+                        null,
+                        null,
+                        null,
+                        rehabReason,
+                        null
+                ));
+            }
+        }
+
         for (WorkoutItem item : ordered) {
             Exercise orig = exercisesById.get(item.getExerciseId());
             if (orig == null) {
                 continue;
             }
-            Exercise replacement = findBestCalisthenicsMatch(orig, homePool, usedHomeIds);
+            Exercise replacement = findBestHomeMatch(orig, homePool, usedHomeIds, normalizedHomeGear, injuryAreas);
             if (replacement == null) {
                 continue;
             }
@@ -157,18 +228,27 @@ public final class HomeCalisthenicsEngine {
             String origName = pickName(orig, lang);
             String homeName = pickName(replacement, lang);
             boolean isIsometric = isIsometricHold(replacement);
-            String repsTarget = isIsometric ? "35-45s" : calibrateHomeReps(item.getRepsTarget());
-            String cadence = isIsometric ? "ISOMETRIA" : "3-1-1-0";
-            int restSeconds = Math.min(90, Math.max(45, item.getRestSeconds() - 15));
+            boolean usesHomeWeight = !"body weight".equalsIgnoreCase(replacement.getEquipment());
+            String repsTarget = isIsometric ? "35-45s" : (usesHomeWeight ? item.getRepsTarget() : calibrateHomeReps(item.getRepsTarget()));
+            String cadence = isIsometric ? "ISOMETRIA" : (usesHomeWeight ? "2-1-1-0" : "3-1-1-0");
+            int restSeconds = usesHomeWeight
+                    ? Math.min(120, Math.max(60, item.getRestSeconds()))
+                    : Math.min(90, Math.max(45, item.getRestSeconds() - 15));
             int setsCount = Math.max(2, Math.min(5, item.getSetsCount()));
 
-            String reason = switch (lang) {
-                case EN -> "Bodyweight equivalent of " + origName + " targeting " + replacement.getTargetMuscle()
-                        + " with controlled 3-1-1-0 tempo.";
-                case ES -> "Equivalente calisténico de " + origName + " enfocando el mismo patrón motor con cadencia controlada 3-1-1-0.";
-                case PT_BR -> "Equivalente calistênico de " + origName
-                        + ", preservando o padrão de movimento e o estímulo muscular com cadência controlada 3-1-1-0.";
-            };
+            String reason = usesHomeWeight
+                    ? switch (lang) {
+                        case EN -> "Home equivalent of " + origName + " using your configured home gear (" + replacement.getEquipment() + ").";
+                        case ES -> "Equivalente en casa de " + origName + " usando tu equipo configurado (" + replacement.getEquipment() + ").";
+                        case PT_BR -> "Equivalente em casa de " + origName + " aproveitando seus equipamentos cadastrados em Configurar Casa.";
+                    }
+                    : switch (lang) {
+                        case EN -> "Bodyweight equivalent of " + origName + " targeting " + replacement.getTargetMuscle()
+                                + " with controlled 3-1-1-0 tempo.";
+                        case ES -> "Equivalente calisténico de " + origName + " enfocando el mismo patrón motor con cadencia controlada 3-1-1-0.";
+                        case PT_BR -> "Equivalente calistênico de " + origName
+                                + ", preservando o padrão de movimento e o estímulo muscular com cadência controlada 3-1-1-0.";
+                    };
 
             previews.add(new SwappedExercisePreview(
                     orig.getId(),
@@ -188,7 +268,7 @@ public final class HomeCalisthenicsEngine {
                     replacement.getId(),
                     orderIdx++,
                     SetMode.STANDARD,
-                    TrainingTechnique.TEMPO_TRAINING,
+                    usesHomeWeight ? TrainingTechnique.STRAIGHT_SETS : TrainingTechnique.TEMPO_TRAINING,
                     cadence,
                     null,
                     setsCount,
@@ -209,24 +289,58 @@ public final class HomeCalisthenicsEngine {
             case ES -> "Entreno en Casa — " + dayLabel;
             case PT_BR -> "Treino em Casa — " + dayLabel;
         };
+        String gearSummary = EquipmentCatalog.describeHomeGearSummary(normalizedHomeGear, lang);
         String whyItExists = switch (lang) {
             case EN -> "Built for holidays, closed gyms, travel, or busy days so you never lose consistency or your training streak.";
             case ES -> "Creado para festivos, gimnasios cerrados o viajes: mantienes el estímulo muscular y tu racha activa sin perder el ritmo.";
-            case PT_BR -> "Criado para dias de academia fechada, feriados, viagens ou imprevistos — você mantém o estímulo muscular, protege sua evolução e mantém sua sequência de dias ativa usando apenas o peso do próprio corpo.";
+            case PT_BR -> "Criado para dias de academia fechada, feriados, viagens ou imprevistos — você mantém o estímulo muscular, protege sua evolução e mantém sua sequência de dias ativa usando: " + gearSummary + ".";
         };
-        String howItWorks = switch (lang) {
-            case EN -> "Each gym exercise is swapped for a biomechanically similar bodyweight exercise requiring zero gym equipment and controlled tempo (3-1-1-0). Your regular gym routine stays untouched.";
-            case ES -> "Cada ejercicio de gimnasio se sustituye por su equivalente casero solo con peso corporal y cadencia controlada (3-1-1-0). Tu rutina habitual no se altera.";
-            case PT_BR -> "Cada exercício da sua ficha de academia é trocado hoje por um exercício caseiro usando apenas o peso do próprio corpo (sem máquinas, barras, halteres ou barra fixa), com cadência controlada (3-1-1-0). Sua rotina principal continua intacta!";
-        };
+        String howItWorks = hasCustomHomeGear
+                ? switch (lang) {
+                    case EN -> "Each gym exercise is matched to your configured home gear (" + gearSummary + ") plus bodyweight. Your regular gym routine stays untouched.";
+                    case ES -> "Cada ejercicio se adapta usando tu equipamiento de casa (" + gearSummary + ") y peso corporal. Tu rutina principal queda intacta.";
+                    case PT_BR -> "Cada exercício da sua ficha foi adaptado aproveitando seus equipamentos de Configurar Casa (" + gearSummary + ") e peso corporal. Sua rotina principal continua intacta!";
+                }
+                : switch (lang) {
+                    case EN -> "Each gym exercise is swapped for a biomechanically similar bodyweight exercise requiring zero gym equipment and controlled tempo (3-1-1-0). Your regular gym routine stays untouched.";
+                    case ES -> "Cada ejercicio de gimnasio se sustituye por su equivalente casero solo con peso corporal y cadencia controlada (3-1-1-0). Tu rutina habitual no se altera.";
+                    case PT_BR -> "Cada exercício da sua ficha de academia é trocado hoje por um exercício caseiro usando apenas o peso do próprio corpo (adicione elásticos, halteres ou barra em Configurações → Configurar Casa para liberar mais exercícios). Sua rotina principal continua intacta!";
+                };
 
         return new HomeSwapPreview(title, whyItExists, howItWorks, previews, specs);
     }
 
-    private static Exercise findBestCalisthenicsMatch(
+    private static Exercise findHomeRehabOpener(
+            List<Exercise> fullCatalog,
+            Set<String> normalizedHomeGear,
+            Set<InjuryGuardrailEngine.InjuryArea> injuryAreas,
+            boolean isLowerDay,
+            boolean isUpperDay
+    ) {
+        Exercise best = null;
+        int bestScore = 0;
+        for (Exercise ex : fullCatalog) {
+            if (!EquipmentCatalog.isAllowedAtHome(ex, normalizedHomeGear)) {
+                continue;
+            }
+            if (InjuryGuardrailEngine.isContraindicated(ex, ExerciseBiomechanicsClassifier.classify(ex), injuryAreas, false)) {
+                continue;
+            }
+            int score = InjuryRehabCatalog.scoreRehabWarmupMatch(ex, injuryAreas, isLowerDay, isUpperDay);
+            if (score > bestScore) {
+                bestScore = score;
+                best = ex;
+            }
+        }
+        return best;
+    }
+
+    private static Exercise findBestHomeMatch(
             Exercise orig,
             List<Exercise> homePool,
-            Set<UUID> usedHomeIds
+            Set<UUID> usedHomeIds,
+            Set<String> normalizedHomeGear,
+            Set<InjuryGuardrailEngine.InjuryArea> injuryAreas
     ) {
         BiomechanicsProfile origBio = ExerciseBiomechanicsClassifier.classify(orig);
         MovementPattern origPattern = origBio.movementPattern();
@@ -234,8 +348,13 @@ public final class HomeCalisthenicsEngine {
         String origBody = normalize(orig.getBodyPart());
         String origNameLower = normalize(orig.getNameEn());
 
-        // If the original exercise is ALREADY a clean zero-equipment bodyweight exercise and unused, keep it!
-        if (isZeroEquipmentHomeExercise(orig) && !usedHomeIds.contains(orig.getId())) {
+        // If the original exercise is ALREADY allowed with the user's home gear and unused, keep it!
+        boolean origAllowedAtHome = normalizedHomeGear.isEmpty()
+                ? isZeroEquipmentHomeExercise(orig)
+                : EquipmentCatalog.isAllowedAtHome(orig, normalizedHomeGear);
+        boolean origSafe = injuryAreas.isEmpty()
+                || !InjuryGuardrailEngine.isContraindicated(orig, origBio, injuryAreas, false);
+        if (origAllowedAtHome && origSafe && !usedHomeIds.contains(orig.getId())) {
             return orig;
         }
 
@@ -247,6 +366,12 @@ public final class HomeCalisthenicsEngine {
                 continue;
             }
             int score = scoreCandidate(origPattern, origTarget, origBody, origNameLower, candidate);
+            if (!normalizedHomeGear.isEmpty()) {
+                score += EquipmentCatalog.homeEquipmentUtilizationBonus(candidate, normalizedHomeGear);
+            }
+            if (!injuryAreas.isEmpty()) {
+                score += InjuryGuardrailEngine.jointFriendlyBonus(candidate, ExerciseBiomechanicsClassifier.classify(candidate), injuryAreas);
+            }
             if (score > bestScore) {
                 bestScore = score;
                 best = candidate;
@@ -258,6 +383,12 @@ public final class HomeCalisthenicsEngine {
             best = homePool.get(0);
         }
         return best;
+    }
+
+    private static String tr(AppLanguage lang, String pt, String en, String es) {
+        if (lang == AppLanguage.EN) return en;
+        if (lang == AppLanguage.ES) return es;
+        return pt;
     }
 
     private static int scoreCandidate(

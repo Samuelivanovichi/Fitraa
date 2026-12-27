@@ -23,6 +23,7 @@ import {
   ChevronRight,
   ClipboardList,
   Flame,
+  HeartPulse,
   Home,
   Play,
   Plus,
@@ -30,6 +31,7 @@ import {
   Settings,
   Share2,
   SkipForward,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Trophy,
@@ -39,10 +41,13 @@ import { useTheme } from "../../src/contexts/ThemeContext";
 import { FitraaMark } from "../../src/components/FitraaMark";
 import { ExerciseGif } from "../../src/components/ExerciseGif";
 import { AppSheetModal, ConfirmDialog } from "../../src/components/AppModal";
+import { AiCoachModal } from "../../src/components/AiCoachModal";
+import { TactilePressable } from "../../src/components/MobilePrimitives";
 import { WorkoutShareCardModal } from "../../src/components/WorkoutShareCardModal";
 import { AdaptiveTimerModal } from "../../src/components/AdaptiveTimerModal";
 import { TrainingToolsModal } from "../../src/components/TrainingToolsModal";
 import { splitsApi, workoutsApi } from "../../src/lib/endpoints";
+import { summarizeHomeGearShort } from "../../src/lib/clinicalCatalogs";
 import {
   decodeCadence,
   formatBodyPart,
@@ -57,6 +62,7 @@ import {
   MAX_BARBELL_TOTAL_KG,
   pluralize,
   shiftIsoDate,
+  type ThemePalette,
 } from "../../src/lib/format";
 import {
   getCached,
@@ -84,6 +90,222 @@ import type {
 } from "../../src/lib/types";
 
 const SPLITS_DETAILS_CACHE_KEY = "splits_details_all";
+
+interface WorkoutExerciseCardProps {
+  item: WorkoutItemView;
+  loggedCount: number;
+  displayWeight: number | null | undefined;
+  unitLabel: string;
+  canStart: boolean;
+  colors: ThemePalette;
+  onOpenDetail: (item: WorkoutItemView) => void;
+  onStartTimer: (item: WorkoutItemView) => void;
+}
+
+const WorkoutExerciseCard = React.memo(function WorkoutExerciseCard({
+  item,
+  loggedCount,
+  displayWeight,
+  unitLabel,
+  canStart,
+  colors,
+  onOpenDetail,
+  onStartTimer,
+}: WorkoutExerciseCardProps) {
+  const done = loggedCount >= item.setsCount;
+  const ex = item.exercise;
+  const isPhysioWarmup = item.notes
+    ?.toLowerCase()
+    .startsWith("aquecimento fisioterap");
+  const isRampWarmup =
+    !isPhysioWarmup && item.notes?.toLowerCase().startsWith("aquecimento");
+
+  return (
+    <View
+      style={[
+        styles.exCard,
+        {
+          backgroundColor: colors.card,
+          borderColor: isPhysioWarmup ? `${colors.success}55` : colors.border,
+          borderLeftWidth: done || isPhysioWarmup ? 3.5 : 1,
+          borderLeftColor: done
+            ? colors.success
+            : isPhysioWarmup
+              ? colors.success
+              : colors.border,
+        },
+      ]}
+    >
+      <Pressable onPress={() => onOpenDetail(item)} style={styles.exLeftPress}>
+        <ExerciseGif
+          externalId={ex?.externalId}
+          mediaUrl={ex?.mediaUrl}
+          size={62}
+        />
+
+        <View style={{ flex: 1, gap: 3 }}>
+          {isPhysioWarmup ? (
+            <View
+              style={[
+                styles.physioTag,
+                { backgroundColor: `${colors.success}20` },
+              ]}
+            >
+              <HeartPulse size={10} color={colors.success} />
+              <Text
+                style={{
+                  color: colors.success,
+                  fontSize: 9.5,
+                  fontWeight: "900",
+                }}
+              >
+                FISIOTERAPIA · MOBILIDADE
+              </Text>
+            </View>
+          ) : isRampWarmup ? (
+            <View
+              style={[
+                styles.physioTag,
+                { backgroundColor: colors.accentSoft },
+              ]}
+            >
+              <Sparkles size={10} color={colors.accent} />
+              <Text
+                style={{
+                  color: colors.accent,
+                  fontSize: 9.5,
+                  fontWeight: "900",
+                }}
+              >
+                AQUECIMENTO
+              </Text>
+            </View>
+          ) : null}
+
+          <Text
+            style={{ color: colors.ink, fontSize: 14.5, fontWeight: "800" }}
+            numberOfLines={1}
+          >
+            {ex?.namePt || "Exercício"}
+          </Text>
+          <Text
+            style={{ color: colors.inkMuted, fontSize: 12 }}
+            numberOfLines={1}
+          >
+            {formatBodyPart(ex?.bodyPart)} · {formatTargetMuscle(ex?.targetMuscle)}
+          </Text>
+          <Text style={{ color: colors.ink, fontSize: 12.5, fontWeight: "800" }}>
+            {item.setsCount} × {item.repsTarget}
+            <Text style={{ color: colors.inkMuted, fontWeight: "600" }}>
+              {" "}
+              · {formatSeconds(item.restSeconds)}
+              {displayWeight ? ` · ${displayWeight}${unitLabel}` : ""}
+            </Text>
+          </Text>
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              gap: 5,
+              marginTop: 2,
+            }}
+          >
+            <View
+              style={[
+                styles.techPill,
+                {
+                  backgroundColor:
+                    item.trainingTechnique === "STRAIGHT_SETS"
+                      ? colors.surfaceAlt
+                      : colors.accentSoft,
+                  borderColor:
+                    item.trainingTechnique === "STRAIGHT_SETS"
+                      ? colors.border
+                      : `${colors.accent}44`,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color:
+                    item.trainingTechnique === "STRAIGHT_SETS"
+                      ? colors.inkSecondary
+                      : colors.accent,
+                  fontSize: 9.5,
+                  fontWeight: "800",
+                }}
+              >
+                {formatTechniqueShort(item.trainingTechnique).toUpperCase()}
+              </Text>
+            </View>
+            {item.cadence ? (
+              <View
+                style={[
+                  styles.techPill,
+                  {
+                    backgroundColor: colors.surfaceAlt,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: colors.inkSecondary,
+                    fontSize: 9.5,
+                    fontWeight: "700",
+                  }}
+                >
+                  {item.cadence}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      </Pressable>
+
+      <View style={styles.exRightCol}>
+        <View
+          style={[
+            styles.countBadge,
+            {
+              backgroundColor: done ? `${colors.success}22` : colors.surfaceAlt,
+              borderColor: done ? `${colors.success}55` : colors.border,
+            },
+          ]}
+        >
+          <Text
+            style={{
+              color: done ? colors.success : colors.inkSecondary,
+              fontSize: 11,
+              fontWeight: "800",
+            }}
+          >
+            {loggedCount}/{item.setsCount}
+          </Text>
+        </View>
+
+        {canStart ? (
+          <TactilePressable
+            haptic="tap"
+            onPress={() => onStartTimer(item)}
+            style={[styles.iniciarBtn, { backgroundColor: colors.accent }]}
+          >
+            <Play size={11} color={colors.onAccent} fill={colors.onAccent} />
+            <Text
+              style={{
+                color: colors.onAccent,
+                fontSize: 12,
+                fontWeight: "800",
+              }}
+            >
+              Iniciar
+            </Text>
+          </TactilePressable>
+        ) : null}
+      </View>
+    </View>
+  );
+});
 
 export default function TodayScreen() {
   const router = useRouter();
@@ -124,8 +346,9 @@ export default function TodayScreen() {
   // Full Adaptive Guided Timer Modal
   const [timerItem, setTimerItem] = useState<WorkoutItemView | null>(null);
 
-  // Training Tools Modal (Plate Calc, 1RM, Rest Stopwatch)
+  // Training Tools Modal (Plate Calc, 1RM, Rest Stopwatch) & Coach IA Modal
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [coachModalOpen, setCoachModalOpen] = useState(false);
 
   // Home Calisthenics modal
   const [homeModalOpen, setHomeModalOpen] = useState(false);
@@ -686,15 +909,10 @@ export default function TodayScreen() {
       edges={["top"]}
       style={[styles.safe, { backgroundColor: colors.canvas }]}
     >
-      {/* Barra Superior */}
+      {/* Barra Superior Mobile */}
       <View style={[styles.topBar, { borderBottomColor: colors.border }]}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          <FitraaMark size={30} showWordmark />
-          <Text style={{ color: colors.inkMuted, fontSize: 13, fontWeight: "600" }}>
-            | Treino
-          </Text>
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <FitraaMark size={30} showWordmark />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
           {workout?.currentStreakDays != null && workout.currentStreakDays > 0 ? (
             <View style={[styles.streakChip, { backgroundColor: colors.accentSoft }]}>
               <Flame size={13} color={colors.accent} />
@@ -703,24 +921,39 @@ export default function TodayScreen() {
               </Text>
             </View>
           ) : null}
-          <Pressable
+          <TactilePressable
+            haptic="tick"
+            onPress={() => setCoachModalOpen(true)}
+            style={[
+              styles.iconCircle,
+              {
+                backgroundColor: colors.accentSoft,
+                borderColor: `${colors.accent}44`,
+              },
+            ]}
+          >
+            <Sparkles size={16} color={colors.accent} />
+          </TactilePressable>
+          <TactilePressable
+            haptic="tick"
             onPress={() => setToolsOpen(true)}
             style={[
               styles.iconCircle,
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}
           >
-            <Calculator size={17} color={colors.ink} />
-          </Pressable>
-          <Pressable
+            <Calculator size={16} color={colors.ink} />
+          </TactilePressable>
+          <TactilePressable
+            haptic="tick"
             onPress={() => router.push("/settings")}
             style={[
               styles.iconCircle,
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}
           >
-            <Settings size={17} color={colors.ink} />
-          </Pressable>
+            <Settings size={16} color={colors.ink} />
+          </TactilePressable>
         </View>
       </View>
 
@@ -1033,174 +1266,30 @@ export default function TodayScreen() {
               </Text>
             </View>
 
-            {/* Cards idênticos ao layout web (Pressables irmãos — toque instantâneo no Android!) */}
+            {/* Cards memoizados (60fps + destaque de fisioterapia/aquecimento) */}
             <View style={{ gap: 10 }}>
               {workout.items
                 .slice()
                 .sort((a, b) => a.orderIndex - b.orderIndex)
                 .map((item) => {
                   const logs = setsForItem(item);
-                  const done = logs.length >= item.setsCount;
-                  const ex = item.exercise;
                   const rec = coachByExerciseId.get(item.exerciseId);
                   const displayWeight =
                     logs[logs.length - 1]?.weightUsed ??
                     rec?.recommendedWeight ??
                     item.targetWeight;
-
                   return (
-                    <View
+                    <WorkoutExerciseCard
                       key={item.id}
-                      style={[
-                        styles.exCard,
-                        {
-                          backgroundColor: colors.card,
-                          borderColor: colors.border,
-                          borderLeftWidth: done ? 3.5 : 1,
-                          borderLeftColor: done ? colors.success : colors.border,
-                        },
-                      ]}
-                    >
-                      <Pressable
-                        onPress={() => openDetailModal(item)}
-                        style={styles.exLeftPress}
-                      >
-                        <ExerciseGif
-                          externalId={ex?.externalId}
-                          mediaUrl={ex?.mediaUrl}
-                          size={62}
-                        />
-
-                        <View style={{ flex: 1, gap: 3 }}>
-                          <Text
-                            style={{ color: colors.ink, fontSize: 14.5, fontWeight: "800" }}
-                            numberOfLines={1}
-                          >
-                            {ex?.namePt || "Exercício"}
-                          </Text>
-                          <Text
-                            style={{ color: colors.inkMuted, fontSize: 12 }}
-                            numberOfLines={1}
-                          >
-                            {formatBodyPart(ex?.bodyPart)} ·{" "}
-                            {formatTargetMuscle(ex?.targetMuscle)}
-                          </Text>
-                          <Text
-                            style={{ color: colors.ink, fontSize: 12.5, fontWeight: "800" }}
-                          >
-                            {item.setsCount} × {item.repsTarget}
-                            <Text style={{ color: colors.inkMuted, fontWeight: "600" }}>
-                              {" "}· {formatSeconds(item.restSeconds)}
-                              {displayWeight ? ` · ${displayWeight}${unitLabel}` : ""}
-                            </Text>
-                          </Text>
-                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5, marginTop: 2 }}>
-                            <View
-                              style={[
-                                styles.techPill,
-                                {
-                                  backgroundColor:
-                                    item.trainingTechnique === "STRAIGHT_SETS"
-                                      ? colors.surfaceAlt
-                                      : colors.accentSoft,
-                                  borderColor:
-                                    item.trainingTechnique === "STRAIGHT_SETS"
-                                      ? colors.border
-                                      : `${colors.accent}44`,
-                                },
-                              ]}
-                            >
-                              <Text
-                                style={{
-                                  color:
-                                    item.trainingTechnique === "STRAIGHT_SETS"
-                                      ? colors.inkSecondary
-                                      : colors.accent,
-                                  fontSize: 9.5,
-                                  fontWeight: "800",
-                                }}
-                              >
-                                {formatTechniqueShort(item.trainingTechnique).toUpperCase()}
-                              </Text>
-                            </View>
-                            {item.cadence ? (
-                              <View
-                                style={[
-                                  styles.techPill,
-                                  { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-                                ]}
-                              >
-                                <Text
-                                  style={{
-                                    color: colors.inkSecondary,
-                                    fontSize: 9.5,
-                                    fontWeight: "700",
-                                  }}
-                                >
-                                  {item.cadence}
-                                </Text>
-                              </View>
-                            ) : null}
-                          </View>
-                        </View>
-                      </Pressable>
-
-                      {/* Coluna direita: badge 0/3 + botão Iniciar igual ao web */}
-                      <View style={styles.exRightCol}>
-                        <View
-                          style={[
-                            styles.countBadge,
-                            {
-                              backgroundColor: done
-                                ? `${colors.success}22`
-                                : colors.surfaceAlt,
-                              borderColor: done ? `${colors.success}55` : colors.border,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={{
-                              color: done ? colors.success : colors.inkSecondary,
-                              fontSize: 11,
-                              fontWeight: "800",
-                            }}
-                          >
-                            {logs.length}/{item.setsCount}
-                          </Text>
-                        </View>
-
-                        {isToday && workout.status !== "COMPLETED" ? (
-                          <Pressable
-                            onPress={() => {
-                              if (hapticsEnabled) fitraaNative.vibrate("tap");
-                              setTimerItem(item);
-                            }}
-                            style={({ pressed }) => [
-                              styles.iniciarBtn,
-                              {
-                                backgroundColor: colors.accent,
-                                opacity: pressed ? 0.85 : 1,
-                              },
-                            ]}
-                          >
-                            <Play
-                              size={11}
-                              color={colors.onAccent}
-                              fill={colors.onAccent}
-                            />
-                            <Text
-                              style={{
-                                color: colors.onAccent,
-                                fontSize: 12,
-                                fontWeight: "800",
-                              }}
-                            >
-                              Iniciar
-                            </Text>
-                          </Pressable>
-                        ) : null}
-                      </View>
-                    </View>
+                      item={item}
+                      loggedCount={logs.length}
+                      displayWeight={displayWeight}
+                      unitLabel={unitLabel}
+                      canStart={isToday && workout.status !== "COMPLETED"}
+                      colors={colors}
+                      onOpenDetail={openDetailModal}
+                      onStartTimer={setTimerItem}
+                    />
                   );
                 })}
             </View>
@@ -1300,6 +1389,54 @@ export default function TodayScreen() {
                 size={210}
               />
             </View>
+
+            {detailItem.notes ? (
+              <View
+                style={[
+                  styles.coachDetailCard,
+                  {
+                    backgroundColor: detailItem.notes
+                      .toLowerCase()
+                      .startsWith("aquecimento fisioterap")
+                      ? `${colors.success}14`
+                      : colors.surfaceAlt,
+                    borderColor: detailItem.notes
+                      .toLowerCase()
+                      .startsWith("aquecimento fisioterap")
+                      ? `${colors.success}55`
+                      : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: detailItem.notes
+                      .toLowerCase()
+                      .startsWith("aquecimento fisioterap")
+                      ? colors.success
+                      : colors.accent,
+                    fontSize: 11.5,
+                    fontWeight: "800",
+                  }}
+                >
+                  {detailItem.notes
+                    .toLowerCase()
+                    .startsWith("aquecimento fisioterap")
+                    ? "ORIENTAÇÃO FISIOTERAPÊUTICA DA IA"
+                    : "ORIENTAÇÃO DA IA"}
+                </Text>
+                <Text
+                  style={{
+                    color: colors.ink,
+                    fontSize: 12.5,
+                    lineHeight: 18,
+                    marginTop: 3,
+                  }}
+                >
+                  {detailItem.notes}
+                </Text>
+              </View>
+            ) : null}
 
             {detailRec ? (
               <View
@@ -1525,18 +1662,53 @@ export default function TodayScreen() {
         />
       ) : null}
 
-      {/* Ferramentas de Treino (montado sob demanda) */}
+      {/* Ferramentas de Treino e Coach IA (montados sob demanda) */}
       {toolsOpen ? (
         <TrainingToolsModal visible={toolsOpen} onClose={() => setToolsOpen(false)} />
       ) : null}
 
-      {/* Modal Treino em Casa (Peso corporal) */}
+      {coachModalOpen ? (
+        <AiCoachModal visible={coachModalOpen} onClose={() => setCoachModalOpen(false)} />
+      ) : null}
+
+      {/* Modal Treino em Casa (Baseado nos equipamentos de casa configurados) */}
       <AppSheetModal
         visible={homeModalOpen}
         onClose={() => setHomeModalOpen(false)}
         title="Treino em Casa"
-        subtitle="Exercícios caseiros usando apenas o peso do corpo"
+        subtitle="Montado com base nos equipamentos que você tem em casa"
       >
+        <View
+          style={[
+            styles.homeGearBanner,
+            { backgroundColor: colors.canvas, borderColor: colors.border },
+          ]}
+        >
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={{ color: colors.inkMuted, fontSize: 10.5, fontWeight: "800" }}>
+              SEUS EQUIPAMENTOS EM CASA
+            </Text>
+            <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "800" }}>
+              {summarizeHomeGearShort(user?.homeEquipment)}
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => {
+              setHomeModalOpen(false);
+              setTimeout(() => router.push("/home-equipment"), 60);
+            }}
+            style={[
+              styles.homeGearBtn,
+              { backgroundColor: colors.accentSoft, borderColor: `${colors.accent}44` },
+            ]}
+          >
+            <SlidersHorizontal size={12} color={colors.accent} />
+            <Text style={{ color: colors.accent, fontSize: 11.5, fontWeight: "800" }}>
+              Configurar
+            </Text>
+          </Pressable>
+        </View>
+
         {homeError ? (
           <View
             style={[
@@ -1647,9 +1819,14 @@ export default function TodayScreen() {
             </View>
 
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 6 }}>
-              <Text style={{ color: colors.inkSecondary, fontSize: 12, fontWeight: "700" }}>
-                Somente peso corporal (em casa)
-              </Text>
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <Text style={{ color: colors.ink, fontSize: 12.5, fontWeight: "700" }}>
+                  Treinar em casa
+                </Text>
+                <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
+                  {summarizeHomeGearShort(user?.homeEquipment)}
+                </Text>
+              </View>
               <Switch
                 value={customHomeOnly}
                 onValueChange={setCustomHomeOnly}
@@ -1818,8 +1995,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderBottomWidth: 1,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   streakChip: {
     flexDirection: "row",
@@ -1952,9 +2129,37 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     padding: 12,
+  },
+  physioTag: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    marginBottom: 1,
+  },
+  homeGearBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 11,
+    marginBottom: 12,
+  },
+  homeGearBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   exLeftPress: {
     flex: 1,

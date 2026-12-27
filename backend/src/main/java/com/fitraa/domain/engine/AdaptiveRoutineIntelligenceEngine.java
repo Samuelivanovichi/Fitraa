@@ -282,9 +282,16 @@ public final class AdaptiveRoutineIntelligenceEngine {
         Set<InjuryArea> userInjuries = InjuryGuardrailEngine.parseFlags(
                 user != null ? user.getInjuriesLimitations() : List.of()
         );
+        List<String> missingGym = user != null && user.getMissingGymEquipment() != null
+                ? user.getMissingGymEquipment()
+                : List.of();
+        List<String> homeGear = user != null && user.getHomeEquipment() != null
+                ? user.getHomeEquipment()
+                : List.of();
         List<ExerciseSwapSuggestion> swapSuggestions = new ArrayList<>();
         Set<UUID> alreadySuggested = new HashSet<>();
         int injuryConflictCount = 0;
+        int missingEquipmentConflictCount = 0;
 
         if (activeSplitDays != null) {
             for (SplitDay sd : activeSplitDays) {
@@ -297,6 +304,9 @@ public final class AdaptiveRoutineIntelligenceEngine {
 
                     boolean isInjuryConflict = !userInjuries.isEmpty()
                             && InjuryGuardrailEngine.isContraindicated(current, currentBio, userInjuries, false);
+                    boolean isMissingEquipConflict = access == EquipmentAccess.FULL_GYM
+                            && !missingGym.isEmpty()
+                            && !EquipmentCatalog.isAllowedInGym(current, missingGym);
                     boolean isPlateau = rec != null && rec.action() == CoachAction.PLATEAU_BREAK;
                     boolean isChronicFatigue = rec != null && rec.action() == CoachAction.DELOAD_FATIGUE && rec.sessionsAnalyzed() >= 3;
                     boolean isRepeatedOverload = rec != null && rec.action() == CoachAction.REDUCE_LOAD_TOO_HEAVY && rec.sessionsAnalyzed() >= 3;
@@ -306,18 +316,24 @@ public final class AdaptiveRoutineIntelligenceEngine {
                     if (isInjuryConflict) {
                         injuryConflictCount++;
                     }
+                    if (isMissingEquipConflict) {
+                        missingEquipmentConflictCount++;
+                    }
 
-                    if (isInjuryConflict || isPlateau || isChronicFatigue || isRepeatedOverload || isStaleMesocycle) {
+                    if (isInjuryConflict || isMissingEquipConflict || isPlateau || isChronicFatigue || isRepeatedOverload || isStaleMesocycle) {
                         Exercise substitute = findBestSubstitute(
-                                current, fullCatalog, allCurrentSplitExIds, alreadySuggested, access, userInjuries, isInjuryConflict
+                                current, fullCatalog, allCurrentSplitExIds, alreadySuggested, access,
+                                missingGym, homeGear, userInjuries, isInjuryConflict || isMissingEquipConflict
                         );
                         if (substitute != null) {
                             alreadySuggested.add(substitute.getId());
                             String reasonCode = isInjuryConflict
                                     ? "INJURY_PROTECTION"
-                                    : (isPlateau ? "PLATEAU"
-                                            : (isChronicFatigue ? "HIGH_FATIGUE"
-                                                    : (isRepeatedOverload ? "STABILITY_UPGRADE" : "MESOCYCLE_ROTATION")));
+                                    : (isMissingEquipConflict
+                                            ? "MISSING_EQUIPMENT"
+                                            : (isPlateau ? "PLATEAU"
+                                                    : (isChronicFatigue ? "HIGH_FATIGUE"
+                                                            : (isRepeatedOverload ? "STABILITY_UPGRADE" : "MESOCYCLE_ROTATION"))));
                             String reasonText = buildSwapReason(lang, reasonCode, pickName(current, lang), pickName(substitute, lang), weeksOnRoutine);
                             swapSuggestions.add(new ExerciseSwapSuggestion(
                                     sd.getId(),
@@ -338,6 +354,25 @@ public final class AdaptiveRoutineIntelligenceEngine {
 
         // 5. Routine-level assistance alerts
         List<RoutineAssistanceAlert> alerts = new ArrayList<>();
+
+        if (missingEquipmentConflictCount > 0) {
+            alerts.add(new RoutineAssistanceAlert(
+                    "MISSING_EQUIPMENT_CONFLICT",
+                    "WARNING",
+                    tr(lang,
+                            missingEquipmentConflictCount + " exercício(s) usam aparelho marcado como ausente na sua academia",
+                            missingEquipmentConflictCount + " exercise(s) use equipment marked missing at your gym",
+                            missingEquipmentConflictCount + " ejercicio(s) usan aparatos ausentes en tu gimnasio"),
+                    tr(lang,
+                            "Detectamos na sua rotina ativa exercícios que dependem de aparelhos que você marcou como indisponíveis em Configurar Academia.",
+                            "Your active routine includes exercises requiring machines marked unavailable in Gym Setup.",
+                            "Tu rutina activa incluye máquinas marcadas como ausentes en Configurar Gimnasio."),
+                    tr(lang,
+                            "Use as sugestões de troca acima para substituir por equivalentes disponíveis na sua academia.",
+                            "Use the swap suggestions above to replace them with available gym equivalents.",
+                            "Usa las sugerencias de cambio arriba para sustituirlos.")
+            ));
+        }
 
         if (injuryConflictCount > 0) {
             alerts.add(new RoutineAssistanceAlert(
@@ -562,7 +597,165 @@ public final class AdaptiveRoutineIntelligenceEngine {
             AppLanguage language
     ) {
         AppLanguage lang = language != null ? language : (user != null ? user.getAppLanguage() : AppLanguage.PT_BR);
-        String q = rawQuestion == null ? "" : rawQuestion.trim().toLowerCase(Locale.ROOT);
+        String q = InjuryGuardrailEngine.normalize(rawQuestion == null ? "" : rawQuestion);
+
+        // 0. CLINICAL PHYSIOTHERAPY & INJURY REHABILITATION KNOWLEDGE BASE
+        if (containsAny(q, "tornozelo", "entorse", "aquiles", "fascite", "plantar", "canelite", "ankle", "achilles")) {
+            return new CoachAnswer(
+                    "REHAB_ANKLE",
+                    tr(lang, "Fisioterapia e Treino para Tornozelo, Aquiles e Pé", "Ankle, Achilles & Foot Physiotherapy Protocol", "Fisioterapia de Tobillo y Pie"),
+                    tr(lang,
+                            "Para lesões de tornozelo, tendinite de Aquiles ou fascite plantar, o objetivo é restaurar dorsiflexão, remodelar o tendão com Carga Lenta (HSR 3-1-2-0 ou 3-2-2-0) e fortalecer sóleo + glúteo médio para absorver impacto — eliminando saltos e impactos repetitivos.",
+                            "For ankle sprains, Achilles tendinopathy, or plantar fasciitis, restore dorsiflexion mobility, remodel tendon collagen with Heavy Slow Resistance (3-1-2-0 / 3-2-2-0), and strengthen soleus + glute medius while removing impact.",
+                            "Para lesiones de tobillo o Aquiles: movilidad de dorsiflexión, sóleo lento (3-1-2-0) y glúteo medio sin impacto."),
+                    List.of(
+                            tr(lang, "Aquecimento obrigatório: círculos de tornozelo + alongamento de panturrilha na parede (2×30s).", "Warm-up: ankle circles + wall calf dorsiflexion stretch (2×30s).", "Calentamiento: círculos de tobillo y estiramiento en pared."),
+                            tr(lang, "Fortalecimento terapêutico: panturrilha sentada (sóleo) lenta em 3-1-2-0 + abdutora/ponte de glúteo para estabilidade proximal.", "Rehab strength: slow seated calf (3-1-2-0) + hip abduction/glute bridge for proximal control.", "Sóleo sentado lento + glúteo medio."),
+                            tr(lang, "Regra clínica da dor: desconforto ≤ 3/10 durante o treino que desaparece em 24h é seguro; marque a lesão na aba Lesões para a IA adaptar toda sua rotina.", "Pain rule: discomfort ≤ 3/10 settling within 24h is safe; enable Ankle in the Injuries tab for automatic routine adaptation.", "Molestia ≤ 3/10 sin empeorar en 24h.")
+                    )
+            );
+        }
+
+        if (containsAny(q, "joelho", "condromalacia", "patela", "patelar", "menisco", "lca", "acl", "knee", "rodilla")) {
+            return new CoachAnswer(
+                    "REHAB_KNEE",
+                    tr(lang, "Fisioterapia e Fortalecimento Protetor para Joelhos", "Knee Physiotherapy & Protective Kinetic Chain", "Fisioterapia Protectora de Rodilla"),
+                    tr(lang,
+                            "A ciência fisioterapêutica comprova que dores no joelho (condromalácia/PFPS, tendinite patelar, menisco, pós-LCA) melhoram drasticamente quando fortalecemos os 3 grandes protetores do joelho: Glúteo médio e máximo (evitam o valgo dinâmico), Posteriores de coxa (protegem o LCA e estabilizam a tíbia) e Panturrilhas (dissipam impacto), além de cadeia fechada controlada sem quique.",
+                            "Clinical evidence proves knee pain (PFPS, patellar tendinopathy, meniscus, ACL) improves markedly by strengthening the 3 knee protectors: Glute medius/maximus (prevent dynamic valgus), Hamstrings (protect ACL/tibia), and Calves (absorb shock), alongside smooth controlled closed-chain leg press.",
+                            "Fortalecer glúteos, isquiotibiales y pantorrillas descarga drásticamente la rótula y estabiliza la rodilla."),
+                    List.of(
+                            tr(lang, "Priorize: Cadeira Abdutora / Ponte Lateral (glúteo médio), Elevação Pélvica/Ponte, Mesa/Cadeira Flexora (posteriores) e Panturrilha.", "Prioritize: Hip Abduction (glute medius), Glute Bridges/Thrusts, Leg Curls (hamstrings) and Calves.", "Prioriza abductores, puentes de glúteo, curl femoral y pantorrillas."),
+                            tr(lang, "Quadríceps seguro: Leg Press com pés mais altos e cadência controlada 3-1-1-0 sem hiperflexão dolorosa; evite saltos, sissy squat e agachamentos explosivos.", "Safe quad loading: controlled 3-1-1-0 Leg Press within pain-free ROM; avoid jumps and bouncing.", "Prensa controlada 3-1-1-0 sin impacto ni rebotes."),
+                            tr(lang, "Ative 'Condromalácia' ou 'LCA/Menisco' na aba Lesões do Perfil para a IA reestruturar automaticamente seus dias de perna.", "Enable Knee injury in Profile → Injuries so AI automatically rebuilds leg days with protective strength.", "Activa tu lesión de rodilla en Perfil → Lesiones para adaptación automática.")
+                    )
+            );
+        }
+
+        if (containsAny(q, "lombar", "hernia", "ciatico", "coluna", "lombalgia", "costas baixa", "lower back", "lumbar", "spine")) {
+            return new CoachAnswer(
+                    "REHAB_LUMBAR",
+                    tr(lang, "Fisioterapia Lombar (Protocolo Stuart McGill)", "Lumbar Spine Rehab (McGill Biomechanics)", "Fisioterapia Lumbar (McGill)"),
+                    tr(lang,
+                            "Em hérnia de disco, protusão ou lombalgia, o segredo é eliminar compressão axial excessiva e flexão lombar sob carga enquanto aumenta a resistência dos estabilizadores profundos (core anti-extensão/anti-rotação) e a força dos glúteos.",
+                            "For lumbar disc herniation or low back pain, remove heavy spinal compression and loaded flexion while building deep core endurance (McGill Big 3) and strong glutes.",
+                            "Elimina compresión axial pesada mientras fortaleces core profundo (McGill) y glúteos."),
+                    List.of(
+                            tr(lang, "Core terapêutico: Dead Bug, Prancha Lateral, Pallof Press e Ponte de Glúteo (nunca sit-up flexionando a lombar).", "Therapeutic core: Dead Bug, Side Plank, Pallof Press and Glute Bridges (avoid weighted sit-ups).", "Core seguro: Dead Bug, Plancha Lateral, Pallof y Puente de Glúteo."),
+                            tr(lang, "Trocas inteligentes: remada apoiada no peito em vez de curvada com barra; Leg Press (lombar colada) e flexora em vez de agachamento/terra pesados.", "Smart swaps: chest-supported rows instead of barbell bent rows; supported Leg Press & curls instead of heavy squats/deadlifts.", "Cambia cargas axiales por máquinas con respaldo."),
+                            tr(lang, "Mobilidade descompressiva: alongamento de piriforme, glúteo e quadril antes das sessões de perna.", "Decompressive mobility: piriformis and hip stretches before lower-body sessions.", "Movilidad de piriforme y cadera antes de piernas.")
+                    )
+            );
+        }
+
+        if (containsAny(q, "ombro", "manguito", "supraespinhal", "bursite", "impacto", "luxacao", "labrum", "shoulder", "hombro")) {
+            return new CoachAnswer(
+                    "REHAB_SHOULDER",
+                    tr(lang, "Fisioterapia de Ombro, Manguito Rotador e Escápula", "Shoulder, Rotator Cuff & Scapular Rehab", "Fisioterapia de Hombro y Manguito"),
+                    tr(lang,
+                            "O impacto subacromial e tendinites de manguito surgem quando o ombro fecha para frente e faltam rotação externa e controle escapular. Precisamos fortalecer manguito externo, serrátil anterior e deltoide posterior, além de manter mais volume de puxar do que de empurrar.",
+                            "Subacromial impingement and cuff tendinopathy stem from scapular dyskinesis and weak external rotators/rear delts. Prioritize external rotation, serratus anterior, and pulling volume > pressing.",
+                            "Fortalece rotadores externos, serrato anterior y deltoide posterior manteniendo más tirón que empuje."),
+                    List.of(
+                            tr(lang, "Aquecimento terapêutico: rotação externa na polia/halter + Scapula Push-Up (2×12–15 leves).", "Therapeutic warm-up: cable/DB external rotation + Scapula Push-Ups (2×12–15 light).", "Calentamiento: rotación externa + Scapula Push-Up."),
+                            tr(lang, "Empurradas seguras: cotovelos a 30–45° (plano da escápula), pegada neutra e máquinas convergentes; evite atrás da nuca, remada alta fechada e mergulho profundo.", "Safe pressing: elbows at 30–45° (scapular plane), neutral grip and converging machines; avoid behind-neck, upright rows and deep dips.", "Codos a 30–45°, agarre neutro; evita tras nuca y fondos profundos."),
+                            tr(lang, "Postura: inclua remada posterior com corda ou crucifixo inverso toda semana.", "Posture: include rope rear-delt rows or reverse flyes weekly.", "Incluye deltoide posterior cada semana.")
+                    )
+            );
+        }
+
+        if (containsAny(q, "cotovelo", "epicondilite", "tenista", "golfista", "punho", "carpo", "antebraco", "elbow", "wrist")) {
+            return new CoachAnswer(
+                    "REHAB_ELBOW_WRIST",
+                    tr(lang, "Fisioterapia para Cotovelo (Epicondilite) e Punho", "Elbow (Epicondylitis) & Wrist Rehab Protocol", "Fisioterapia de Codo y Muñeca"),
+                    tr(lang,
+                            "Tendinopatias de cotovelo e punho respondem muito bem a carga lenta excêntrica (protocolo HSR 3-1-2-0) combinada com alinhamento neutro de punho (halteres martelo, barra W e corda) e eliminação de barra reta em roscas e tríceps testa.",
+                            "Elbow and wrist tendinopathies respond strongly to slow eccentric HSR forearm loading (3-1-2-0) plus neutral grips (hammer curls, rope, EZ bar), avoiding straight-bar curls and skull crushers.",
+                            "Responden bien a carga excéntrica lenta y agarres neutros (martillo y cuerda), evitando barra recta."),
+                    List.of(
+                            tr(lang, "Use pegada neutra (rosca martelo, tríceps corda, halteres) mantendo o punho sempre reto.", "Use neutral grips (hammer curls, rope pushdowns, dumbbells) keeping wrists straight.", "Usa agarre neutro manteniendo la muñeca alineada."),
+                            tr(lang, "Reabilitação HSR: 3×12 lentas (3s descendo) de rosca de punho inversa/neutra com carga leve tolerável (dor ≤ 3/10).", "HSR rehab: 3×12 slow (3s eccentric) light reverse/neutral wrist curls keeping pain ≤ 3/10.", "3×12 lentas excéntricas de antebrazo con dolor ≤ 3/10."),
+                            tr(lang, "Fortaleça também as escápulas — ombros estáveis reduzem a sobrecarga distal nos cotovelos.", "Strengthen scapulae too — proximal shoulder stability unloads distal elbow tendons.", "Fortalece escápulas para aliviar tensión distal.")
+                    )
+            );
+        }
+
+        if (containsAny(q, "quadril", "pubalgia", "virilha", "piriforme", "cervical", "pescoco", "hip", "neck")) {
+            return new CoachAnswer(
+                    "REHAB_HIP_NECK",
+                    tr(lang, "Fisioterapia de Quadril, Pubalgia e Coluna Cervical", "Hip, Pubalgia & Cervical Spine Guidance", "Fisioterapia de Cadera y Cervical"),
+                    tr(lang,
+                            "Para quadril/pubalgia: priorize glúteo médio, controle lombopélvico (Dead Bug/Prancha) e amplitude sem pinçamento frontal. Para cervicalgia: alivie trapézio superior (sem encolhimentos/remada alta), mobilize a coluna torácica e fortaleça romboides/trapézio inferior.",
+                            "For hip/pubalgia: build glute medius, lumbopelvic core control and pinch-free ROM. For cervicalgia: unload upper traps (skip shrugs/upright rows), mobilize thoracic spine and build lower traps/rhomboids.",
+                            "Cadera: glúteo medio y core sin pinzamiento. Cervical: movilidad torácica y trapecio inferior sin sobrecargar el cuello."),
+                    List.of(
+                            tr(lang, "Marque sua lesão específica em Perfil → Lesões para ver o protocolo detalhado e aplicá-lo automaticamente na IA.", "Select your exact condition in Profile → Injuries to view its full protocol and apply it automatically in AI plans.", "Activa tu lesión en Perfil → Lesiones para adaptación automática."),
+                            tr(lang, "Mantenha dor durante o exercício ≤ 3/10 e sem piora no dia seguinte.", "Keep exercise discomfort ≤ 3/10 with no next-day flare-up.", "Mantén la molestia ≤ 3/10 sin rebote al día siguiente.")
+                    )
+            );
+        }
+
+        // 0b. HOME EQUIPMENT & MISSING GYM MACHINES
+        if (containsAny(q, "casa", "aparelho", "maquina", "equipamento", "elastico", "halter", "home", "gym", "equipment", "machine")) {
+            String homeSummary = EquipmentCatalog.describeHomeGearSummary(
+                    user != null ? user.getHomeEquipment() : List.of(), lang
+            );
+            int missingCount = user != null && user.getMissingGymEquipment() != null
+                    ? user.getMissingGymEquipment().size() : 0;
+            return new CoachAnswer(
+                    "EQUIPMENT_STRATEGY",
+                    tr(lang, "Adaptação de Academia e Treino em Casa", "Gym & Home Equipment Strategy", "Adaptación de Gimnasio y Casa"),
+                    tr(lang,
+                            "Sua ficha atual registra " + missingCount + " aparelho(s) ausente(s) na academia e em casa você tem: " + homeSummary
+                                    + ". O músculo responde à tensão mecânica e proximidade da falha (RIR 1–2), não ao nome da máquina — por isso substituições biomecânicas equivalentes entregam o mesmo resultado.",
+                            "Your profile has " + missingCount + " missing gym machine(s) and home gear: " + homeSummary
+                                    + ". Muscles respond to mechanical tension and effort proximity (1–2 RIR), not machine logos — biomechanical swaps yield equal hypertrophy.",
+                            "Tu ficha tiene " + missingCount + " aparato(s) ausente(s) y en casa cuentas con: " + homeSummary + "."),
+                    List.of(
+                            tr(lang, "Vá em Configurações → Configurar Academia para marcar aparelhos que não existem na sua academia.", "Go to Settings → Gym Setup to exclude machines your gym doesn't have.", "Ve a Configuración → Configurar Gimnasio para excluir aparatos ausentes."),
+                            tr(lang, "Vá em Configurações → Configurar Casa para selecionar elásticos, halteres, barra fixa e acessórios que você tem.", "Go to Settings → Home Setup to enable dumbbells, bands, pull-up bar, and gear you own.", "Ve a Configuración → Configurar Casa para marcar tu equipo."),
+                            tr(lang, "Ao criar rotina personalizada (modo Academia, Casa ou Híbrido) ou clicar em 'Treino em Casa', a IA usa exatamente sua ficha de equipamentos.", "Both the Routine Builder (Gym/Home/Hybrid) and 'Home Workout' swap automatically use your equipment setup.", "Tanto el generador como 'Entreno en Casa' usan tu equipamiento real.")
+                    )
+            );
+        }
+
+        // 0c. NUTRITION, PROTEIN, HYDRATION, CREATINE, HYPERTROPHY/FAT LOSS SCIENCE
+        if (containsAny(q, "proteina", "creatina", "agua", "dieta", "emagrec", "hipertrof", "ganhar massa", "definicao", "protein", "creatine", "nutrition", "hypertrophy", "fat loss")) {
+            double w = (user != null && user.getWeightKg() != null) ? user.getWeightKg().doubleValue() : 75.0;
+            int protMin = (int) Math.round(w * 1.6);
+            int protMax = (int) Math.round(w * 2.2);
+            double waterL = Math.round(w * 0.04 * 10.0) / 10.0;
+            int creatineG = Math.max(3, Math.min(6, (int) Math.round(w * 0.07)));
+            return new CoachAnswer(
+                    "SPORTS_NUTRITION_SCIENCE",
+                    tr(lang, "Fisiologia Aplicada: Hipertrofia, Proteína e Recuperação", "Applied Physiology: Hypertrophy, Protein & Recovery", "Fisiología Aplicada y Nutrición"),
+                    tr(lang,
+                            "Para seu peso atual (~" + Math.round(w) + " kg), a ciência esportiva (ISSN / ACSM) indica: proteína entre " + protMin + "–" + protMax + " g/dia (1,6–2,2 g/kg divididos em 3–5 refeições), hidratação de ~" + waterL + " L/dia, creatina monohidratada " + creatineG + " g/dia todos os dias e 7–9h de sono. No treino, o motor da hipertrofia é tensão mecânica progressiva a 1–2 reps da falha com 10–18 séries semanais por grupo grande.",
+                            "For your current weight (~" + Math.round(w) + " kg), sports nutrition consensus (ISSN/ACSM) recommends " + protMin + "–" + protMax + " g protein/day (1.6–2.2 g/kg), ~" + waterL + " L water/day, " + creatineG + " g daily creatine monohydrate, and 7–9h sleep alongside progressive mechanical tension at 1–2 RIR.",
+                            "Para ~" + Math.round(w) + " kg: " + protMin + "–" + protMax + " g de proteína/día, ~" + waterL + " L de agua y " + creatineG + " g de creatina diaria."),
+                    List.of(
+                            tr(lang, "Hipertrofia: superávit calórico leve (+200–300 kcal) + progressão semanal de reps/carga.", "Hypertrophy: mild caloric surplus (+200–300 kcal) + weekly rep/load progression.", "Hipertrofia: superávit leve (+200–300 kcal) + progresión semanal."),
+                            tr(lang, "Definição/Emagrecimento: déficit moderado (-300–500 kcal), proteína alta (~2 g/kg) e mantenha cargas pesadas para preservar massa magra.", "Fat loss: moderate deficit (-300–500 kcal), high protein (~2 g/kg) and keep heavy loads to retain muscle.", "Definición: déficit moderado, proteína alta y mantener cargas firmes."),
+                            tr(lang, "Aquecimento RAMP antes do 1º composto: 50%×8 → 75%×4 → 90%×1–2 para máxima força sem gerar fadiga.", "RAMP warm-up before your 1st heavy lift: 50%×8 → 75%×4 → 90%×1–2 without fatigue.", "Aproximación RAMP: 50%×8 → 75%×4 → 90%×1–2.")
+                    )
+            );
+        }
+
+        // 0d. WARM-UP, MOBILITY & EXECUTION BIOMECHANICS
+        if (containsAny(q, "aquecimento", "mobilidade", "alongamento", "cadencia", "execucao", "warmup", "mobility", "stretch", "tempo")) {
+            return new CoachAnswer(
+                    "WARMUP_BIOMECHANICS",
+                    tr(lang, "Aquecimento Científico (RAMP), Mobilidade e Cadência", "RAMP Warm-Up, Mobility & Tempo Biomechanics", "Calentamiento RAMP y Cadencia"),
+                    tr(lang,
+                            "O aquecimento ideal segue o protocolo RAMP (Raise, Activate, Mobilize, Potentiate): 2–3 min de mobilidade específica para as articulações do dia seguidos de 2 séries leves de aproximação no 1º exercício. Evite alongamento estático intenso (>60s) no músculo alvo imediatamente antes de cargas máximas — prefira mobilidade dinâmica e controle excêntrico (2–3s na descida).",
+                            "Optimal warm-ups follow the RAMP protocol (Raise, Activate, Mobilize, Potentiate): 2–3 min targeted joint mobility plus 2 light ramp sets on lift #1. Save long static stretches (>60s) for after training or separate mobility sessions.",
+                            "Sigue el protocolo RAMP: 2–3 min de movilidad específica y 2 series de aproximación antes de las series efectivas."),
+                    List.of(
+                            tr(lang, "Cadência X-X-X-X: ex. 3-1-1-0 significa 3s descendo (excêntrica), 1s pausa alongado, 1s subindo firme, 0s topo.", "Tempo X-X-X-X: e.g., 3-1-1-0 means 3s lowering, 1s stretch pause, 1s crisp lift, 0s top.", "Cadencia 3-1-1-0: 3s bajada, 1s pausa estirado, 1s subida firme."),
+                            tr(lang, "Controle excêntrico aumenta estímulo hipertrófico e reduz drasticamente risco de lesão em tendões.", "Controlled eccentrics boost hypertrophy while sharply lowering tendon injury risk.", "El control excéntrico protege tendones y potencia la hipertrofia.")
+                    )
+            );
+        }
 
         // 1. Load increase / progression question
         if (containsAny(q, "subir", "aumentar", "progredir", "carga", "peso", "increase", "load", "weight", "subo")) {
@@ -723,19 +916,20 @@ public final class AdaptiveRoutineIntelligenceEngine {
             Set<UUID> existingSplitIds,
             Set<UUID> alreadySuggested,
             EquipmentAccess access,
+            List<String> missingGymEquipment,
+            List<String> homeEquipment,
             Set<InjuryArea> userInjuries,
             boolean allowSafeFallback
     ) {
         Exercise strict = searchSubstitute(
-                current, catalog, existingSplitIds, alreadySuggested, access, userInjuries, true
+                current, catalog, existingSplitIds, alreadySuggested, access, missingGymEquipment, homeEquipment, userInjuries, true
         );
         if (strict != null || !allowSafeFallback) {
             return strict;
         }
-        // For injury protection, when all same-pattern compounds are also risky (e.g. axial hip hinges with disc herniation),
-        // safely fall back to a joint-friendly variation targeting the exact same muscle group.
+        // For injury protection or missing gym machines, safely fall back to a joint-friendly equivalent targeting the exact same muscle group.
         return searchSubstitute(
-                current, catalog, existingSplitIds, alreadySuggested, access, userInjuries, false
+                current, catalog, existingSplitIds, alreadySuggested, access, missingGymEquipment, homeEquipment, userInjuries, false
         );
     }
 
@@ -745,6 +939,8 @@ public final class AdaptiveRoutineIntelligenceEngine {
             Set<UUID> existingSplitIds,
             Set<UUID> alreadySuggested,
             EquipmentAccess access,
+            List<String> missingGymEquipment,
+            List<String> homeEquipment,
             Set<InjuryArea> userInjuries,
             boolean strictPatternMatch
     ) {
@@ -770,11 +966,20 @@ public final class AdaptiveRoutineIntelligenceEngine {
             if (containsBannedSwapKeyword(candName)) {
                 continue;
             }
-            if (access == EquipmentAccess.CALISTHENICS && !HomeCalisthenicsEngine.isZeroEquipmentHomeExercise(cand)) {
+            if (access == EquipmentAccess.FULL_GYM && missingGymEquipment != null && !missingGymEquipment.isEmpty()
+                    && !EquipmentCatalog.isAllowedInGym(cand, missingGymEquipment)) {
                 continue;
             }
-            if (access == EquipmentAccess.HOME_DUMBBELLS && !Set.of("dumbbell", "body weight", "band", "kettlebell").contains(normalize(cand.getEquipment()))) {
-                continue;
+            if (access != EquipmentAccess.FULL_GYM) {
+                if (homeEquipment != null && !homeEquipment.isEmpty()) {
+                    if (!EquipmentCatalog.isAllowedAtHome(cand, homeEquipment)) {
+                        continue;
+                    }
+                } else if (access == EquipmentAccess.CALISTHENICS && !HomeCalisthenicsEngine.isZeroEquipmentHomeExercise(cand)) {
+                    continue;
+                } else if (access == EquipmentAccess.HOME_DUMBBELLS && !Set.of("dumbbell", "body weight", "band", "kettlebell").contains(normalize(cand.getEquipment()))) {
+                    continue;
+                }
             }
 
             BiomechanicsProfile candBio = ExerciseBiomechanicsClassifier.classify(cand);
@@ -854,6 +1059,10 @@ public final class AdaptiveRoutineIntelligenceEngine {
 
     private static String buildSwapReason(AppLanguage lang, String code, String cur, String next, int weeks) {
         return switch (code) {
+            case "MISSING_EQUIPMENT" -> tr(lang,
+                    cur + " depende de um aparelho marcado como indisponível em Configurar Academia. " + next + " entrega o mesmo estímulo com o equipamento que você tem.",
+                    cur + " requires a machine marked unavailable in Gym Setup. " + next + " delivers equivalent tension with your available gear.",
+                    cur + " requiere un aparato ausente en tu gimnasio. " + next + " ofrece el mismo estímulo con tu equipo disponible.");
             case "INJURY_PROTECTION" -> tr(lang,
                     cur + " gera alta sobrecarga em uma região sensível da sua ficha. " + next + " trabalha o mesmo grupo muscular com muito mais segurança articular.",
                     cur + " places high stress on a sensitive area in your profile. " + next + " trains the same muscle group with far lower joint strain.",

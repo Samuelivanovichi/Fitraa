@@ -249,17 +249,22 @@ public final class DailyCustomWorkoutEngine {
             chosenMuscles.add("abs");
         }
 
-        // 3. Filter exercise catalog by equipment & user injuries
+        // 3. Filter exercise catalog by user's gym/home equipment configuration & injuries
         EquipmentAccess access = homeOnly
                 ? EquipmentAccess.CALISTHENICS
                 : (user != null && user.getEquipmentAccess() != null ? user.getEquipmentAccess() : EquipmentAccess.FULL_GYM);
         List<String> injuries = user != null && user.getInjuriesLimitations() != null ? user.getInjuriesLimitations() : List.of();
+        List<String> missingGym = user != null && user.getMissingGymEquipment() != null ? user.getMissingGymEquipment() : List.of();
+        List<String> homeGear = user != null && user.getHomeEquipment() != null ? user.getHomeEquipment() : List.of();
         Set<InjuryArea> injuryAreas = InjuryGuardrailEngine.parseFlags(injuries);
         List<Exercise> eligibleCatalog;
         if (homeOnly) {
-            // STRICT zero-equipment home bodyweight filter — NEVER fall back to gym machines/weights/pull-up bars!
+            boolean hasCustomHomeGear = !homeGear.isEmpty();
             eligibleCatalog = fullCatalog.stream()
-                    .filter(HomeCalisthenicsEngine::isZeroEquipmentHomeExercise)
+                    .filter(e -> hasCustomHomeGear
+                            ? EquipmentCatalog.isAllowedAtHome(e, homeGear)
+                            : HomeCalisthenicsEngine.isZeroEquipmentHomeExercise(e))
+                    .filter(DailyCustomWorkoutEngine::isCleanExercise)
                     .filter(e -> !violatesInjury(e, injuries))
                     .toList();
             if (eligibleCatalog.isEmpty()) {
@@ -270,11 +275,15 @@ public final class DailyCustomWorkoutEngine {
         } else {
             eligibleCatalog = fullCatalog.stream()
                     .filter(e -> isAllowedForEquipment(e, access))
+                    .filter(e -> EquipmentCatalog.isAllowedInGym(e, missingGym))
                     .filter(e -> !violatesInjury(e, injuries))
                     .filter(DailyCustomWorkoutEngine::isCleanExercise)
                     .toList();
             if (eligibleCatalog.size() < 10) {
-                eligibleCatalog = fullCatalog.stream().filter(DailyCustomWorkoutEngine::isCleanExercise).toList();
+                eligibleCatalog = fullCatalog.stream()
+                        .filter(e -> EquipmentCatalog.isAllowedInGym(e, missingGym))
+                        .filter(DailyCustomWorkoutEngine::isCleanExercise)
+                        .toList();
             }
         }
 
@@ -296,17 +305,63 @@ public final class DailyCustomWorkoutEngine {
         List<CustomWorkoutItemSpec> items = new ArrayList<>();
         int orderIndex = 0;
 
+        // If user has active injuries relevant to today's target muscles, prepend 1 physiotherapy warm-up drill
+        if (!injuryAreas.isEmpty()) {
+            boolean dayLower = chosenMuscles.stream().anyMatch(m -> m.equals("quads") || m.equals("hamstrings") || m.equals("glutes") || m.equals("calves"));
+            boolean dayUpper = chosenMuscles.stream().anyMatch(m -> m.equals("pectorals") || m.equals("lats") || m.equals("upper back") || m.equals("delts") || m.equals("biceps") || m.equals("triceps"));
+            Exercise rehabOpener = null;
+            int bestRehabScore = 0;
+            for (Exercise ex : fullCatalog) {
+                boolean eqOk = homeOnly
+                        ? EquipmentCatalog.isAllowedAtHome(ex, homeGear)
+                        : EquipmentCatalog.isAllowedInGym(ex, missingGym);
+                if (!eqOk || violatesInjury(ex, injuries)) continue;
+                int s = InjuryRehabCatalog.scoreRehabWarmupMatch(ex, injuryAreas, dayLower, dayUpper);
+                if (s > bestRehabScore) {
+                    bestRehabScore = s;
+                    rehabOpener = ex;
+                }
+            }
+            if (rehabOpener != null) {
+                pickedIds.add(rehabOpener.getId());
+                boolean isHold = normalize(rehabOpener.getNameEn()).contains("stretch") || normalize(rehabOpener.getNameEn()).contains("plank");
+                String rehabNote = lang == AppLanguage.EN
+                        ? "Physiotherapy mobility & joint prep based on your injury profile (keep discomfort ≤ 3/10)."
+                        : (lang == AppLanguage.ES
+                            ? "Movilidad fisioterapéutica y preparación articular según tus lesiones (molestia ≤ 3/10)."
+                            : "Aquecimento fisioterapêutico e mobilidade conforme sua ficha de lesões (mantenha desconforto ≤ 3/10).");
+                items.add(new CustomWorkoutItemSpec(
+                        UUID.randomUUID(),
+                        rehabOpener.getId(),
+                        orderIndex++,
+                        SetMode.STANDARD,
+                        isHold ? TrainingTechnique.STRAIGHT_SETS : TrainingTechnique.TEMPO_TRAINING,
+                        isHold ? null : "3-1-2-0",
+                        null,
+                        2,
+                        isHold ? "30s" : "12-15",
+                        35,
+                        30,
+                        null,
+                        null,
+                        null,
+                        rehabNote,
+                        null
+                ));
+            }
+        }
+
         // Allocate 2 exercises for top primary muscle, 1-2 for second, 1 for third, 1 for core/abs
         int[] slotsPerMuscle = exerciseTargetCount >= 6 ? new int[]{2, 2, 1, 1}
                 : exerciseTargetCount == 5 ? new int[]{2, 1, 1, 1}
                 : new int[]{2, 1, 1, 0};
 
-        for (int i = 0; i < chosenMuscles.size() && items.size() < exerciseTargetCount; i++) {
+        for (int i = 0; i < chosenMuscles.size() && items.size() < exerciseTargetCount + (injuryAreas.isEmpty() ? 0 : 1); i++) {
             String bucket = chosenMuscles.get(i);
             int want = i < slotsPerMuscle.length ? slotsPerMuscle[i] : 1;
-            for (int k = 0; k < want && items.size() < exerciseTargetCount; k++) {
+            for (int k = 0; k < want && items.size() < exerciseTargetCount + (injuryAreas.isEmpty() ? 0 : 1); k++) {
                 boolean preferCompound = (k == 0);
-                Exercise picked = pickBestExerciseForMuscle(bucket, eligibleCatalog, pickedIds, preferCompound, homeOnly, injuryAreas);
+                Exercise picked = pickBestExerciseForMuscle(bucket, eligibleCatalog, pickedIds, preferCompound, homeOnly, homeGear, injuryAreas);
                 if (picked == null) continue;
                 pickedIds.add(picked.getId());
 
@@ -388,6 +443,7 @@ public final class DailyCustomWorkoutEngine {
             Set<UUID> alreadyPicked,
             boolean preferCompound,
             boolean homeOnly,
+            List<String> homeGear,
             Set<InjuryArea> injuryAreas
     ) {
         Exercise best = null;
@@ -408,6 +464,9 @@ public final class DailyCustomWorkoutEngine {
             if (homeOnly) {
                 if (HomeCalisthenicsEngine.isGoldHomeStaple(ex)) {
                     score += 130;
+                }
+                if (homeGear != null && !homeGear.isEmpty()) {
+                    score += EquipmentCatalog.homeEquipmentUtilizationBonus(ex, homeGear);
                 }
             } else if (GOLD_CUSTOM_STAPLES.contains(nameLower)) {
                 score += 120;

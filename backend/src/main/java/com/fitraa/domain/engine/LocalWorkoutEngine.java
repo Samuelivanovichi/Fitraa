@@ -290,24 +290,57 @@ public class LocalWorkoutEngine {
 
         ResolvedContext ctx = resolveContext(profile);
 
+        // Apply q_session_time override when explicitly chosen in the scientific questionnaire
+        BiometricProfileInput effectiveProfile = ctx.effectiveDurationMinutes() != profile.sessionDurationMinutes()
+                ? new BiometricProfileInput(
+                        profile.weightKg(),
+                        profile.heightCm(),
+                        profile.age(),
+                        profile.sex(),
+                        profile.fitnessLevel(),
+                        ctx.effectiveDurationMinutes(),
+                        profile.daysPerWeek(),
+                        profile.allowAdvancedSetModes(),
+                        profile.primaryGoal(),
+                        profile.trainingExperienceMonths(),
+                        profile.equipmentAccess(),
+                        profile.sleepHoursAvg(),
+                        profile.stressLevel(),
+                        profile.recoveryCapacity(),
+                        profile.activityLevel(),
+                        profile.injuriesLimitations(),
+                        profile.priorityMuscleGroups(),
+                        profile.preferredSplitType(),
+                        profile.questionnaireMode(),
+                        profile.questionnaireAnswers(),
+                        profile.missingGymEquipment(),
+                        profile.homeEquipment()
+                )
+                : profile;
+
         List<ClassifiedExercise> fullSortedCatalog = catalog.stream()
                 .sorted(Comparator.comparing(Exercise::getExternalId).thenComparing(Exercise::getId))
                 .map(this::classifyExercise)
                 .toList();
 
-        List<ClassifiedExercise> workingCatalog = filterCatalogByEquipmentAndInjuries(fullSortedCatalog, ctx);
+        List<ClassifiedExercise> gymWorkingCatalog = filterCatalogByEquipmentAndInjuries(fullSortedCatalog, ctx, effectiveProfile, false);
+        List<ClassifiedExercise> homeWorkingCatalog = filterCatalogByEquipmentAndInjuries(fullSortedCatalog, ctx, effectiveProfile, true);
+        List<ClassifiedExercise> primaryCatalog = "HOME".equals(ctx.environmentMode()) ? homeWorkingCatalog : gymWorkingCatalog;
 
-        BigDecimal bmi = calculateBmi(profile.weightKg(), profile.heightCm());
-        SplitSelection splitSelection = selectSplit(profile, ctx);
-        RestCalibration restCalibration = calibrateRest(profile, ctx, bmi);
+        BigDecimal bmi = calculateBmi(effectiveProfile.weightKg(), effectiveProfile.heightCm());
+        SplitSelection splitSelection = selectSplit(effectiveProfile, ctx);
+        RestCalibration restCalibration = calibrateRest(effectiveProfile, ctx, bmi);
 
-        boolean advancedModesAllowed = profile.allowAdvancedSetModes()
-                && profile.fitnessLevel() != FitnessLevel.BEGINNER
-                && profile.age() < 60
-                && !ctx.conservativeTechniquesRequested();
+        boolean advancedModesAllowed = effectiveProfile.allowAdvancedSetModes()
+                && effectiveProfile.fitnessLevel() != FitnessLevel.BEGINNER
+                && effectiveProfile.age() < 60
+                && !ctx.conservativeTechniquesRequested()
+                && !ctx.hypertensionCaution()
+                && !ctx.cardioCaution()
+                && !ctx.recentSedentary();
 
-        int warmupSeconds = calculateWarmupSeconds(profile, ctx);
-        int transitionSeconds = profile.sessionDurationMinutes() <= 30 ? 30 : 45;
+        int warmupSeconds = calculateWarmupSeconds(effectiveProfile, ctx);
+        int transitionSeconds = effectiveProfile.sessionDurationMinutes() <= 30 ? 30 : 45;
 
         List<DayBlueprint> blueprints = buildWeekBlueprints(
                 splitSelection.splitType(),
@@ -320,12 +353,19 @@ public class LocalWorkoutEngine {
             blueprintByDow.put(bp.dayOfWeek(), bp);
         }
 
+        // For HYBRID mode (>= 3 days), assign the final training day of the week to Home equipment
+        int hybridHomeDow = -1;
+        if ("HYBRID".equals(ctx.environmentMode()) && blueprints.size() >= 3) {
+            hybridHomeDow = blueprints.get(blueprints.size() - 1).dayOfWeek();
+        }
+
         Map<UUID, Integer> weeklyUsageCount = new HashMap<>();
         List<GeneratedDay> generatedDays = new ArrayList<>(7);
         int maxEstimatedMinutes = 0;
         Set<TrainingTechnique> usedTechniques = new LinkedHashSet<>();
         boolean usedClusterMode = false;
         boolean usedRestPauseMode = false;
+        int trainingDayOrder = 0;
 
         for (int dow = 1; dow <= 7; dow++) {
             DayBlueprint blueprint = blueprintByDow.get(dow);
@@ -344,17 +384,47 @@ public class LocalWorkoutEngine {
                 continue;
             }
 
+            boolean isHomeDay = "HOME".equals(ctx.environmentMode()) || dow == hybridHomeDow;
+            DayBlueprint dayBp = blueprint;
+            // Apply Daily Undulating Periodization (DUP) when requested in Form 2
+            if ("UNDULATING_DUP".equals(ctx.progressionModel()) && blueprints.size() >= 3 && dayBp.intensityTag() == IntensityTag.STANDARD) {
+                IntensityTag dupTag = switch (trainingDayOrder % 3) {
+                    case 0 -> IntensityTag.HEAVY;
+                    case 1 -> IntensityTag.MEDIUM;
+                    default -> IntensityTag.LIGHT;
+                };
+                dayBp = new DayBlueprint(dayBp.dayOfWeek(), dayBp.name(), dayBp.notes(), dayBp.slots(), dupTag, dayBp.supersetFriendly());
+            }
+            if (dow == hybridHomeDow) {
+                dayBp = new DayBlueprint(
+                        dayBp.dayOfWeek(),
+                        dayBp.name() + tr(lang, " (Em Casa)", " (At Home)", " (En Casa)"),
+                        dayBp.notes() + tr(lang, " Adaptado aos seus equipamentos de casa.", " Adapted to your home equipment.", " Adaptado a tu equipo en casa."),
+                        dayBp.slots(),
+                        dayBp.intensityTag(),
+                        dayBp.supersetFriendly()
+                );
+            }
+            trainingDayOrder++;
+
+            List<ClassifiedExercise> dayCatalog = isHomeDay ? homeWorkingCatalog : primaryCatalog;
+            List<ClassifiedExercise> dayFallbackPool = isHomeDay ? homeWorkingCatalog : gymWorkingCatalog;
+            if (dayFallbackPool.size() < 6) {
+                dayFallbackPool = fullSortedCatalog;
+            }
+
             BuiltDayResult builtDay = buildTrainingDay(
-                    blueprint,
-                    profile,
+                    dayBp,
+                    effectiveProfile,
                     ctx,
                     bmi,
                     restCalibration,
                     advancedModesAllowed,
                     warmupSeconds,
                     transitionSeconds,
-                    workingCatalog,
-                    fullSortedCatalog,
+                    dayCatalog,
+                    dayFallbackPool,
+                    isHomeDay,
                     weeklyUsageCount,
                     safeCalibratedWeights,
                     lang
@@ -372,10 +442,10 @@ public class LocalWorkoutEngine {
             usedTechniques.addAll(builtDay.techniquesUsed());
         }
 
-        String planName = buildPlanName(splitSelection.splitType(), splitSelection.daysPerWeek(), profile.fitnessLevel(), lang);
-        String description = buildPlanDescription(splitSelection.splitType(), splitSelection.daysPerWeek(), maxEstimatedMinutes, profile, lang);
+        String planName = buildPlanName(splitSelection.splitType(), splitSelection.daysPerWeek(), effectiveProfile.fitnessLevel(), lang);
+        String description = buildPlanDescription(splitSelection.splitType(), splitSelection.daysPerWeek(), maxEstimatedMinutes, effectiveProfile, lang);
         String rationale = buildRationale(
-                profile,
+                effectiveProfile,
                 ctx,
                 bmi,
                 splitSelection,
@@ -412,7 +482,8 @@ public class LocalWorkoutEngine {
             goal = parseEnumSafe(TrainingGoal.class, answers.get("q01_goal"));
         }
 
-        // 2. Equipment: Questionnaire q_equipment takes precedence over profile default
+        // 2. Environment & Equipment (V6 Scientific Form q_environment + legacy q_equipment + Ficha Técnica)
+        String envAnswer = upper(answers.get("q_environment"));
         EquipmentAccess equipmentAccess = parseEnumSafe(EquipmentAccess.class, answers.get("q_equipment"));
         if (equipmentAccess == null) {
             equipmentAccess = profile.equipmentAccess();
@@ -423,14 +494,42 @@ public class LocalWorkoutEngine {
         if (equipmentAccess == null) {
             equipmentAccess = EquipmentAccess.FULL_GYM;
         }
+        String environmentMode;
+        if ("HOME".equals(envAnswer)) {
+            environmentMode = "HOME";
+            equipmentAccess = profile.homeEquipment().isEmpty() ? EquipmentAccess.CALISTHENICS : EquipmentAccess.HOME_DUMBBELLS;
+        } else if ("HYBRID".equals(envAnswer)) {
+            environmentMode = "HYBRID";
+            equipmentAccess = EquipmentAccess.FULL_GYM;
+        } else if ("GYM".equals(envAnswer)) {
+            environmentMode = "GYM";
+            equipmentAccess = EquipmentAccess.FULL_GYM;
+        } else if (equipmentAccess != EquipmentAccess.FULL_GYM) {
+            environmentMode = "HOME";
+        } else {
+            environmentMode = "GYM";
+        }
 
-        // 3. Recovery & Stress: Questionnaire q_recovery takes precedence
+        // Session time override from V6 Form (q_session_time)
+        int effectiveDurationMinutes = profile.sessionDurationMinutes();
+        Integer quizMinutes = parseIntRangeSafe(answers.get("q_session_time"), MIN_DURATION_MINUTES, MAX_DURATION_MINUTES);
+        if (quizMinutes != null) {
+            effectiveDurationMinutes = quizMinutes;
+        }
+
+        // 3. Recovery, Stress & Clinical PAR-Q+ Screening (V6 + Legacy)
         StressLevel stressLevel = profile.stressLevel();
         if (stressLevel == null && answers.containsKey("q08_stress")) {
             stressLevel = parseEnumSafe(StressLevel.class, answers.get("q08_stress"));
         }
 
+        String v6Readiness = upper(answers.get("q_readiness_recovery"));
         RecoveryCapacity recoveryCapacity = parseEnumSafe(RecoveryCapacity.class, answers.get("q_recovery"));
+        if (recoveryCapacity == null) {
+            if ("OPTIMAL".equals(v6Readiness)) recoveryCapacity = RecoveryCapacity.HIGH;
+            else if ("MODERATE_BALANCED".equals(v6Readiness)) recoveryCapacity = RecoveryCapacity.MODERATE;
+            else if ("FATIGUED_OR_STRESSED".equals(v6Readiness)) recoveryCapacity = RecoveryCapacity.LOW;
+        }
         if (recoveryCapacity == null) {
             recoveryCapacity = profile.recoveryCapacity();
         }
@@ -438,13 +537,32 @@ public class LocalWorkoutEngine {
             recoveryCapacity = parseEnumSafe(RecoveryCapacity.class, answers.get("q07_recovery"));
         }
 
+        Set<String> parqFlags = parseCsvTokens(answers.get("q_parq_health"));
+        boolean recentSedentary = parqFlags.contains("RECENT_SEDENTARY");
+        boolean hypertensionCaution = parqFlags.contains("HYPERTENSION_CONTROLLED");
+        boolean cardioCaution = parqFlags.contains("CARDIO_SYMPTOMS_CAUTION");
+        boolean postInjuryRehab = parqFlags.contains("POST_INJURY_REHAB");
+
+        Set<String> v6FocusTokens = parseCsvTokens(answers.get("q_focus_areas"));
+        Set<String> v6MobilityTokens = parseCsvTokens(answers.get("q_mobility_restrictions"));
+        Set<String> v6WeakLinkTokens = parseCsvTokens(answers.get("q_weak_links"));
+        String v6EffortStyle = upper(answers.get("q_effort_style"));
+        String v6Anthro = upper(answers.get("q_anthropometry_mechanics"));
+        String v6Lumbar = upper(answers.get("q_lumbar_axial_tolerance"));
+        String v6VolumeMrv = upper(answers.get("q_volume_mrv"));
+        String v6Asym = upper(answers.get("q_asymmetries_unilateral"));
+        String v6Warmup = upper(answers.get("q_warmup_protocol"));
+        String v6Concurrent = upper(answers.get("q_concurrent_activity"));
+        String progressionModel = upper(answers.get("q_progression_model"));
+
         BigDecimal sleepHours = profile.sleepHoursAvg();
         boolean lowSleep = sleepHours != null && sleepHours.compareTo(LOW_SLEEP_THRESHOLD) < 0;
         boolean irregularSleep = "IRREGULAR".equalsIgnoreCase(answers.get("q11_sleep_consistency"));
-        String volumeTolerance = upper(answers.get("q_volume_tolerance"));
+        String volumeTolerance = !v6VolumeMrv.isEmpty() ? v6VolumeMrv : upper(answers.get("q_volume_tolerance"));
         boolean lowSorenessTolerance = "LOW".equalsIgnoreCase(answers.get("q27_soreness_tolerance"))
                 || "LOW_MRV".equalsIgnoreCase(answers.get("bio_doms_mrv"))
-                || "LOW_VOLUME".equals(volumeTolerance);
+                || "LOW_VOLUME".equals(volumeTolerance)
+                || "LOW_MRV".equals(volumeTolerance);
         boolean drainedCns = "DRAINED".equalsIgnoreCase(answers.get("q12_cns_fatigue"));
 
         boolean recoveryRestricted = profile.age() >= 50
@@ -452,33 +570,116 @@ public class LocalWorkoutEngine {
                 || recoveryCapacity == RecoveryCapacity.LOW
                 || lowSleep
                 || irregularSleep
-                || drainedCns;
+                || drainedCns
+                || cardioCaution
+                || recentSedentary;
 
-        // V5 + Legacy questionnaire signals
+        // Map V6 answers seamlessly onto canonical context signals (backward compatible with V5 & V3)
         String focusArea = upper(answers.get("q_focus"));
+        if (focusArea.isEmpty() && !v6FocusTokens.isEmpty() && !v6FocusTokens.contains("BALANCED")) {
+            if (v6FocusTokens.contains("GLUTES_POSTERIOR") || v6FocusTokens.contains("QUADS")) focusArea = "LEGS_GLUTES";
+            else if (v6FocusTokens.contains("CHEST_UPPER") || v6FocusTokens.contains("SHOULDERS_3D")) focusArea = "CHEST_SHOULDERS";
+            else if (v6FocusTokens.contains("BACK_POSTURE")) focusArea = "BACK_POSTURE";
+            else if (v6FocusTokens.contains("ARMS")) focusArea = "ARMS";
+            else if (v6FocusTokens.contains("CORE_ABS")) focusArea = "CORE_ABS";
+        }
         String warmupPref = upper(answers.get("q_warmup"));
+        if (warmupPref.isEmpty() && !v6Warmup.isEmpty()) {
+            warmupPref = switch (v6Warmup) {
+                case "FULL_RAMP_REHAB" -> "FULL_RAMP_MOBILITY";
+                case "QUICK_ACTIVATION" -> "QUICK_SPECIFIC";
+                case "SELF_GUIDED" -> "NONE";
+                default -> "";
+            };
+        }
         String mobilityPrimary = upper(answers.get("q_mobility"));
         String jointCare = upper(answers.get("q_joint_care"));
         String intensityStyle = upper(answers.get("q_intensity_style"));
+        if (intensityStyle.isEmpty() && !v6EffortStyle.isEmpty()) {
+            intensityStyle = switch (v6EffortStyle) {
+                case "CONSERVATIVE_TECHNIQUE" -> "TRADITIONAL";
+                case "PROGRESSIVE_HYPERTROPHY" -> "PYRAMIDS_PROGRESSION";
+                case "TIME_EFFICIENT_DENSITY" -> "HIGH_DENSITY";
+                case "HIGH_INTENSITY_ADVANCED" -> "ADVANCED_INTENSITY";
+                default -> "";
+            };
+        }
         String squatComfort = upper(answers.get("q_squat_comfort"));
+        if (squatComfort.isEmpty() && "LONG_FEMURS_TORSO_LEAN".equals(v6Anthro)) {
+            squatComfort = "HIGH_LEAN_OR_STIFF";
+        }
         String pressComfort = upper(answers.get("q_press_comfort"));
+        if (pressComfort.isEmpty() && "LONG_ARMS_PRESS_LIMIT".equals(v6Anthro)) {
+            pressComfort = "PREFER_DUMBBELLS_MACHINES";
+        }
         String mobShoulders = upper(answers.get("q_mobility_shoulders"));
+        if (mobShoulders.isEmpty() && v6MobilityTokens.contains("SHOULDER_OVERHEAD")) mobShoulders = "RESTRICTED";
         String mobSpine = upper(answers.get("q_mobility_spine"));
+        if (mobSpine.isEmpty()) {
+            if ("LOW_AXIAL".equals(v6Lumbar)) mobSpine = "LUMBAR_SENSITIVE";
+            else if (v6MobilityTokens.contains("THORACIC_POSTURE")) mobSpine = "THORACIC_STIFF";
+        }
         String mobHips = upper(answers.get("q_mobility_hips"));
+        if (mobHips.isEmpty() && v6MobilityTokens.contains("HIP_FLEXION_ROTATION")) mobHips = "RESTRICTED";
         String mobKnees = upper(answers.get("q_mobility_knees"));
         String mobAnkles = upper(answers.get("q_mobility_ankles"));
+        if (mobAnkles.isEmpty() && v6MobilityTokens.contains("ANKLE_DORSIFLEXION")) mobAnkles = "HEELS_LIFT";
         String warmupSetsPref = upper(answers.get("q_warmup_sets"));
         String trainingQuality = upper(answers.get("q_training_quality"));
+        if (trainingQuality.isEmpty() && goal == TrainingGoal.GENERAL_HEALTH) {
+            trainingQuality = "CONTROL_TEMPO";
+        }
         String exerciseVariety = upper(answers.get("q_exercise_variety"));
+        if (exerciseVariety.isEmpty()) {
+            if ("PREFER_GUIDED_STABILITY".equals(v6Anthro)) exerciseVariety = "GUIDED_MACHINES";
+            else if ("VARIED_ANGLES".equals(progressionModel)) exerciseVariety = "HIGH_VARIETY";
+            else if ("DOUBLE_PROGRESSION".equals(progressionModel)) exerciseVariety = "CLASSIC_STAPLES";
+        }
         String weakPointUpper = upper(answers.get("q_weak_point_upper"));
+        if (weakPointUpper.isEmpty()) {
+            if (v6FocusTokens.contains("CHEST_UPPER")) weakPointUpper = "UPPER_CHEST";
+            else if (v6FocusTokens.contains("BACK_POSTURE")) weakPointUpper = "BACK_WIDTH";
+            else if (v6FocusTokens.contains("SHOULDERS_3D")) weakPointUpper = "SIDE_DELTS";
+            else if (v6FocusTokens.contains("ARMS")) weakPointUpper = "ARMS";
+        }
         String weakPointLower = upper(answers.get("q_weak_point_lower"));
+        if (weakPointLower.isEmpty()) {
+            if (v6FocusTokens.contains("GLUTES_POSTERIOR")) weakPointLower = "GLUTES";
+            else if (v6FocusTokens.contains("QUADS")) weakPointLower = "QUADS";
+        }
         String cardioConditioning = upper(answers.get("q_cardio_conditioning"));
+        if (cardioConditioning.isEmpty() && "WANT_METABOLIC_FINISHERS".equals(v6Concurrent)) {
+            cardioConditioning = "METABOLIC_EMOM_AMRAP";
+        }
         String sessionPace = upper(answers.get("q_session_pace"));
         String unilateralQ = upper(answers.get("q_unilateral_pref"));
+        if (unilateralQ.isEmpty() && !v6Asym.isEmpty()) {
+            unilateralQ = switch (v6Asym) {
+                case "NOTICEABLE_ASYMMETRY" -> "YES_EVERY_DAY";
+                case "BILATERAL_FOCUS" -> "MOSTLY_BILATERAL";
+                default -> "SOME_UNILATERAL";
+            };
+        }
         String corePriority = upper(answers.get("q_core_priority"));
+        if (corePriority.isEmpty() && (v6FocusTokens.contains("CORE_ABS") || v6WeakLinkTokens.contains("CORE_BRACING"))) {
+            corePriority = "HIGH_DIRECT_CORE";
+        }
         String gripForearms = upper(answers.get("q_grip_forearms"));
+        if (gripForearms.isEmpty() && v6WeakLinkTokens.contains("GRIP_FOREARMS")) {
+            gripForearms = "YES_LIMITS_PULLS";
+        }
         String failureProximity = upper(answers.get("q_failure_proximity"));
+        if (failureProximity.isEmpty() && !v6EffortStyle.isEmpty()) {
+            failureProximity = switch (v6EffortStyle) {
+                case "CONSERVATIVE_TECHNIQUE" -> "LEAVE_2_3";
+                case "HIGH_INTENSITY_ADVANCED" -> "NEAR_FAILURE_SAFE";
+                default -> "LEAVE_1";
+            };
+        }
         String scheduleConsistency = upper(answers.get("q_schedule_consistency"));
+        boolean gluteMediusValgus = v6WeakLinkTokens.contains("GLUTE_MEDIUS_VALGUS");
+        boolean scapularWeakLink = v6WeakLinkTokens.contains("SCAPULAR_STABILITY");
+        boolean hamstringTight = v6MobilityTokens.contains("HAMSTRING_POSTERIOR");
 
         // Legacy V3 Biomechanical questionnaire signals (backward compatible)
         String leverArms = upper(answers.get("bio_lever_arms"));
@@ -608,12 +809,14 @@ public class LocalWorkoutEngine {
         boolean prehabCuff = "YES_INCLUDE".equals(upper(answers.get("bio_prehab_cuff")))
                 || "MODERATE_TIGHT".equals(mobShoulders)
                 || "RESTRICTED".equals(mobShoulders)
-                || "SHOULDERS_SCAPULA".equals(mobilityPrimary);
+                || "SHOULDERS_SCAPULA".equals(mobilityPrimary)
+                || scapularWeakLink;
         String coreBias = upper(answers.get("bio_core_bias"));
-        if (coreBias.isEmpty() && ("CORE_ABS".equals(focusArea) || "HIGH_DIRECT_CORE".equals(corePriority))) {
+        if (coreBias.isEmpty() && ("CORE_ABS".equals(focusArea) || "HIGH_DIRECT_CORE".equals(corePriority) || v6WeakLinkTokens.contains("CORE_BRACING"))) {
             coreBias = "ANTI_EXTENSION";
         }
-        boolean highConcurrentCardio = "HIGH_CONCURRENT".equals(upper(answers.get("bio_cardio_block")));
+        boolean highConcurrentCardio = "HIGH_CONCURRENT".equals(upper(answers.get("bio_cardio_block")))
+                || "HIGH_CONCURRENT_SPORT".equals(v6Concurrent);
         boolean undulatingHlm = "UNDULATING_HLM".equals(upper(answers.get("bio_undulation_deload")));
         boolean fullSpecialization = "FULL_SPECIALIZATION".equals(upper(answers.get("bio_specialization_intensity")));
         boolean minimalistMastery = "MINIMALIST_MASTERY".equals(upper(answers.get("bio_mental_focus")))
@@ -635,12 +838,19 @@ public class LocalWorkoutEngine {
 
         boolean conservativeTechniques = "CONSERVATIVE".equalsIgnoreCase(answers.get("q18_technique_tolerance"))
                 || "TRADITIONAL".equals(intensityStyle)
+                || goal == TrainingGoal.GENERAL_HEALTH
+                || postInjuryRehab
+                || recentSedentary
+                || hypertensionCaution
+                || cardioCaution
                 || ("RIR_2_3".equals(rirIntensity) && "TRADITIONAL".equals(sessionDensity) && "DOUBLE_STRAIGHT".equals(progressionStyle));
         boolean highCadenceFocus = "HIGH".equalsIgnoreCase(answers.get("q19_mind_muscle"))
                 || "SENSITIVE".equalsIgnoreCase(answers.get("q13_joint_tolerance"))
                 || "LOVE_TUT".equals(eccentricTut)
                 || "CONTROL_TEMPO".equals(trainingQuality)
                 || "MILD_DISCOMFORT".equals(mobKnees)
+                || postInjuryRehab
+                || goal == TrainingGoal.GENERAL_HEALTH
                 || peakContractionPreference;
         boolean shortDurationDensity = (profile.sessionDurationMinutes() <= 40
                 || "ANTAGONIST_SUPERSET".equals(sessionDensity)
@@ -667,9 +877,11 @@ public class LocalWorkoutEngine {
         }
         Set<InjuryArea> injuryFlags = InjuryGuardrailEngine.parseFlags(combinedInjuries, answers.get("q09_injuries"));
 
-        // Merge priority muscles from q_focus, q_weak_point_upper/lower, and profile
+        // Merge priority muscles from q_focus_areas (multi-select), q_focus, q_weak_point_upper/lower, and profile
         List<String> priorityTokens = new ArrayList<>();
-        if (!focusArea.isEmpty() && !"BALANCED".equals(focusArea)) {
+        if (!v6FocusTokens.isEmpty() && !v6FocusTokens.contains("BALANCED")) {
+            priorityTokens.addAll(v6FocusTokens);
+        } else if (!focusArea.isEmpty() && !"BALANCED".equals(focusArea)) {
             priorityTokens.add(focusArea);
         } else {
             priorityTokens.addAll(profile.priorityMuscleGroups());
@@ -746,11 +958,31 @@ public class LocalWorkoutEngine {
 
         int warmupDrillCount = 0;
         if ("FULL_RAMP_MOBILITY".equals(warmupPref)) {
-            warmupDrillCount = profile.sessionDurationMinutes() <= 30 ? 1 : 2;
+            warmupDrillCount = effectiveDurationMinutes <= 30 ? 1 : 2;
         } else if ("QUICK_SPECIFIC".equals(warmupPref)) {
             warmupDrillCount = 1;
         } else if (warmupPref.isEmpty() && !mobilityAreas.isEmpty()) {
             warmupDrillCount = 1;
+        }
+        // PROACTIVE PHYSIOTHERAPY RULE: Active injuries or post-injury rehab ALWAYS trigger targeted mobility/activation warm-up drills!
+        if (!injuryFlags.isEmpty() || postInjuryRehab) {
+            int minRehabWarmup = effectiveDurationMinutes >= 45 ? 2 : 1;
+            warmupDrillCount = Math.max(warmupDrillCount, minRehabWarmup);
+        }
+        if (hamstringTight) {
+            mobilityAreas.add(MobilityArea.HIPS_SPINE);
+        }
+        if (injuryFlags.contains(InjuryArea.ANKLES_FEET)) {
+            mobilityAreas.add(MobilityArea.ANKLES);
+        }
+        if (injuryFlags.contains(InjuryArea.KNEES)) {
+            mobilityAreas.add(MobilityArea.KNEES);
+        }
+        if (injuryFlags.contains(InjuryArea.LOWER_BACK) || injuryFlags.contains(InjuryArea.HIPS)) {
+            mobilityAreas.add(MobilityArea.HIPS_SPINE);
+        }
+        if (injuryFlags.contains(InjuryArea.SHOULDERS) || injuryFlags.contains(InjuryArea.NECK_CERVICAL)) {
+            mobilityAreas.add(MobilityArea.SHOULDERS);
         }
 
         boolean favorMachinesFromQuestionnaire = "MACHINES_CABLES".equals(machineFatiguePref)
@@ -818,8 +1050,43 @@ public class LocalWorkoutEngine {
                 weakPointUpper,
                 weakPointLower,
                 corePriority,
-                scheduleConsistency
+                scheduleConsistency,
+                environmentMode,
+                effectiveDurationMinutes,
+                recentSedentary,
+                hypertensionCaution,
+                cardioCaution,
+                postInjuryRehab,
+                gluteMediusValgus,
+                scapularWeakLink,
+                progressionModel
         );
+    }
+
+    private static Set<String> parseCsvTokens(String raw) {
+        Set<String> out = new LinkedHashSet<>();
+        if (raw == null || raw.isBlank()) {
+            return out;
+        }
+        for (String part : raw.split(",")) {
+            String tk = part.trim().toUpperCase(Locale.ROOT);
+            if (!tk.isEmpty()) {
+                out.add(tk);
+            }
+        }
+        return out;
+    }
+
+    private static Integer parseIntRangeSafe(String raw, int min, int max) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            int parsed = Integer.parseInt(raw.trim());
+            return (parsed >= min && parsed <= max) ? parsed : null;
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private Integer parseDaysSafe(String raw) {
@@ -857,21 +1124,37 @@ public class LocalWorkoutEngine {
 
     private List<ClassifiedExercise> filterCatalogByEquipmentAndInjuries(
             List<ClassifiedExercise> fullCatalog,
-            ResolvedContext ctx
+            ResolvedContext ctx,
+            BiometricProfileInput profile,
+            boolean forHomeSession
     ) {
         List<ClassifiedExercise> equipFiltered;
-        if (ctx.equipmentAccess() == EquipmentAccess.CALISTHENICS) {
-            List<ClassifiedExercise> strictHome = fullCatalog.stream()
-                    .filter(c -> HomeCalisthenicsEngine.isZeroEquipmentHomeExercise(c.exercise()))
-                    .toList();
-            equipFiltered = strictHome.size() >= 6
-                    ? strictHome
-                    : fullCatalog.stream()
-                            .filter(c -> matchesEquipmentAccess(c.exercise().getEquipment(), ctx.equipmentAccess()))
-                            .toList();
+        if (forHomeSession) {
+            if (!profile.homeEquipment().isEmpty()) {
+                equipFiltered = fullCatalog.stream()
+                        .filter(c -> EquipmentCatalog.isAllowedAtHome(c.exercise(), profile.homeEquipment()))
+                        .toList();
+            } else if (ctx.equipmentAccess() == EquipmentAccess.HOME_DUMBBELLS
+                    || ctx.equipmentAccess() == EquipmentAccess.HOME_BARBELL
+                    || ctx.equipmentAccess() == EquipmentAccess.MINIMAL_BANDS) {
+                equipFiltered = fullCatalog.stream()
+                        .filter(c -> matchesEquipmentAccess(c.exercise().getEquipment(), ctx.equipmentAccess()))
+                        .toList();
+            } else {
+                List<ClassifiedExercise> strictHome = fullCatalog.stream()
+                        .filter(c -> HomeCalisthenicsEngine.isZeroEquipmentHomeExercise(c.exercise()))
+                        .toList();
+                equipFiltered = strictHome.size() >= 6
+                        ? strictHome
+                        : fullCatalog.stream()
+                                .filter(c -> matchesEquipmentAccess(c.exercise().getEquipment(), EquipmentAccess.CALISTHENICS))
+                                .toList();
+            }
         } else {
+            // Commercial Gym mode: apply full gym (or equipmentAccess) AND exclude every machine in missingGymEquipment!
             equipFiltered = fullCatalog.stream()
                     .filter(c -> matchesEquipmentAccess(c.exercise().getEquipment(), ctx.equipmentAccess()))
+                    .filter(c -> EquipmentCatalog.isAllowedInGym(c.exercise(), profile.missingGymEquipment()))
                     .toList();
         }
 
@@ -1302,6 +1585,7 @@ public class LocalWorkoutEngine {
             int transitionSeconds,
             List<ClassifiedExercise> workingCatalog,
             List<ClassifiedExercise> fullCatalog,
+            boolean isHomeDay,
             Map<UUID, Integer> weeklyUsageCount,
             Map<UUID, BigDecimal> calibratedWeightsByExercise,
             AppLanguage lang
@@ -1317,13 +1601,15 @@ public class LocalWorkoutEngine {
         Set<UUID> usedInDay = new HashSet<>();
         Set<String> usedSubPatternsInDay = new HashSet<>();
 
-        // Prepend 1-2 real scientific warmup & mobility exercises from the catalog when requested
+        // Prepend 1-2 real scientific warmup, mobility & injury-rehab exercises from the catalog when requested or injured
         if (ctx.warmupDrillCount() > 0) {
             List<DraftItem> warmupDrills = buildWarmupMobilityDrills(
                     blueprint,
+                    profile,
                     ctx,
                     workingCatalog,
                     fullCatalog,
+                    isHomeDay,
                     usedInDay,
                     weeklyUsageCount,
                     lang
@@ -1346,11 +1632,11 @@ public class LocalWorkoutEngine {
         boolean assignedRestPauseOrMyo = false;
         int supersetPairCounter = 0;
 
-        List<SlotSpec> effectiveSlots = new ArrayList<>(blueprint.slots());
+        List<SlotSpec> effectiveSlots = applyTherapeuticSlotRebalancing(new ArrayList<>(blueprint.slots()), ctx);
         boolean hasCoreSlot = effectiveSlots.stream().anyMatch(s -> s.candidateGroups().contains(MuscleGroup.CORE));
         if (("HIGH_DIRECT_CORE".equals(ctx.corePriority()) || "CORE_ABS".equals(ctx.focusArea())) && !hasCoreSlot) {
             effectiveSlots.add(SlotSpec.accessory(MuscleGroup.CORE));
-        } else if ("MINIMAL".equals(ctx.corePriority()) && effectiveSlots.size() > 4) {
+        } else if ("MINIMAL".equals(ctx.corePriority()) && effectiveSlots.size() > 4 && !ctx.injuryFlags().contains(InjuryArea.LOWER_BACK)) {
             boolean isLowerOrFullDay = effectiveSlots.stream().anyMatch(
                     s -> s.candidateGroups().contains(MuscleGroup.QUADS)
                             || s.candidateGroups().contains(MuscleGroup.HAMSTRINGS_GLUTES)
@@ -1366,7 +1652,7 @@ public class LocalWorkoutEngine {
                 break;
             }
             ClassifiedExercise selected = selectExerciseForSlot(
-                    slot, profile, ctx, bmi, workingCatalog, fullCatalog, usedInDay, usedSubPatternsInDay, weeklyUsageCount
+                    slot, profile, ctx, bmi, workingCatalog, fullCatalog, isHomeDay, usedInDay, usedSubPatternsInDay, weeklyUsageCount
             );
             if (selected == null) {
                 continue;
@@ -1462,7 +1748,7 @@ public class LocalWorkoutEngine {
 
         if (drafts.isEmpty()) {
             ClassifiedExercise fallback = selectExerciseForSlot(
-                    blueprint.slots().get(0), profile, ctx, bmi, workingCatalog, fullCatalog, usedInDay, usedSubPatternsInDay, weeklyUsageCount
+                    blueprint.slots().get(0), profile, ctx, bmi, workingCatalog, fullCatalog, isHomeDay, usedInDay, usedSubPatternsInDay, weeklyUsageCount
             );
             if (fallback == null) {
                 fallback = fullCatalog.get(0);
@@ -1900,11 +2186,98 @@ public class LocalWorkoutEngine {
         );
     }
 
+    /**
+     * Proactively rebalances workout slots to strengthen the protective musculature
+     * around the athlete's reported injuries (evidence-based sports physiotherapy):
+     *  - Knee injury -> emphasizes Glutes/Hip Abductors + Hamstrings + Calves first
+     *  - Ankle/Foot injury -> guarantees controlled Calves (soleus HSR) + Glute/Hip stability
+     *  - Lower-back injury -> guarantees McGill anti-extension Core stabilization slot
+     *  - Shoulder/Cervical injury -> guarantees Rear Delt / Rotator Cuff / Scapular stability slot
+     */
+    private List<SlotSpec> applyTherapeuticSlotRebalancing(List<SlotSpec> slots, ResolvedContext ctx) {
+        if ((ctx.injuryFlags().isEmpty() && !ctx.gluteMediusValgus() && !ctx.scapularWeakLink()) || slots.isEmpty()) {
+            return slots;
+        }
+        boolean isLowerDay = slots.stream().flatMap(s -> s.candidateGroups().stream())
+                .anyMatch(g -> g == MuscleGroup.QUADS || g == MuscleGroup.HAMSTRINGS_GLUTES || g == MuscleGroup.LOWER_ANY);
+        boolean isUpperDay = slots.stream().flatMap(s -> s.candidateGroups().stream())
+                .anyMatch(g -> g == MuscleGroup.CHEST || g == MuscleGroup.BACK_VERTICAL || g == MuscleGroup.BACK_HORIZONTAL
+                        || g == MuscleGroup.BACK_ANY || g == MuscleGroup.SHOULDERS_PRESS || g == MuscleGroup.SHOULDERS_ISOLATION);
+
+        List<SlotSpec> rebalanced = new ArrayList<>(slots);
+
+        // KNEE REHAB: prioritize protective kinetic chain (glutes + hamstrings + calves) before high-shear quad slots
+        if (isLowerDay && ctx.injuryFlags().contains(InjuryArea.KNEES)) {
+            int quadCount = 0;
+            for (int i = 0; i < rebalanced.size(); i++) {
+                SlotSpec s = rebalanced.get(i);
+                boolean isQuadPrimary = s.candidateGroups().size() == 1 && s.candidateGroups().get(0) == MuscleGroup.QUADS;
+                if (isQuadPrimary) {
+                    quadCount++;
+                    if (quadCount == 1) {
+                        // First slot becomes Glute/Posterior foundation (protects kneecap & ACL!)
+                        rebalanced.set(i, SlotSpec.primaryCompound(MuscleGroup.HAMSTRINGS_GLUTES, MuscleGroup.LOWER_ANY));
+                    } else if (quadCount >= 3) {
+                        rebalanced.set(i, SlotSpec.accessory(MuscleGroup.HAMSTRINGS_GLUTES));
+                    }
+                }
+            }
+            boolean hasCalf = rebalanced.stream().anyMatch(s -> s.candidateGroups().contains(MuscleGroup.CALVES));
+            if (!hasCalf) {
+                rebalanced.add(Math.min(rebalanced.size(), 4), SlotSpec.accessory(MuscleGroup.CALVES));
+            }
+        }
+
+        // ANKLE / FOOT REHAB: guarantee seated soleus/calf HSR + hip/glute stability on lower days
+        if (isLowerDay && ctx.injuryFlags().contains(InjuryArea.ANKLES_FEET)) {
+            boolean hasCalf = rebalanced.stream().anyMatch(s -> s.candidateGroups().contains(MuscleGroup.CALVES));
+            if (!hasCalf) {
+                rebalanced.add(Math.min(rebalanced.size(), 3), SlotSpec.accessory(MuscleGroup.CALVES));
+            }
+            boolean hasGluteHam = rebalanced.stream().anyMatch(s -> s.candidateGroups().contains(MuscleGroup.HAMSTRINGS_GLUTES));
+            if (!hasGluteHam) {
+                rebalanced.add(Math.min(rebalanced.size(), 2), SlotSpec.compound(MuscleGroup.HAMSTRINGS_GLUTES));
+            }
+        }
+
+        // GLUTE MEDIUS VALGUS or HIP INJURY: guarantee glute/hip abductor work on lower days
+        if (isLowerDay && (ctx.gluteMediusValgus() || ctx.injuryFlags().contains(InjuryArea.HIPS))) {
+            long gluteSlots = rebalanced.stream().filter(s -> s.candidateGroups().contains(MuscleGroup.HAMSTRINGS_GLUTES)).count();
+            if (gluteSlots < 2) {
+                rebalanced.add(Math.min(rebalanced.size(), 3), SlotSpec.accessory(MuscleGroup.HAMSTRINGS_GLUTES));
+            }
+        }
+
+        // LUMBAR REHAB: guarantee McGill anti-extension Core slot on lower and back days
+        if (ctx.injuryFlags().contains(InjuryArea.LOWER_BACK)) {
+            boolean isBackOrLower = isLowerDay || slots.stream().flatMap(s -> s.candidateGroups().stream())
+                    .anyMatch(g -> g == MuscleGroup.BACK_ANY || g == MuscleGroup.BACK_HORIZONTAL || g == MuscleGroup.BACK_VERTICAL);
+            boolean hasCore = rebalanced.stream().anyMatch(s -> s.candidateGroups().contains(MuscleGroup.CORE));
+            if (isBackOrLower && !hasCore) {
+                rebalanced.add(SlotSpec.accessory(MuscleGroup.CORE));
+            }
+        }
+
+        // SHOULDER / CERVICAL / SCAPULAR REHAB: guarantee rotator cuff / rear delt / scapular slot on upper days
+        if (isUpperDay && (ctx.injuryFlags().contains(InjuryArea.SHOULDERS)
+                || ctx.injuryFlags().contains(InjuryArea.NECK_CERVICAL)
+                || ctx.scapularWeakLink())) {
+            boolean hasShoulderIso = rebalanced.stream().anyMatch(s -> s.candidateGroups().contains(MuscleGroup.SHOULDERS_ISOLATION));
+            if (!hasShoulderIso) {
+                rebalanced.add(Math.min(rebalanced.size(), 4), SlotSpec.accessory(MuscleGroup.SHOULDERS_ISOLATION));
+            }
+        }
+
+        return rebalanced;
+    }
+
     private List<DraftItem> buildWarmupMobilityDrills(
             DayBlueprint blueprint,
+            BiometricProfileInput profile,
             ResolvedContext ctx,
             List<ClassifiedExercise> workingCatalog,
             List<ClassifiedExercise> fullCatalog,
+            boolean isHomeDay,
             Set<UUID> usedInDay,
             Map<UUID, Integer> weeklyUsageCount,
             AppLanguage lang
@@ -1914,22 +2287,42 @@ public class LocalWorkoutEngine {
             return List.of();
         }
         boolean isLowerDay = blueprint.slots().stream()
-                .limit(2)
+                .limit(3)
                 .flatMap(s -> s.candidateGroups().stream())
                 .anyMatch(g -> g == MuscleGroup.QUADS || g == MuscleGroup.HAMSTRINGS_GLUTES || g == MuscleGroup.LOWER_ANY);
         boolean isUpperDay = blueprint.slots().stream()
-                .limit(2)
+                .limit(3)
                 .flatMap(s -> s.candidateGroups().stream())
                 .anyMatch(g -> g == MuscleGroup.CHEST || g == MuscleGroup.BACK_VERTICAL || g == MuscleGroup.BACK_HORIZONTAL
                         || g == MuscleGroup.BACK_ANY || g == MuscleGroup.SHOULDERS_PRESS || g == MuscleGroup.SHOULDERS_ISOLATION);
+
+        // Equipment-safe mobility pool (includes stretches & rehab drills that workingCatalog excluded as non-working exercises!)
+        List<ClassifiedExercise> equipSafeMobilityPool = fullCatalog.stream()
+                .filter(c -> {
+                    if (isHomeDay) {
+                        if (!profile.homeEquipment().isEmpty()) {
+                            return EquipmentCatalog.isAllowedAtHome(c.exercise(), profile.homeEquipment());
+                        }
+                        if (ctx.equipmentAccess() != EquipmentAccess.FULL_GYM && ctx.equipmentAccess() != EquipmentAccess.CALISTHENICS) {
+                            return matchesEquipmentAccess(c.exercise().getEquipment(), ctx.equipmentAccess());
+                        }
+                        return EquipmentCatalog.isAllowedAtHome(c.exercise(), List.of());
+                    }
+                    return matchesEquipmentAccess(c.exercise().getEquipment(), ctx.equipmentAccess())
+                            && EquipmentCatalog.isAllowedInGym(c.exercise(), profile.missingGymEquipment());
+                })
+                .toList();
+        if (equipSafeMobilityPool.isEmpty()) {
+            equipSafeMobilityPool = workingCatalog;
+        }
 
         List<DraftItem> drills = new ArrayList<>(needed);
         Set<UUID> pickedIds = new HashSet<>(usedInDay);
 
         for (int i = 0; i < needed; i++) {
-            boolean preferMobilityFocus = (i == 0 && !ctx.mobilityAreas().isEmpty()) || (i == 1);
+            boolean preferMobilityFocus = (i == 0 && (!ctx.mobilityAreas().isEmpty() || !ctx.injuryFlags().isEmpty())) || (i == 1);
             ClassifiedExercise best = pickWarmupExercise(
-                    workingCatalog, fullCatalog, pickedIds, weeklyUsageCount, ctx, isLowerDay, isUpperDay, preferMobilityFocus
+                    equipSafeMobilityPool, workingCatalog, pickedIds, weeklyUsageCount, ctx, isLowerDay, isUpperDay, preferMobilityFocus
             );
             if (best == null) {
                 break;
@@ -1939,15 +2332,23 @@ public class LocalWorkoutEngine {
             String nameLower = best.exercise().getNameEn().toLowerCase(Locale.ROOT);
             boolean isStaticHold = nameLower.contains("stretch") || nameLower.contains("plank") || nameLower.contains("pose") || nameLower.contains("hold");
             TrainingTechnique technique = isStaticHold ? TrainingTechnique.STRAIGHT_SETS : TrainingTechnique.TEMPO_TRAINING;
-            String cadence = isStaticHold ? null : "2-1-1-0";
+            String cadence = isStaticHold ? null : "3-1-2-0";
             String repsTarget = isStaticHold ? "30s" : "12-15";
 
+            boolean isInjuryRehabDrill = !ctx.injuryFlags().isEmpty()
+                    && InjuryRehabCatalog.scoreRehabWarmupMatch(best.exercise(), ctx.injuryFlags(), isLowerDay, isUpperDay) > 0;
             String focusLabel = resolveWarmupFocusLabel(ctx, isLowerDay, isUpperDay, lang);
-            String note = tr(lang,
-                    "Aquecimento científico e mobilidade (%s): 2 séries leves e controladas para lubrificar articulações e ativar a musculatura antes das cargas principais.",
-                    "Scientific warm-up & mobility (%s): 2 light, controlled sets to lubricate joints and prime target muscles before working loads.",
-                    "Calentamiento científico y movilidad (%s): 2 series ligeras y controladas para lubricar articulaciones y activar la musculatura antes de las cargas principales."
-            ).formatted(focusLabel);
+            String note = isInjuryRehabDrill
+                    ? tr(lang,
+                            "Aquecimento fisioterapêutico e mobilidade (%s): 2 séries leves, lentas e sem dor (≤ 3/10) para preparar e reabilitar a articulação antes do treino.",
+                            "Physiotherapy warm-up & mobility (%s): 2 light, slow pain-free sets (≤ 3/10) to mobilize and rehabilitate the joint before main sets.",
+                            "Calentamiento fisioterapéutico (%s): 2 series ligeras y controladas sin dolor (≤ 3/10) antes de las cargas principales."
+                    ).formatted(focusLabel)
+                    : tr(lang,
+                            "Aquecimento científico e mobilidade (%s): 2 séries leves e controladas para lubrificar articulações e ativar a musculatura antes das cargas principais.",
+                            "Scientific warm-up & mobility (%s): 2 light, controlled sets to lubricate joints and prime target muscles before working loads.",
+                            "Calentamiento científico y movilidad (%s): 2 series ligeras y controladas para lubricar articulaciones y activar la musculatura antes de las cargas principales."
+                    ).formatted(focusLabel);
 
             drills.add(new DraftItem(
                     best,
@@ -1971,8 +2372,8 @@ public class LocalWorkoutEngine {
     }
 
     private ClassifiedExercise pickWarmupExercise(
-            List<ClassifiedExercise> workingCatalog,
-            List<ClassifiedExercise> fullCatalog,
+            List<ClassifiedExercise> primaryMobilityPool,
+            List<ClassifiedExercise> fallbackPool,
             Set<UUID> excludedIds,
             Map<UUID, Integer> weeklyUsageCount,
             ResolvedContext ctx,
@@ -1981,13 +2382,13 @@ public class LocalWorkoutEngine {
             boolean preferMobilityFocus
     ) {
         ClassifiedExercise best = pickBestWarmupFromPool(
-                workingCatalog, excludedIds, weeklyUsageCount, ctx, isLowerDay, isUpperDay, preferMobilityFocus
+                primaryMobilityPool, excludedIds, weeklyUsageCount, ctx, isLowerDay, isUpperDay, preferMobilityFocus
         );
         if (best != null) {
             return best;
         }
         return pickBestWarmupFromPool(
-                fullCatalog, excludedIds, weeklyUsageCount, ctx, isLowerDay, isUpperDay, preferMobilityFocus
+                fallbackPool, excludedIds, weeklyUsageCount, ctx, isLowerDay, isUpperDay, preferMobilityFocus
         );
     }
 
@@ -2059,24 +2460,31 @@ public class LocalWorkoutEngine {
                 continue;
             }
 
+            // Clinical physiotherapy warm-up match takes top priority whenever user has an active injury!
+            int rehabWarmupScore = InjuryRehabCatalog.scoreRehabWarmupMatch(c.exercise(), ctx.injuryFlags(), isLowerDay, isUpperDay);
+            score += rehabWarmupScore;
+
             // Match user's reported stiff joints ONLY when relevant to today's regional focus
             if (ctx.mobilityAreas().contains(MobilityArea.SHOULDERS) && !lowerOnlyDay
-                    && (name.contains("face pull") || name.contains("shoulder") || name.contains("rotator")
-                    || name.contains("rear delt") || "shoulders".equals(bp))) {
-                score += 55;
+                    && (name.contains("external rotation") || name.contains("scapula") || name.contains("rear delt")
+                    || name.contains("reverse fly") || name.contains("shoulder") || "shoulders".equals(bp))) {
+                score += 60;
             }
             if (ctx.mobilityAreas().contains(MobilityArea.HIPS_SPINE)
                     && (name.contains("glute bridge") || name.contains("dead bug") || name.contains("hip")
-                    || name.contains("plank") || name.contains("pelvic") || "waist".equals(bp))) {
-                score += isLowerDay ? 55 : 25;
+                    || name.contains("plank") || name.contains("pelvic") || name.contains("piriformis")
+                    || name.contains("frog") || "waist".equals(bp))) {
+                score += isLowerDay ? 60 : 28;
             }
             if (ctx.mobilityAreas().contains(MobilityArea.KNEES) && !upperOnlyDay
-                    && (name.contains("glute bridge") || name.contains("leg curl") || name.contains("quad") || name.contains("stretch"))) {
-                score += 45;
+                    && (name.contains("glute bridge") || name.contains("abduction") || name.contains("hamstring stretch")
+                    || name.contains("leg curl") || name.contains("circles knee"))) {
+                score += 55;
             }
             if (ctx.mobilityAreas().contains(MobilityArea.ANKLES) && !upperOnlyDay
-                    && (name.contains("calf") || name.contains("ankle") || "lower legs".equals(bp) || name.contains("goblet"))) {
-                score += 55;
+                    && (name.contains("ankle") || name.contains("calf stretch") || name.contains("peroneal")
+                    || name.contains("tibialis") || name.contains("calf") || "lower legs".equals(bp))) {
+                score += 70;
             }
 
             // Match the day's regional focus
@@ -2633,10 +3041,17 @@ public class LocalWorkoutEngine {
         }
 
         String executionCue = buildExecutionCoachingCue(selected, ctx, lang);
+        String clinicalCautionCue = "";
+        if (ctx.hypertensionCaution()) {
+            clinicalCautionCue = tr(lang,
+                    " Respiração (PA controlada): expire na força sem prender o ar (evite manobra de Valsalva).",
+                    " Breathing (BP care): exhale smoothly during effort; avoid holding breath (no Valsalva).",
+                    " Respiración (TA controlada): exhala en el esfuerzo sin contener el aire.");
+        }
         String progressionCue = compound
                 ? tr(lang, " Ao fechar o topo da faixa com técnica limpa, suba +2,5 kg.", " Once you hit the top of the rep range cleanly, add +2.5 kg.", " Al completar el tope de repeticiones con buena técnica, sube +2,5 kg.")
                 : tr(lang, " Ao fechar todas as séries limpas, aumente a menor carga disponível (+1 a +2 kg).", " Once all sets feel clean at the top range, add the smallest load step (+1–2 kg).", " Al cerrar todas las series limpias, sube el menor incremento (+1–2 kg).");
-        String fullBioCue = executionCue + bioCue + progressionCue;
+        String fullBioCue = executionCue + bioCue + clinicalCautionCue + progressionCue;
 
         return switch (technique) {
             case TEMPO_TRAINING -> tr(lang,
@@ -2859,25 +3274,26 @@ public class LocalWorkoutEngine {
             BigDecimal bmi,
             List<ClassifiedExercise> workingCatalog,
             List<ClassifiedExercise> fullCatalog,
+            boolean isHomeDay,
             Set<UUID> usedInDay,
             Set<String> usedSubPatternsInDay,
             Map<UUID, Integer> weeklyUsageCount
     ) {
         for (MuscleGroup group : slot.candidateGroups()) {
             ClassifiedExercise match = pickBestInGroup(
-                    group, slot.compoundSlot(), profile, ctx, bmi, workingCatalog, usedInDay, usedSubPatternsInDay, weeklyUsageCount
+                    group, slot.compoundSlot(), profile, ctx, bmi, workingCatalog, isHomeDay, usedInDay, usedSubPatternsInDay, weeklyUsageCount
             );
             if (match != null) {
                 return match;
             }
         }
         ClassifiedExercise workingFallback = pickBestFallback(
-                slot.compoundSlot(), profile, ctx, bmi, workingCatalog, usedInDay, usedSubPatternsInDay, weeklyUsageCount
+                slot.compoundSlot(), profile, ctx, bmi, workingCatalog, isHomeDay, usedInDay, usedSubPatternsInDay, weeklyUsageCount
         );
         if (workingFallback != null) {
             return workingFallback;
         }
-        return pickBestFallback(slot.compoundSlot(), profile, ctx, bmi, fullCatalog, usedInDay, usedSubPatternsInDay, weeklyUsageCount);
+        return pickBestFallback(slot.compoundSlot(), profile, ctx, bmi, fullCatalog, isHomeDay, usedInDay, usedSubPatternsInDay, weeklyUsageCount);
     }
 
     private ClassifiedExercise pickBestInGroup(
@@ -2887,6 +3303,7 @@ public class LocalWorkoutEngine {
             ResolvedContext ctx,
             BigDecimal bmi,
             List<ClassifiedExercise> catalog,
+            boolean isHomeDay,
             Set<UUID> usedInDay,
             Set<String> usedSubPatternsInDay,
             Map<UUID, Integer> weeklyUsageCount
@@ -2901,7 +3318,7 @@ public class LocalWorkoutEngine {
             if (!candidate.matches(group)) {
                 continue;
             }
-            int score = scoreCandidate(candidate, preferCompound, profile, ctx, bmi, usedSubPatternsInDay, weeklyUsageCount);
+            int score = scoreCandidate(candidate, preferCompound, profile, ctx, bmi, isHomeDay, usedSubPatternsInDay, weeklyUsageCount);
             if (score > bestScore) {
                 bestScore = score;
                 best = candidate;
@@ -2916,6 +3333,7 @@ public class LocalWorkoutEngine {
             ResolvedContext ctx,
             BigDecimal bmi,
             List<ClassifiedExercise> catalog,
+            boolean isHomeDay,
             Set<UUID> usedInDay,
             Set<String> usedSubPatternsInDay,
             Map<UUID, Integer> weeklyUsageCount
@@ -2934,7 +3352,7 @@ public class LocalWorkoutEngine {
                     && conflictsWithInjuries(candidate, ctx.injuryFlags(), ctx.restrictedOverhead())) {
                 continue;
             }
-            int score = scoreCandidate(candidate, preferCompound, profile, ctx, bmi, usedSubPatternsInDay, weeklyUsageCount);
+            int score = scoreCandidate(candidate, preferCompound, profile, ctx, bmi, isHomeDay, usedSubPatternsInDay, weeklyUsageCount);
             if (score > bestScore) {
                 bestScore = score;
                 best = candidate;
@@ -2949,6 +3367,7 @@ public class LocalWorkoutEngine {
             BiometricProfileInput profile,
             ResolvedContext ctx,
             BigDecimal bmi,
+            boolean isHomeDay,
             Set<String> usedSubPatternsInDay,
             Map<UUID, Integer> weeklyUsageCount
     ) {
@@ -3134,8 +3553,18 @@ public class LocalWorkoutEngine {
         } else if ("HAMSTRINGS_FOCUS".equals(ctx.posteriorEmphasis()) && bio.movementPattern() == MovementPattern.HIP_HINGE) {
             score += 35;
         }
-        if (ctx.prehabCuff() && nameEn.contains("face pull")) {
-            score += 40;
+        if (ctx.prehabCuff() && (nameEn.contains("external rotation") || nameEn.contains("rear delt")
+                || nameEn.contains("reverse fly") || nameEn.contains("scapula push"))) {
+            score += 48;
+        }
+        if (ctx.gluteMediusValgus() && (nameEn.contains("abduction") || nameEn.contains("glute bridge") || nameEn.contains("hip thrust"))) {
+            score += 52;
+        }
+        if (ctx.hypertensionCaution() && (candidate.heavyAxialBarbell() || candidate.highDemandBodyweight())) {
+            score -= 65;
+        }
+        if (isHomeDay && !profile.homeEquipment().isEmpty()) {
+            score += EquipmentCatalog.homeEquipmentUtilizationBonus(candidate.exercise(), profile.homeEquipment());
         }
         if ("ANTI_EXTENSION".equals(ctx.coreBias()) && bio.movementPattern() == MovementPattern.CORE_ANTI_EXT) {
             score += 40;
@@ -4179,14 +4608,38 @@ public class LocalWorkoutEngine {
         if (!ctx.focusArea().isEmpty() && !"BALANCED".equals(ctx.focusArea())) {
             sb.append("Foco em ").append(translateFocusAreaPt(ctx.focusArea())).append(". ");
         }
+        if ("HOME".equals(ctx.environmentMode())) {
+            sb.append("Treino em casa configurado com: ")
+                    .append(EquipmentCatalog.describeHomeGearSummary(profile.homeEquipment(), AppLanguage.PT_BR))
+                    .append(". ");
+        } else if ("HYBRID".equals(ctx.environmentMode())) {
+            sb.append("Modo híbrido: academia nos dias principais + dia em casa usando ")
+                    .append(EquipmentCatalog.describeHomeGearSummary(profile.homeEquipment(), AppLanguage.PT_BR))
+                    .append(". ");
+        } else if (!profile.missingGymEquipment().isEmpty()) {
+            sb.append("Academia personalizada: ").append(profile.missingGymEquipment().size())
+                    .append(" aparelho(s) indisponível(is) substituído(s) automaticamente. ");
+        }
         if ("LONG_FEMURS".equals(ctx.leverArms()) || ctx.lowAxialPreference()) {
-            sb.append("Exercícios com menor carga na coluna. ");
+            sb.append("Exercícios com menor carga axial na coluna. ");
         }
         if (ctx.stretchBiasedPreference()) {
             sb.append("Prioridade em amplitude e alongamento controlado. ");
         }
         if (!ctx.injuryFlags().isEmpty()) {
-            sb.append("Lesões da ficha protegidas com substituições seguras. ");
+            String rehabSummary = InjuryRehabCatalog.summarizeActiveRehabProtocols(
+                    profile.injuriesLimitations(), ctx.injuryFlags(), AppLanguage.PT_BR
+            );
+            sb.append("Fisioterapia e proteção articular ativas: ").append(rehabSummary).append(". ");
+        }
+        if (ctx.hypertensionCaution()) {
+            sb.append("Protocolo PA controlada: sem sobrecarga Valsalva extrema, respiração contínua. ");
+        }
+        if (ctx.recentSedentary()) {
+            sb.append("Readaptação gradual ACSM ativa para retorno seguro aos treinos. ");
+        }
+        if (ctx.cardioCaution()) {
+            sb.append("Intensidade moderada segura (RPE ≤ 7); recomendamos acompanhamento médico. ");
         }
 
         sb.append("Descanso: ").append(rest.compoundRest()).append("s principais / ")
@@ -4532,7 +4985,16 @@ public class LocalWorkoutEngine {
             String weakPointUpper,
             String weakPointLower,
             String corePriority,
-            String scheduleConsistency
+            String scheduleConsistency,
+            String environmentMode,
+            int effectiveDurationMinutes,
+            boolean recentSedentary,
+            boolean hypertensionCaution,
+            boolean cardioCaution,
+            boolean postInjuryRehab,
+            boolean gluteMediusValgus,
+            boolean scapularWeakLink,
+            String progressionModel
     ) {
     }
 

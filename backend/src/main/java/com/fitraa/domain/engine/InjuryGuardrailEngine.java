@@ -94,7 +94,7 @@ public final class InjuryGuardrailEngine {
         }
         if (containsAny(norm,
                 "tornozelo", "ankle", "tobillo", "pe ", "pes ", "fascite", "plantar",
-                "aquiles", "calcaneo", "entorse", "esporao", "canelite", "tibial")) {
+                "aquiles", "achilles", "calcaneo", "entorse", "esporao", "canelite", "tibial", "fibular")) {
             target.add(InjuryArea.ANKLES_FEET);
         }
         if (containsAny(norm,
@@ -314,6 +314,8 @@ public final class InjuryGuardrailEngine {
 
         if (areas.contains(InjuryArea.SHOULDERS)) {
             if (nameEn.contains("face pull")
+                    || nameEn.contains("external rotation")
+                    || nameEn.contains("scapula push")
                     || nameEn.contains("neutral")
                     || nameEn.contains("hammer")
                     || nameEn.contains("chest press")
@@ -321,7 +323,7 @@ public final class InjuryGuardrailEngine {
                     || nameEn.contains("rear delt")
                     || nameEn.contains("reverse fly")
                     || nameEn.contains("landmine")) {
-                bonus += 42;
+                bonus += 48;
             }
             if (machineOrCable && (bio.movementPattern() == MovementPattern.HORIZONTAL_PUSH
                     || bio.movementPattern() == MovementPattern.INCLINE_PUSH
@@ -329,6 +331,9 @@ public final class InjuryGuardrailEngine {
                 bonus += 25;
             }
         }
+
+        // Add physiotherapy therapeutic strengthening alignment from InjuryRehabCatalog
+        bonus += InjuryRehabCatalog.scoreRehabStrengthBonus(exercise, areas);
 
         if (areas.contains(InjuryArea.WRISTS_ELBOWS)) {
             if (nameEn.contains("hammer")
@@ -361,13 +366,17 @@ public final class InjuryGuardrailEngine {
         }
 
         if (areas.contains(InjuryArea.ANKLES_FEET)) {
-            if (nameEn.contains("seated")
+            if (nameEn.contains("seated calf")
+                    || nameEn.contains("rotary calf")
+                    || nameEn.contains("ankle circles")
+                    || nameEn.contains("abduction")
+                    || nameEn.contains("seated")
                     || nameEn.contains("lying")
                     || nameEn.contains("leg curl")
                     || nameEn.contains("leg extension")
                     || nameEn.contains("hip thrust")
                     || nameEn.contains("glute bridge")) {
-                bonus += 38;
+                bonus += 44;
             }
         }
 
@@ -437,11 +446,13 @@ public final class InjuryGuardrailEngine {
                     " Cuidado de hombro: codos a ~45°.");
         }
         if (areas.contains(InjuryArea.KNEES)
-                && (subPattern.equals("SQUAT_PATTERN") || subPattern.equals("LEG_PRESS_PATTERN") || subPattern.equals("LUNGE_UNILATERAL"))) {
+                && (subPattern.equals("SQUAT_PATTERN") || subPattern.equals("LEG_PRESS_PATTERN")
+                || subPattern.equals("LUNGE_UNILATERAL") || subPattern.equals("GLUTE_BRIDGE")
+                || subPattern.equals("HIP_HINGE") || subPattern.equals("CALF_RAISE"))) {
             return tr(lang,
-                    " Cuidado com o joelho: controle a descida sem quicar.",
-                    " Knee care: control the descent without bouncing.",
-                    " Cuidado de rodilla: controla la bajada sin rebotar.");
+                    " Fisioterapia do joelho: fortalece a cadeia protetora (glúteo/posterior/panturrilha); controle a descida sem dor acima de 3/10.",
+                    " Knee physio: strengthens protective chain (glutes/hamstrings/calves); control descent keeping discomfort ≤ 3/10.",
+                    " Fisioterapia de rodilla: fortalece cadena protectora; controla la bajada con molestia ≤ 3/10.");
         }
         if (areas.contains(InjuryArea.LOWER_BACK)
                 && (subPattern.equals("HIP_HINGE") || subPattern.equals("HORIZONTAL_ROW") || subPattern.equals("SQUAT_PATTERN"))) {
@@ -472,11 +483,11 @@ public final class InjuryGuardrailEngine {
                     " Cuidado cervical: relaja el trapecio y mantén la mirada neutra.");
         }
         if (areas.contains(InjuryArea.ANKLES_FEET)
-                && (subPattern.equals("CALF_RAISE") || subPattern.equals("SQUAT_PATTERN"))) {
+                && (subPattern.equals("CALF_RAISE") || subPattern.equals("SQUAT_PATTERN") || subPattern.equals("LEG_PRESS_PATTERN") || subPattern.equals("GLUTE_BRIDGE"))) {
             return tr(lang,
-                    " Cuidado com o tornozelo: evite impacto e faça amplitude controlada.",
-                    " Ankle care: avoid impact and use controlled range.",
-                    " Cuidado de tobillo: evita impacto y controla el recorrido.");
+                    " Fisioterapia do tornozelo: movimento lento e sem impacto (3-1-2-0), fortalecendo sóleo e estabilidade do quadril.",
+                    " Ankle physio: slow zero-impact tempo (3-1-2-0), strengthening soleus and hip stability.",
+                    " Fisioterapia de tobillo: ritmo lento sin impacto (3-1-2-0), fortaleciendo sóleo y cadera.");
         }
         return "";
     }

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -433,6 +434,195 @@ export default function RoutineEditorScreen() {
         <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
           <ActivityIndicator size="large" color={colors.accent} />
         </View>
+      ) : mode === "PICKER" ? (
+        /* Base de 1.324 Exercícios virtualizada em FlatList 60fps */
+        <FlatList
+          data={exResults}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={12}
+          maxToRenderPerBatch={14}
+          windowSize={7}
+          removeClippedSubviews
+          onEndReached={() => {
+            if (exHasNext && !exLoadingMore) void handleLoadMoreExercises();
+          }}
+          onEndReachedThreshold={0.45}
+          ListHeaderComponent={
+            <View style={{ gap: 10, marginBottom: 4 }}>
+              <View
+                style={[
+                  styles.searchWrap,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <Search size={17} color={colors.inkMuted} />
+                <TextInput
+                  value={exSearch}
+                  onChangeText={setExSearch}
+                  placeholder="Buscar exercício (ex: supino, agachamento...)"
+                  placeholderTextColor={colors.inkMuted}
+                  style={{ flex: 1, color: colors.ink, fontSize: 14 }}
+                />
+                {exSearch.length > 0 ? (
+                  <Pressable onPress={() => setExSearch("")}>
+                    <X size={16} color={colors.inkMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+              >
+                {BODY_PART_FILTERS.map((f) => {
+                  const active = exBodyPart === f.key;
+                  return (
+                    <Pressable
+                      key={f.key || "all"}
+                      onPress={() => setExBodyPart(f.key)}
+                      style={[
+                        styles.filterChip,
+                        {
+                          backgroundColor: active ? colors.accent : colors.surface,
+                          borderColor: active ? colors.accent : colors.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: active ? colors.onAccent : colors.inkSecondary,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {f.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+              >
+                {EQUIPMENT_FILTERS.map((f) => {
+                  const active = exEquipment === f.key;
+                  return (
+                    <Pressable
+                      key={f.key || "all_eq"}
+                      onPress={() => setExEquipment(f.key)}
+                      style={[
+                        styles.filterChip,
+                        {
+                          backgroundColor: active ? colors.accentSoft : colors.surface,
+                          borderColor: active ? colors.accent : colors.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: active ? colors.accent : colors.inkMuted,
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {f.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              {!exSearching ? (
+                <Text style={{ color: colors.inkMuted, fontSize: 11.5, fontWeight: "700" }}>
+                  Mostrando {exResults.length} de {exTotal} exercícios disponíveis
+                </Text>
+              ) : null}
+            </View>
+          }
+          ListEmptyComponent={
+            exSearching ? (
+              <ActivityIndicator color={colors.accent} style={{ padding: 28 }} />
+            ) : (
+              <Text
+                style={{
+                  color: colors.inkMuted,
+                  fontSize: 13,
+                  textAlign: "center",
+                  padding: 20,
+                }}
+              >
+                Nenhum exercício encontrado para esse filtro.
+              </Text>
+            )
+          }
+          ListFooterComponent={
+            exHasNext ? (
+              <Pressable
+                onPress={handleLoadMoreExercises}
+                disabled={exLoadingMore}
+                style={[
+                  styles.primaryBtn,
+                  {
+                    backgroundColor: colors.surface,
+                    borderWidth: 1,
+                    borderColor: colors.accent,
+                    marginTop: 4,
+                  },
+                ]}
+              >
+                {exLoadingMore ? (
+                  <ActivityIndicator size="small" color={colors.accent} />
+                ) : (
+                  <Text style={{ color: colors.accent, fontWeight: "800", fontSize: 13 }}>
+                    Carregar mais exercícios ({exTotal - exResults.length} restantes)
+                  </Text>
+                )}
+              </Pressable>
+            ) : null
+          }
+          renderItem={({ item: ex }) => (
+            <Pressable
+              onPress={() => {
+                if (hapticsEnabled) fitraaNative.vibrate("tick");
+                setEditingItem(null);
+                setSelectedExercise(ex);
+                setSetsDraft("3");
+                setRepsDraft("8-12");
+                setRestDraft("90");
+                setTechDraft("STRAIGHT_SETS");
+                setCadenceDraft("");
+                setMode("ITEM_FORM");
+              }}
+              style={[
+                styles.exRow,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <ExerciseGif
+                externalId={ex.externalId}
+                mediaUrl={ex.mediaUrl}
+                size={50}
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.ink, fontSize: 13.5, fontWeight: "800" }}>
+                  {ex.namePt}
+                </Text>
+                <Text style={{ color: colors.inkMuted, fontSize: 11.5, marginTop: 2 }}>
+                  {formatBodyPart(ex.bodyPart)} · {formatTargetMuscle(ex.targetMuscle)} ·{" "}
+                  {formatEquipment(ex.equipment)}
+                </Text>
+              </View>
+              <Plus size={18} color={colors.accent} />
+            </Pressable>
+          )}
+        />
       ) : (
         <ScrollView
           contentContainerStyle={styles.scroll}
@@ -667,172 +857,6 @@ export default function RoutineEditorScreen() {
                 </View>
               ) : null}
             </>
-          ) : mode === "PICKER" ? (
-            /* Base de 1.324 Exercícios */
-            <View style={{ gap: 10 }}>
-              <View
-                style={[
-                  styles.searchWrap,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
-                ]}
-              >
-                <Search size={17} color={colors.inkMuted} />
-                <TextInput
-                  value={exSearch}
-                  onChangeText={setExSearch}
-                  placeholder="Buscar exercício (ex: supino, agachamento...)"
-                  placeholderTextColor={colors.inkMuted}
-                  style={{ flex: 1, color: colors.ink, fontSize: 14 }}
-                />
-                {exSearch.length > 0 ? (
-                  <Pressable onPress={() => setExSearch("")}>
-                    <X size={16} color={colors.inkMuted} />
-                  </Pressable>
-                ) : null}
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
-              >
-                {BODY_PART_FILTERS.map((f) => {
-                  const active = exBodyPart === f.key;
-                  return (
-                    <Pressable
-                      key={f.key || "all"}
-                      onPress={() => setExBodyPart(f.key)}
-                      style={[
-                        styles.filterChip,
-                        {
-                          backgroundColor: active ? colors.accent : colors.surface,
-                          borderColor: active ? colors.accent : colors.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: active ? colors.onAccent : colors.inkSecondary,
-                          fontSize: 12,
-                          fontWeight: "700",
-                        }}
-                      >
-                        {f.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
-              >
-                {EQUIPMENT_FILTERS.map((f) => {
-                  const active = exEquipment === f.key;
-                  return (
-                    <Pressable
-                      key={f.key || "all_eq"}
-                      onPress={() => setExEquipment(f.key)}
-                      style={[
-                        styles.filterChip,
-                        {
-                          backgroundColor: active ? colors.accentSoft : colors.surface,
-                          borderColor: active ? colors.accent : colors.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: active ? colors.accent : colors.inkMuted,
-                          fontSize: 11.5,
-                          fontWeight: "700",
-                        }}
-                      >
-                        {f.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-
-              {!exSearching ? (
-                <Text style={{ color: colors.inkMuted, fontSize: 11.5, fontWeight: "700" }}>
-                  Mostrando {exResults.length} de {exTotal} exercícios disponíveis
-                </Text>
-              ) : null}
-
-              {exSearching ? (
-                <ActivityIndicator color={colors.accent} style={{ padding: 28 }} />
-              ) : exResults.length === 0 ? (
-                <Text style={{ color: colors.inkMuted, fontSize: 13, textAlign: "center", padding: 20 }}>
-                  Nenhum exercício encontrado para esse filtro.
-                </Text>
-              ) : (
-                <>
-                  {exResults.map((ex) => (
-                    <Pressable
-                      key={ex.id}
-                      onPress={() => {
-                        setEditingItem(null);
-                        setSelectedExercise(ex);
-                        setSetsDraft("3");
-                        setRepsDraft("8-12");
-                        setRestDraft("90");
-                        setTechDraft("STRAIGHT_SETS");
-                        setCadenceDraft("");
-                        setMode("ITEM_FORM");
-                      }}
-                      style={[
-                        styles.exRow,
-                        { backgroundColor: colors.card, borderColor: colors.border },
-                      ]}
-                    >
-                      <ExerciseGif
-                        externalId={ex.externalId}
-                        mediaUrl={ex.mediaUrl}
-                        size={50}
-                      />
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ color: colors.ink, fontSize: 13.5, fontWeight: "800" }}>
-                          {ex.namePt}
-                        </Text>
-                        <Text style={{ color: colors.inkMuted, fontSize: 11.5, marginTop: 2 }}>
-                          {formatBodyPart(ex.bodyPart)} · {formatTargetMuscle(ex.targetMuscle)} ·{" "}
-                          {formatEquipment(ex.equipment)}
-                        </Text>
-                      </View>
-                      <Plus size={18} color={colors.accent} />
-                    </Pressable>
-                  ))}
-
-                  {exHasNext ? (
-                    <Pressable
-                      onPress={handleLoadMoreExercises}
-                      disabled={exLoadingMore}
-                      style={[
-                        styles.primaryBtn,
-                        {
-                          backgroundColor: colors.surface,
-                          borderWidth: 1,
-                          borderColor: colors.accent,
-                          marginTop: 4,
-                        },
-                      ]}
-                    >
-                      {exLoadingMore ? (
-                        <ActivityIndicator size="small" color={colors.accent} />
-                      ) : (
-                        <Text style={{ color: colors.accent, fontWeight: "800", fontSize: 13 }}>
-                          Carregar mais exercícios ({exTotal - exResults.length} restantes)
-                        </Text>
-                      )}
-                    </Pressable>
-                  ) : null}
-                </>
-              )}
-            </View>
           ) : (
             /* Formulário de séries/reps/descanso/técnica */
             <View
@@ -972,7 +996,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: 14,
     paddingVertical: 11,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 10,
   },
   iconBtn: {

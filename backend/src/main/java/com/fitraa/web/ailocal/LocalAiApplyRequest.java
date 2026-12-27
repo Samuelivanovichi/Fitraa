@@ -75,11 +75,17 @@ public record LocalAiApplyRequest(
 
         ActivityLevel activityLevel,
 
-        @Size(max = 20)
+        @Size(max = 30)
         List<@Size(max = 60) String> injuriesLimitations,
 
         @Size(max = 10)
         List<@Size(max = 60) String> priorityMuscleGroups,
+
+        @Size(max = 60)
+        List<@Size(max = 60) String> missingGymEquipment,
+
+        @Size(max = 60)
+        List<@Size(max = 60) String> homeEquipment,
 
         SplitType preferredSplitType,
 

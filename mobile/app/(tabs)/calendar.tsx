@@ -41,6 +41,7 @@ import {
   formatSplitType,
   getTodayIsoDate,
   PRIMARY_SPLIT_TYPES,
+  type ThemePalette,
 } from "../../src/lib/format";
 import {
   getCached,
@@ -64,6 +65,72 @@ import type {
 } from "../../src/lib/types";
 
 type CreateSheetView = "NONE" | "MENU" | "MANUAL" | "IMPORT";
+
+const CalendarDayCell = React.memo(function CalendarDayCell({
+  day,
+  isToday,
+  colors,
+  onSelect,
+}: {
+  day: CalendarDayView;
+  isToday: boolean;
+  colors: ThemePalette;
+  onSelect: (day: CalendarDayView) => void;
+}) {
+  const dayNum = Number(day.date.slice(8, 10));
+  const dotColor =
+    day.status === "COMPLETED"
+      ? colors.success
+      : day.status === "PLANNED"
+        ? colors.accent
+        : day.status === "SKIPPED"
+          ? colors.danger
+          : day.holiday
+            ? colors.warning
+            : "transparent";
+
+  return (
+    <Pressable
+      onPress={() => onSelect(day)}
+      style={[
+        styles.dayCell,
+        isToday && {
+          backgroundColor: colors.accentSoft,
+          borderColor: colors.accent,
+          borderWidth: 1,
+        },
+      ]}
+    >
+      <Text
+        style={{
+          color: isToday ? colors.accent : colors.ink,
+          fontSize: 13,
+          fontWeight: isToday ? "900" : "700",
+        }}
+      >
+        {dayNum}
+      </Text>
+      <View style={[styles.dot, { backgroundColor: dotColor }]} />
+    </Pressable>
+  );
+});
+
+function swapReasonLabel(code: string | undefined): {
+  text: string;
+  tone: "danger" | "success" | "accent";
+} | null {
+  if (!code) return null;
+  if (code === "MISSING_EQUIPMENT_CONFLICT") {
+    return { text: "APARELHO AUSENTE NA ACADEMIA", tone: "danger" };
+  }
+  if (code === "INJURY_PROTECTION" || code === "INJURY_CONFLICT") {
+    return { text: "PROTEÇÃO ARTICULAR / FISIOTERAPIA", tone: "success" };
+  }
+  if (code === "PLATEAU" || code === "STAGNATION") {
+    return { text: "QUEBRA DE PLATÔ", tone: "accent" };
+  }
+  return null;
+}
 
 export default function CalendarScreen() {
   const router = useRouter();
@@ -595,48 +662,15 @@ export default function CalendarScreen() {
                 {Array.from({ length: firstDowOffset }).map((_, i) => (
                   <View key={`pad-${i}`} style={styles.dayCell} />
                 ))}
-                {(currentMonthView?.days ?? []).map((day) => {
-                  const dayNum = Number(day.date.slice(8, 10));
-                  const isToday = day.date === todayIso;
-                  const dotColor =
-                    day.status === "COMPLETED"
-                      ? colors.success
-                      : day.status === "PLANNED"
-                        ? colors.accent
-                        : day.status === "SKIPPED"
-                          ? colors.danger
-                          : day.holiday
-                            ? colors.warning
-                            : "transparent";
-
-                  return (
-                    <Pressable
-                      key={day.date}
-                      onPress={() => setSelectedDay(day)}
-                      style={[
-                        styles.dayCell,
-                        isToday && {
-                          backgroundColor: colors.accentSoft,
-                          borderColor: colors.accent,
-                          borderWidth: 1,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: isToday ? colors.accent : colors.ink,
-                          fontSize: 13,
-                          fontWeight: isToday ? "900" : "700",
-                        }}
-                      >
-                        {dayNum}
-                      </Text>
-                      <View
-                        style={[styles.dot, { backgroundColor: dotColor }]}
-                      />
-                    </Pressable>
-                  );
-                })}
+                {(currentMonthView?.days ?? []).map((day) => (
+                  <CalendarDayCell
+                    key={day.date}
+                    day={day}
+                    isToday={day.date === todayIso}
+                    colors={colors}
+                    onSelect={setSelectedDay}
+                  />
+                ))}
               </View>
             </View>
 
@@ -724,45 +758,72 @@ export default function CalendarScreen() {
                 ]}
               >
                 <Text style={[styles.sectionEyebrow, { color: colors.accent }]}>
-                  Trocas sugeridas
+                  Trocas inteligentes sugeridas pela IA
                 </Text>
-                {intelligence!.swapSuggestions.slice(0, 3).map((sw) => (
-                  <View
-                    key={sw.workoutItemId}
-                    style={[
-                      styles.swapCard,
-                      { backgroundColor: colors.canvas, borderColor: colors.border },
-                    ]}
-                  >
-                    <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                      {sw.splitDayName} · {sw.currentExerciseName}
-                    </Text>
-                    <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
-                      {sw.suggestedExerciseName}
-                    </Text>
-                    <Text style={{ color: colors.inkSecondary, fontSize: 12 }}>
-                      {sw.reasonText}
-                    </Text>
-                    <Pressable
-                      onPress={() =>
-                        void handleApplySwap(sw.workoutItemId, sw.suggestedExerciseId)
-                      }
-                      disabled={Boolean(actionBusyId)}
+                {intelligence!.swapSuggestions.slice(0, 4).map((sw) => {
+                  const badge = swapReasonLabel(sw.reasonCode);
+                  const badgeColor =
+                    badge?.tone === "danger"
+                      ? colors.danger
+                      : badge?.tone === "success"
+                        ? colors.success
+                        : colors.accent;
+                  return (
+                    <View
+                      key={sw.workoutItemId}
                       style={[
-                        styles.miniBtn,
-                        { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                        styles.swapCard,
+                        { backgroundColor: colors.canvas, borderColor: colors.border },
                       ]}
                     >
-                      {actionBusyId === sw.workoutItemId ? (
-                        <ActivityIndicator size="small" color={colors.accent} />
-                      ) : (
-                        <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "800" }}>
-                          Trocar somente este exercício
-                        </Text>
-                      )}
-                    </Pressable>
-                  </View>
-                ))}
+                      {badge ? (
+                        <View
+                          style={[
+                            styles.reasonPill,
+                            { backgroundColor: `${badgeColor}1C` },
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              color: badgeColor,
+                              fontSize: 9.5,
+                              fontWeight: "900",
+                            }}
+                          >
+                            {badge.text}
+                          </Text>
+                        </View>
+                      ) : null}
+                      <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
+                        {sw.splitDayName} · {sw.currentExerciseName}
+                      </Text>
+                      <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
+                        {sw.suggestedExerciseName}
+                      </Text>
+                      <Text style={{ color: colors.inkSecondary, fontSize: 12, lineHeight: 17 }}>
+                        {sw.reasonText}
+                      </Text>
+                      <Pressable
+                        onPress={() =>
+                          void handleApplySwap(sw.workoutItemId, sw.suggestedExerciseId)
+                        }
+                        disabled={Boolean(actionBusyId)}
+                        style={[
+                          styles.miniBtn,
+                          { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+                        ]}
+                      >
+                        {actionBusyId === sw.workoutItemId ? (
+                          <ActivityIndicator size="small" color={colors.accent} />
+                        ) : (
+                          <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "800" }}>
+                            Trocar somente este exercício
+                          </Text>
+                        )}
+                      </Pressable>
+                    </View>
+                  );
+                })}
               </View>
             ) : null}
 
@@ -1019,7 +1080,7 @@ export default function CalendarScreen() {
                   Nova rotina personalizada
                 </Text>
                 <Text style={{ color: colors.inkSecondary, fontSize: 12, marginTop: 2 }}>
-                  Responda o questionário rápido ou completo e receba sua divisão pronta.
+                  Formulário Essencial (8 perguntas) ou Avaliação Clínica (18 perguntas) usando sua academia, casa e lesões.
                 </Text>
               </View>
               <ChevronRight size={18} color={colors.accent} />
@@ -1284,7 +1345,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 12,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 10,
   },
   headerTitle: { fontSize: 22, fontWeight: "900" },
@@ -1370,10 +1431,17 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   swapCard: {
-    borderRadius: 13,
+    borderRadius: 15,
     borderWidth: 1,
     padding: 12,
     gap: 4,
+  },
+  reasonPill: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    marginBottom: 2,
   },
   miniBtn: {
     marginTop: 6,

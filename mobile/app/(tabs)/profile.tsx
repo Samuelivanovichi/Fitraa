@@ -11,41 +11,58 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as Clipboard from "expo-clipboard";
 import Svg, { Circle, Line, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import {
+  Activity,
+  AlertTriangle,
   BarChart3,
+  Building2,
   Camera,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
   Flame,
+  HeartPulse,
+  Home,
   QrCode,
   Settings,
   Share2,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
   TrendingUp,
 } from "lucide-react-native";
 import { useAuth } from "../../src/contexts/AuthContext";
 import { useTheme } from "../../src/contexts/ThemeContext";
 import { AvatarView } from "../../src/components/AvatarView";
 import { AppSheetModal } from "../../src/components/AppModal";
-import { QrCodeSvg } from "../../src/components/QrCodeSvg";
+import { AiCoachModal } from "../../src/components/AiCoachModal";
 import {
-  profileApi,
-  progressApi,
-  socialApi,
-} from "../../src/lib/endpoints";
+  SectionLabel,
+  SettingsRow,
+  TactilePressable,
+} from "../../src/components/MobilePrimitives";
+import { QrCodeSvg } from "../../src/components/QrCodeSvg";
+import { profileApi, progressApi, socialApi } from "../../src/lib/endpoints";
+import {
+  INJURY_PROTOCOL_CATALOG,
+  normalizeInjuryCodes,
+  summarizeGymMissingShort,
+  summarizeHomeGearShort,
+} from "../../src/lib/clinicalCatalogs";
 import {
   ACTIVITY_OPTIONS,
   calculateBmi,
   EQUIPMENT_OPTIONS,
   formatMonthName,
   GOAL_OPTIONS,
-  INJURY_OPTIONS,
   LEVEL_OPTIONS,
   MAX_PRIORITY_MUSCLES,
   pluralize,
@@ -57,6 +74,7 @@ import {
 import {
   getCached,
   getCachedSync,
+  invalidateCachePrefix,
   isCacheFresh,
   setCached,
 } from "../../src/lib/sqliteCache";
@@ -67,6 +85,7 @@ import type {
   EquipmentAccess,
   ExerciseProgressDetailResponse,
   FitnessLevel,
+  InjuryProtocolView,
   ProgressOverviewResponse,
   RecoveryCapacity,
   Sex,
@@ -76,10 +95,11 @@ import type {
   TrainingGoal,
 } from "../../src/lib/types";
 
-type ProfileSubTab = "PROGRESS" | "FICHA" | "SHARES";
+type ProfileSubTab = "PROGRESS" | "FICHA" | "INJURIES" | "SHARES";
 
 export default function ProfileScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string }>();
   const { user, setUser, refreshProfile } = useAuth();
   const { colors, weightUnit, hapticsEnabled } = useTheme();
   const now = new Date();
@@ -103,48 +123,87 @@ export default function ProfileScreen() {
   const [loading, setLoading] = useState(() => !getCachedSync(progKey));
   const [refreshing, setRefreshing] = useState(false);
 
-  // Detalhe do exercício
-  const [exDetail, setExDetail] = useState<ExerciseProgressDetailResponse | null>(null);
+  // Detalhe do exercício & Coach IA
+  const [exDetail, setExDetail] =
+    useState<ExerciseProgressDetailResponse | null>(null);
   const [loadingExDetail, setLoadingExDetail] = useState(false);
+  const [coachModalOpen, setCoachModalOpen] = useState(false);
+  const [coachInitialPrompt, setCoachInitialPrompt] = useState<
+    string | undefined
+  >(undefined);
 
   // Ficha técnica completa
   const [fullName, setFullName] = useState(user?.fullName ?? "");
-  const [weightKg, setWeightKg] = useState(user?.weightKg ? String(user.weightKg) : "");
-  const [heightCm, setHeightCm] = useState(user?.heightCm ? String(user.heightCm) : "");
+  const [weightKg, setWeightKg] = useState(
+    user?.weightKg ? String(user.weightKg) : ""
+  );
+  const [heightCm, setHeightCm] = useState(
+    user?.heightCm ? String(user.heightCm) : ""
+  );
   const [age, setAge] = useState(user?.age ? String(user.age) : "");
   const [bodyFat, setBodyFat] = useState(
     user?.bodyFatPercentage ? String(user.bodyFatPercentage) : ""
   );
   const [sex, setSex] = useState<Sex>(user?.sex ?? "MALE");
-  const [level, setLevel] = useState<FitnessLevel>(user?.fitnessLevel ?? "INTERMEDIATE");
-  const [expMonths, setExpMonths] = useState(
-    user?.trainingExperienceMonths != null ? String(user.trainingExperienceMonths) : ""
+  const [level, setLevel] = useState<FitnessLevel>(
+    user?.fitnessLevel ?? "INTERMEDIATE"
   );
-  const [goal, setGoal] = useState<TrainingGoal>(user?.primaryGoal ?? "HYPERTROPHY");
-  const [daysPerWeek, setDaysPerWeek] = useState<number>(user?.daysPerWeekAvailable ?? 4);
-  const [duration, setDuration] = useState<number>(user?.sessionDurationMinutes ?? 60);
+  const [expMonths, setExpMonths] = useState(
+    user?.trainingExperienceMonths != null
+      ? String(user.trainingExperienceMonths)
+      : ""
+  );
+  const [goal, setGoal] = useState<TrainingGoal>(
+    user?.primaryGoal ?? "HYPERTROPHY"
+  );
+  const [daysPerWeek, setDaysPerWeek] = useState<number>(
+    user?.daysPerWeekAvailable ?? 4
+  );
+  const [duration, setDuration] = useState<number>(
+    user?.sessionDurationMinutes ?? 60
+  );
   const [equipment, setEquipment] = useState<EquipmentAccess>(
     user?.equipmentAccess ?? "FULL_GYM"
   );
   const [sleepHours, setSleepHours] = useState(
     user?.sleepHoursAvg != null ? String(user.sleepHoursAvg) : "7"
   );
-  const [stress, setStress] = useState<StressLevel>(user?.stressLevel ?? "MODERATE");
+  const [stress, setStress] = useState<StressLevel>(
+    user?.stressLevel ?? "MODERATE"
+  );
   const [recovery, setRecovery] = useState<RecoveryCapacity>(
     user?.recoveryCapacity ?? "MODERATE"
   );
   const [activity, setActivity] = useState<ActivityLevel>(
     user?.activityLevel ?? "MODERATE"
   );
-  const [injuries, setInjuries] = useState<string[]>(user?.injuriesLimitations ?? []);
+  const [injuries, setInjuries] = useState<string[]>(() =>
+    normalizeInjuryCodes(user?.injuriesLimitations)
+  );
+  const [expandedInjuryCode, setExpandedInjuryCode] = useState<string | null>(
+    null
+  );
   const [priorityMuscles, setPriorityMuscles] = useState<string[]>(
     (user?.priorityMuscleGroups ?? []).slice(0, MAX_PRIORITY_MUSCLES)
   );
   const [savingFicha, setSavingFicha] = useState(false);
+  const [savingInjuries, setSavingInjuries] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const requested = params.tab?.toUpperCase();
+    if (
+      requested === "PROGRESS" ||
+      requested === "FICHA" ||
+      requested === "INJURIES" ||
+      requested === "SHARES"
+    ) {
+      setSubTab(requested);
+    }
+  }, [params.tab]);
 
   useEffect(() => {
     if (!user) return;
@@ -165,7 +224,7 @@ export default function ProfileScreen() {
     if (user.stressLevel) setStress(user.stressLevel);
     if (user.recoveryCapacity) setRecovery(user.recoveryCapacity);
     if (user.activityLevel) setActivity(user.activityLevel);
-    setInjuries(user.injuriesLimitations ?? []);
+    setInjuries(normalizeInjuryCodes(user.injuriesLimitations));
     setPriorityMuscles(
       (user.priorityMuscleGroups ?? []).slice(0, MAX_PRIORITY_MUSCLES)
     );
@@ -208,7 +267,6 @@ export default function ProfileScreen() {
       }
 
       try {
-        // Carrega primeiro apenas o progresso principal para liberar a tela imediatamente
         const freshProg = await progressApi.getOverview({
           year: selYear,
           month: selMonth,
@@ -216,7 +274,6 @@ export default function ProfileScreen() {
         setProgress(freshProg);
         await setCached(progKey, freshProg);
 
-        // Coach e código de amizade rodam desacoplados sem travar a abertura do Perfil
         if (force || !isCacheFresh("progress_coach", 300_000)) {
           void progressApi
             .getCoach("pt-BR")
@@ -252,7 +309,6 @@ export default function ProfileScreen() {
     }, [loadData])
   );
 
-  // Recebe os dados de evolução e coach assim que o sync único em lote finalizar
   useEffect(() => {
     return subscribeLocalSync(() => {
       const p = getCachedSync<ProgressOverviewResponse>(progKey);
@@ -274,6 +330,39 @@ export default function ProfileScreen() {
     [weightKg, heightCm]
   );
 
+  const bmiGaugePct = useMemo(() => {
+    if (!bmi) return 50;
+    const clamped = Math.max(15, Math.min(36, bmi.value));
+    return Math.round(((clamped - 15) / (36 - 15)) * 100);
+  }, [bmi]);
+
+  const groupedInjuries = useMemo(() => {
+    const map = new Map<string, InjuryProtocolView[]>();
+    for (const proto of INJURY_PROTOCOL_CATALOG) {
+      const arr = map.get(proto.regionLabel) ?? [];
+      arr.push(proto);
+      map.set(proto.regionLabel, arr);
+    }
+    return Array.from(map.entries()).map(([regionLabel, items]) => ({
+      regionLabel,
+      items,
+    }));
+  }, []);
+
+  const savedInjuriesNormalized = useMemo(
+    () => normalizeInjuryCodes(user?.injuriesLimitations),
+    [user?.injuriesLimitations]
+  );
+
+  const injuriesDirty = useMemo(() => {
+    const a = [...injuries].sort().join("|");
+    const b = [...savedInjuriesNormalized].sort().join("|");
+    return a !== b;
+  }, [injuries, savedInjuriesNormalized]);
+
+  const missingGymCount = user?.missingGymEquipment?.length ?? 0;
+  const homeGearCount = user?.homeEquipment?.length ?? 0;
+
   const handleTogglePriorityMuscle = (val: string) => {
     setErrorMsg(null);
     setPriorityMuscles((prev) => {
@@ -291,6 +380,45 @@ export default function ProfileScreen() {
     });
   };
 
+  const handleToggleInjury = (code: string) => {
+    if (hapticsEnabled) fitraaNative.vibrate("tick");
+    setStatusMsg(null);
+    setErrorMsg(null);
+    setInjuries((prev) => {
+      const exists = prev.includes(code);
+      if (exists) {
+        return prev.filter((x) => x !== code);
+      }
+      setExpandedInjuryCode(code);
+      return [...prev, code];
+    });
+  };
+
+  const handleSaveInjuries = async () => {
+    setSavingInjuries(true);
+    setStatusMsg(null);
+    setErrorMsg(null);
+    try {
+      const updated = await profileApi.updateMe({
+        injuriesLimitations: injuries,
+      });
+      setUser(updated);
+      await invalidateCachePrefix("athlete_intel");
+      if (hapticsEnabled) fitraaNative.vibrate("workout_done");
+      setStatusMsg(
+        injuries.length === 0
+          ? "Lesões atualizadas: nenhuma limitação ativa."
+          : `${injuries.length} protocolo(s) de fisioterapia ativo(s) salvos na ficha.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao salvar lesões na ficha."
+      );
+    } finally {
+      setSavingInjuries(false);
+    }
+  };
+
   const handleSaveFicha = async () => {
     setSavingFicha(true);
     setStatusMsg(null);
@@ -301,7 +429,9 @@ export default function ProfileScreen() {
         weightKg: weightKg ? Number(weightKg.replace(",", ".")) : undefined,
         heightCm: heightCm ? Number(heightCm) : undefined,
         age: age ? Number(age) : undefined,
-        bodyFatPercentage: bodyFat ? Number(bodyFat.replace(",", ".")) : undefined,
+        bodyFatPercentage: bodyFat
+          ? Number(bodyFat.replace(",", "."))
+          : undefined,
         sex,
         fitnessLevel: level,
         trainingExperienceMonths: expMonths ? Number(expMonths) : undefined,
@@ -309,7 +439,9 @@ export default function ProfileScreen() {
         daysPerWeekAvailable: daysPerWeek,
         sessionDurationMinutes: duration,
         equipmentAccess: equipment,
-        sleepHoursAvg: sleepHours ? Number(sleepHours.replace(",", ".")) : undefined,
+        sleepHoursAvg: sleepHours
+          ? Number(sleepHours.replace(",", "."))
+          : undefined,
         stressLevel: stress,
         recoveryCapacity: recovery,
         activityLevel: activity,
@@ -317,6 +449,7 @@ export default function ProfileScreen() {
         priorityMuscleGroups: priorityMuscles.slice(0, MAX_PRIORITY_MUSCLES),
       });
       setUser(updated);
+      await invalidateCachePrefix("athlete_intel");
       if (hapticsEnabled) fitraaNative.vibrate("workout_done");
       setStatusMsg("Ficha técnica salva com sucesso.");
     } catch (err) {
@@ -376,7 +509,9 @@ export default function ProfileScreen() {
 
   const handleOpenExerciseDetail = async (exerciseId: string) => {
     const key = `ex_progress_${exerciseId}`;
-    const cached = getCachedSync<ExerciseProgressDetailResponse>(key) ?? (await getCached<ExerciseProgressDetailResponse>(key));
+    const cached =
+      getCachedSync<ExerciseProgressDetailResponse>(key) ??
+      (await getCached<ExerciseProgressDetailResponse>(key));
     if (cached) {
       setExDetail(cached);
       setLoadingExDetail(false);
@@ -390,7 +525,9 @@ export default function ProfileScreen() {
     } catch (err) {
       if (!cached) {
         setErrorMsg(
-          err instanceof Error ? err.message : "Erro ao abrir histórico do exercício."
+          err instanceof Error
+            ? err.message
+            : "Erro ao abrir histórico do exercício."
         );
       }
     } finally {
@@ -422,7 +559,7 @@ export default function ProfileScreen() {
     }
   };
 
-  // Gráfico Linear de Consistência Diária (apenas dias de treino; falta = 0)
+  // Gráfico Linear de Consistência Diária
   const dailyLineSvg = useMemo(() => {
     const days = progress?.dailyConsistency ?? [];
     const trainingOnly = days
@@ -436,7 +573,10 @@ export default function ProfileScreen() {
         label: d.date.slice(8, 10),
         value:
           d.status === "COMPLETED"
-            ? Math.max(1, d.exercisesExecuted ?? Math.ceil((d.setsCompleted || 3) / 3))
+            ? Math.max(
+                1,
+                d.exercisesExecuted ?? Math.ceil((d.setsCompleted || 3) / 3)
+              )
             : 0,
       }));
     if (trainingOnly.length === 0) return null;
@@ -454,11 +594,13 @@ export default function ProfileScreen() {
       y: H - padY - (pt.value / maxVal) * (H - padY * 2),
       ...pt,
     }));
-    const poly = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+    const poly = coords
+      .map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+      .join(" ");
     return { W, H, padX, padY, coords, poly };
   }, [progress]);
 
-  // Gráfico de Barras Mensais (Jan–Dez)
+  // Gráfico de Barras Mensais
   const monthlyBarSvg = useMemo(() => {
     const months = progress?.monthlyWorkouts ?? [];
     if (months.length === 0) return null;
@@ -466,7 +608,8 @@ export default function ProfileScreen() {
     const H = 115;
     const maxC = Math.max(4, ...months.map((m) => m.completedCount));
     const barW = 16;
-    const gap = (W - 24 - months.length * barW) / Math.max(1, months.length - 1);
+    const gap =
+      (W - 24 - months.length * barW) / Math.max(1, months.length - 1);
     return { W, H, months, maxC, barW, gap };
   }, [progress]);
 
@@ -475,47 +618,93 @@ export default function ProfileScreen() {
       edges={["top"]}
       style={[styles.safe, { backgroundColor: colors.canvas }]}
     >
-      {/* Cabeçalho do Perfil */}
+      {/* Cabeçalho Mobile do Perfil */}
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              flex: 1,
+            }}
+          >
             <Pressable onPress={handleChangeAvatar} disabled={avatarBusy}>
               <AvatarView
                 name={user?.fullName}
                 avatarUrl={user?.avatarUrl}
-                size={52}
+                size={50}
                 ringColor={colors.accent}
               />
               <View
                 style={[
                   styles.miniCam,
-                  { backgroundColor: colors.accent, borderColor: colors.canvas },
+                  {
+                    backgroundColor: colors.accent,
+                    borderColor: colors.canvas,
+                  },
                 ]}
               >
                 <Camera size={10} color={colors.onAccent} />
               </View>
             </Pressable>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "900" }} numberOfLines={1}>
+              <Text
+                style={{ color: colors.ink, fontSize: 18, fontWeight: "900" }}
+                numberOfLines={1}
+              >
                 {user?.fullName || "Meu Perfil"}
               </Text>
-              <Text style={{ color: colors.inkMuted, fontSize: 11 }} numberOfLines={1}>
+              <Text
+                style={{ color: colors.inkMuted, fontSize: 11.5 }}
+                numberOfLines={1}
+              >
                 {user?.email}
               </Text>
             </View>
           </View>
 
-          <Pressable
-            onPress={() => router.push("/settings")}
-            style={[
-              styles.iconCircle,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            <Settings size={18} color={colors.ink} />
-          </Pressable>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <TactilePressable
+              haptic="tick"
+              onPress={() => {
+                setCoachInitialPrompt(undefined);
+                setCoachModalOpen(true);
+              }}
+              style={[
+                styles.iconCircle,
+                {
+                  backgroundColor: colors.accentSoft,
+                  borderColor: `${colors.accent}44`,
+                },
+              ]}
+            >
+              <Sparkles size={17} color={colors.accent} />
+            </TactilePressable>
+
+            <TactilePressable
+              haptic="tick"
+              onPress={() => router.push("/settings")}
+              style={[
+                styles.iconCircle,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Settings size={18} color={colors.ink} />
+            </TactilePressable>
+          </View>
         </View>
 
+        {/* Segmented Control de 4 Abas */}
         <View
           style={[
             styles.segmentWrap,
@@ -525,15 +714,21 @@ export default function ProfileScreen() {
           {(
             [
               { key: "PROGRESS", label: "Evolução" },
-              { key: "FICHA", label: "Ficha Técnica" },
-              { key: "SHARES", label: "Compartilhar" },
-            ] as { key: ProfileSubTab; label: string }[]
+              { key: "FICHA", label: "Ficha" },
+              {
+                key: "INJURIES",
+                label: "Lesões",
+                badge: injuries.length > 0 ? injuries.length : undefined,
+              },
+              { key: "SHARES", label: "Convite" },
+            ] as { key: ProfileSubTab; label: string; badge?: number }[]
           ).map((item) => {
             const active = subTab === item.key;
             return (
               <Pressable
                 key={item.key}
                 onPress={() => {
+                  if (hapticsEnabled) fitraaNative.vibrate("tick");
                   setSubTab(item.key);
                   setErrorMsg(null);
                   setStatusMsg(null);
@@ -549,9 +744,32 @@ export default function ProfileScreen() {
                     fontSize: 12,
                     fontWeight: "800",
                   }}
+                  numberOfLines={1}
                 >
                   {item.label}
                 </Text>
+                {item.badge != null ? (
+                  <View
+                    style={[
+                      styles.tabCountBadge,
+                      {
+                        backgroundColor: active
+                          ? "rgba(255,255,255,0.28)"
+                          : `${colors.warning}28`,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: active ? colors.onAccent : colors.warning,
+                        fontSize: 10,
+                        fontWeight: "900",
+                      }}
+                    >
+                      {item.badge}
+                    </Text>
+                  </View>
+                ) : null}
               </Pressable>
             );
           })}
@@ -577,10 +795,15 @@ export default function ProfileScreen() {
           <View
             style={[
               styles.notice,
-              { backgroundColor: `${colors.success}18`, borderColor: `${colors.success}55` },
+              {
+                backgroundColor: `${colors.success}18`,
+                borderColor: `${colors.success}55`,
+              },
             ]}
           >
-            <Text style={{ color: colors.success, fontSize: 13, fontWeight: "700" }}>
+            <Text
+              style={{ color: colors.success, fontSize: 13, fontWeight: "700" }}
+            >
               {statusMsg}
             </Text>
           </View>
@@ -590,10 +813,15 @@ export default function ProfileScreen() {
           <View
             style={[
               styles.notice,
-              { backgroundColor: `${colors.danger}18`, borderColor: `${colors.danger}55` },
+              {
+                backgroundColor: `${colors.danger}18`,
+                borderColor: `${colors.danger}55`,
+              },
             ]}
           >
-            <Text style={{ color: colors.danger, fontSize: 13, fontWeight: "700" }}>
+            <Text
+              style={{ color: colors.danger, fontSize: 13, fontWeight: "700" }}
+            >
               {errorMsg}
             </Text>
           </View>
@@ -604,7 +832,6 @@ export default function ProfileScreen() {
             <ActivityIndicator color={colors.accent} style={{ padding: 48 }} />
           ) : progress ? (
             <>
-              {/* Apenas Sequência de dias e Treinos feitos */}
               <View style={styles.kpiRow}>
                 <View
                   style={[
@@ -612,13 +839,31 @@ export default function ProfileScreen() {
                     { backgroundColor: colors.card, borderColor: colors.border },
                   ]}
                 >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 5,
+                    }}
+                  >
                     <Flame size={17} color={colors.accent} />
-                    <Text style={{ color: colors.accent, fontSize: 26, fontWeight: "900" }}>
+                    <Text
+                      style={{
+                        color: colors.accent,
+                        fontSize: 26,
+                        fontWeight: "900",
+                      }}
+                    >
                       {progress.currentStreakDays}
                     </Text>
                   </View>
-                  <Text style={{ color: colors.inkMuted, fontSize: 12, fontWeight: "600" }}>
+                  <Text
+                    style={{
+                      color: colors.inkMuted,
+                      fontSize: 12,
+                      fontWeight: "600",
+                    }}
+                  >
                     Sequência de dias
                   </Text>
                 </View>
@@ -629,16 +874,27 @@ export default function ProfileScreen() {
                     { backgroundColor: colors.card, borderColor: colors.border },
                   ]}
                 >
-                  <Text style={{ color: colors.ink, fontSize: 26, fontWeight: "900" }}>
+                  <Text
+                    style={{
+                      color: colors.ink,
+                      fontSize: 26,
+                      fontWeight: "900",
+                    }}
+                  >
                     {progress.totalWorkoutsCompleted}
                   </Text>
-                  <Text style={{ color: colors.inkMuted, fontSize: 12, fontWeight: "600" }}>
+                  <Text
+                    style={{
+                      color: colors.inkMuted,
+                      fontSize: 12,
+                      fontWeight: "600",
+                    }}
+                  >
                     Treinos feitos
                   </Text>
                 </View>
               </View>
 
-              {/* Evolução recente */}
               {coach ? (
                 <View
                   style={[
@@ -649,15 +905,45 @@ export default function ProfileScreen() {
                   <Text style={[styles.sectionTitle, { color: colors.accent }]}>
                     Resumo dos últimos 28 dias
                   </Text>
-                  <Text style={{ color: colors.ink, fontSize: 16, fontWeight: "800" }}>
+                  <Text
+                    style={{
+                      color: colors.ink,
+                      fontSize: 16,
+                      fontWeight: "800",
+                    }}
+                  >
                     {coach.headline}
                   </Text>
-                  <Text style={{ color: colors.inkSecondary, fontSize: 13, lineHeight: 19 }}>
+                  <Text
+                    style={{
+                      color: colors.inkSecondary,
+                      fontSize: 13,
+                      lineHeight: 19,
+                    }}
+                  >
                     {coach.advice}
                   </Text>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
-                    <View style={[styles.badgePill, { backgroundColor: `${colors.success}1C` }]}>
-                      <Text style={{ color: colors.success, fontSize: 11.5, fontWeight: "700" }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      flexWrap: "wrap",
+                      gap: 8,
+                      marginTop: 4,
+                    }}
+                  >
+                    <View
+                      style={[
+                        styles.badgePill,
+                        { backgroundColor: `${colors.success}1C` },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: colors.success,
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                        }}
+                      >
                         {coach.exercisesReadyToProgressCount}{" "}
                         {coach.exercisesReadyToProgressCount === 1
                           ? "pronto para subir carga"
@@ -665,8 +951,19 @@ export default function ProfileScreen() {
                       </Text>
                     </View>
                     {coach.exercisesToReduceLoadCount > 0 ? (
-                      <View style={[styles.badgePill, { backgroundColor: `${colors.warning}1C` }]}>
-                        <Text style={{ color: colors.warning, fontSize: 11.5, fontWeight: "700" }}>
+                      <View
+                        style={[
+                          styles.badgePill,
+                          { backgroundColor: `${colors.warning}1C` },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: colors.warning,
+                            fontSize: 11.5,
+                            fontWeight: "700",
+                          }}
+                        >
                           {coach.exercisesToReduceLoadCount} revisar carga
                         </Text>
                       </View>
@@ -675,25 +972,48 @@ export default function ProfileScreen() {
                 </View>
               ) : null}
 
-              {/* Gráfico Linear de Consistência Diária */}
               <View
                 style={[
                   styles.card,
                   { backgroundColor: colors.card, borderColor: colors.border },
                 ]}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 7,
+                    }}
+                  >
                     <TrendingUp size={15} color={colors.accent} />
                     <Text style={[styles.sectionTitle, { color: colors.ink }]}>
                       Consistência diária
                     </Text>
                   </View>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                    }}
+                  >
                     <Pressable onPress={() => changeMonth(-1)} hitSlop={8}>
                       <ChevronLeft size={16} color={colors.ink} />
                     </Pressable>
-                    <Text style={{ color: colors.inkSecondary, fontSize: 12, fontWeight: "800" }}>
+                    <Text
+                      style={{
+                        color: colors.inkSecondary,
+                        fontSize: 12,
+                        fontWeight: "800",
+                      }}
+                    >
                       {formatMonthName(selMonth).slice(0, 3)}/{selYear}
                     </Text>
                     <Pressable onPress={() => changeMonth(1)} hitSlop={8}>
@@ -732,7 +1052,8 @@ export default function ProfileScreen() {
                           r={c.value > 0 ? 4 : 3}
                           fill={c.value > 0 ? colors.accent : colors.danger}
                         />
-                        {idx % 2 === 0 || idx === dailyLineSvg.coords.length - 1 ? (
+                        {idx % 2 === 0 ||
+                        idx === dailyLineSvg.coords.length - 1 ? (
                           <SvgText
                             x={c.x}
                             y={dailyLineSvg.H - 3}
@@ -753,7 +1074,6 @@ export default function ProfileScreen() {
                 )}
               </View>
 
-              {/* Gráfico de Treinos por Mês */}
               {monthlyBarSvg ? (
                 <View
                   style={[
@@ -761,7 +1081,13 @@ export default function ProfileScreen() {
                     { backgroundColor: colors.card, borderColor: colors.border },
                   ]}
                 >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 7,
+                    }}
+                  >
                     <BarChart3 size={15} color={colors.accent} />
                     <Text style={[styles.sectionTitle, { color: colors.ink }]}>
                       Treinos por mês ({selYear})
@@ -777,7 +1103,8 @@ export default function ProfileScreen() {
                         4,
                         (m.completedCount / monthlyBarSvg.maxC) * 78
                       );
-                      const x = 12 + idx * (monthlyBarSvg.barW + monthlyBarSvg.gap);
+                      const x =
+                        12 + idx * (monthlyBarSvg.barW + monthlyBarSvg.gap);
                       const y = 92 - h;
                       const isCurrent = m.month === selMonth;
                       return (
@@ -812,7 +1139,6 @@ export default function ProfileScreen() {
                 </View>
               ) : null}
 
-              {/* Evolução por Exercício */}
               <View
                 style={[
                   styles.card,
@@ -824,27 +1150,42 @@ export default function ProfileScreen() {
                 </Text>
                 {progress.trackedExercises.length === 0 ? (
                   <Text style={{ color: colors.inkMuted, fontSize: 13 }}>
-                    Registre séries nos seus treinos para acompanhar recordes e evolução de carga.
+                    Registre séries nos seus treinos para acompanhar recordes e
+                    evolução de carga.
                   </Text>
                 ) : (
                   progress.trackedExercises.slice(0, 15).map((ex) => (
-                    <Pressable
+                    <TactilePressable
                       key={ex.exerciseId}
-                      onPress={() => void handleOpenExerciseDetail(ex.exerciseId)}
-                      style={({ pressed }) => [
+                      haptic="tick"
+                      onPress={() =>
+                        void handleOpenExerciseDetail(ex.exerciseId)
+                      }
+                      style={[
                         styles.exRow,
                         {
                           backgroundColor: colors.canvas,
                           borderColor: colors.border,
-                          opacity: pressed ? 0.78 : 1,
                         },
                       ]}
                     >
                       <View style={{ flex: 1 }}>
-                        <Text style={{ color: colors.ink, fontSize: 13.5, fontWeight: "700" }}>
+                        <Text
+                          style={{
+                            color: colors.ink,
+                            fontSize: 13.5,
+                            fontWeight: "700",
+                          }}
+                        >
                           {ex.namePt}
                         </Text>
-                        <Text style={{ color: colors.inkMuted, fontSize: 11.5, marginTop: 2 }}>
+                        <Text
+                          style={{
+                            color: colors.inkMuted,
+                            fontSize: 11.5,
+                            marginTop: 2,
+                          }}
+                        >
                           {pluralize(ex.sessionsCount, "sessão", "sessões")} ·{" "}
                           {pluralize(ex.totalSets, "série", "séries")}
                           {ex.weightProgressionPct != null
@@ -853,130 +1194,343 @@ export default function ProfileScreen() {
                         </Text>
                       </View>
                       <View style={{ alignItems: "flex-end" }}>
-                        <Text style={{ color: colors.accent, fontSize: 14, fontWeight: "800" }}>
+                        <Text
+                          style={{
+                            color: colors.accent,
+                            fontSize: 14,
+                            fontWeight: "800",
+                          }}
+                        >
                           {ex.bestWeight ?? 0} {weightUnit.toLowerCase()}
                         </Text>
                         <Text style={{ color: colors.inkMuted, fontSize: 10.5 }}>
                           Recorde
                         </Text>
                       </View>
-                    </Pressable>
+                    </TactilePressable>
                   ))
                 )}
               </View>
             </>
           ) : null
         ) : subTab === "FICHA" ? (
-          /* FICHA TÉCNICA */
+          /* FICHA TÉCNICA MODERNA & ESTRUTURADA */
           <View style={{ gap: 14 }}>
+            {/* Resumo Biométrico com Barra de IMC */}
             <View
               style={[
                 styles.card,
                 { backgroundColor: colors.card, borderColor: colors.border },
               ]}
             >
-              <Text style={[styles.sectionTitle, { color: colors.ink }]}>
-                Foto de perfil
-              </Text>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                  <Activity size={16} color={colors.accent} />
+                  <Text style={[styles.sectionTitle, { color: colors.ink }]}>
+                    Resumo Biométrico
+                  </Text>
+                </View>
+                {bmi ? (
+                  <View
+                    style={[
+                      styles.badgePill,
+                      { backgroundColor: colors.accentSoft },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: colors.accent,
+                        fontSize: 11.5,
+                        fontWeight: "800",
+                      }}
+                    >
+                      IMC {bmi.value} · {bmi.category}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View style={styles.bioHeroRow}>
+                <View
+                  style={[
+                    styles.bioStat,
+                    { backgroundColor: colors.canvas, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "900" }}>
+                    {weightKg || "--"}
+                  </Text>
+                  <Text style={{ color: colors.inkMuted, fontSize: 11, fontWeight: "700" }}>
+                    kg
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.bioStat,
+                    { backgroundColor: colors.canvas, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "900" }}>
+                    {heightCm || "--"}
+                  </Text>
+                  <Text style={{ color: colors.inkMuted, fontSize: 11, fontWeight: "700" }}>
+                    cm
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.bioStat,
+                    { backgroundColor: colors.canvas, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "900" }}>
+                    {age || "--"}
+                  </Text>
+                  <Text style={{ color: colors.inkMuted, fontSize: 11, fontWeight: "700" }}>
+                    anos
+                  </Text>
+                </View>
+              </View>
+
+              {bmi ? (
+                <View style={{ gap: 5, marginTop: 2 }}>
+                  <View style={styles.bmiTrack}>
+                    <View style={[styles.bmiZone, { flex: 1.8, backgroundColor: "#38BDF8" }]} />
+                    <View style={[styles.bmiZone, { flex: 3.1, backgroundColor: "#22C55E" }]} />
+                    <View style={[styles.bmiZone, { flex: 2.4, backgroundColor: "#F59E0B" }]} />
+                    <View style={[styles.bmiZone, { flex: 2.7, backgroundColor: "#EF4444" }]} />
+                    <View
+                      style={[
+                        styles.bmiDot,
+                        {
+                          left: `${bmiGaugePct}%`,
+                          backgroundColor: colors.ink,
+                          borderColor: colors.card,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <Text style={{ color: colors.inkMuted, fontSize: 10 }}>Abaixo</Text>
+                    <Text style={{ color: colors.inkMuted, fontSize: 10 }}>Ideal</Text>
+                    <Text style={{ color: colors.inkMuted, fontSize: 10 }}>Sobrepeso</Text>
+                    <Text style={{ color: colors.inkMuted, fontSize: 10 }}>Obesidade</Text>
+                  </View>
+                </View>
+              ) : null}
+            </View>
+
+            {/* Atalhos de Equipamentos e Lesões (Base direta da IA) */}
+            <SectionLabel
+              title="Base Clínica e Equipamentos da IA"
+              rightText="Ativo nas rotinas"
+            />
+            <View
+              style={[
+                styles.groupedCard,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <SettingsRow
+                icon={<Building2 size={18} color={colors.accent} />}
+                iconBg={colors.accentSoft}
+                title="Configurar academia"
+                subtitle={summarizeGymMissingShort(user?.missingGymEquipment)}
+                badgeText={
+                  missingGymCount === 0
+                    ? "Completa"
+                    : `${missingGymCount} ausentes`
+                }
+                badgeColor={
+                  missingGymCount === 0 ? colors.success : colors.warning
+                }
+                onPress={() => router.push("/gym-equipment")}
+                showDivider
+              />
+              <SettingsRow
+                icon={<Home size={18} color={colors.success} />}
+                iconBg={`${colors.success}1C`}
+                title="Configurar casa"
+                subtitle={summarizeHomeGearShort(user?.homeEquipment)}
+                badgeText={
+                  homeGearCount === 0 ? "Corporal" : `${homeGearCount} itens`
+                }
+                badgeColor={colors.accent}
+                onPress={() => router.push("/home-equipment")}
+                showDivider
+              />
+              <SettingsRow
+                icon={<HeartPulse size={18} color={colors.warning} />}
+                iconBg={`${colors.warning}1E`}
+                title="Lesões e Fisioterapia"
+                subtitle={
+                  injuries.length === 0
+                    ? "Configure lesões para ativar proteção articular e reabilitação"
+                    : `${injuries.length} protocolo(s) fisioterapêutico(s) ativo(s)`
+                }
+                badgeText={
+                  injuries.length === 0 ? "Livre" : `${injuries.length} ativa(s)`
+                }
+                badgeColor={
+                  injuries.length === 0 ? colors.success : colors.warning
+                }
+                onPress={() => setSubTab("INJURIES")}
+              />
+            </View>
+
+            {/* Corpo & Biometria */}
+            <SectionLabel title="Corpo e Biometria" />
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  marginBottom: 4,
+                }}
+              >
                 <AvatarView
                   name={user?.fullName}
                   avatarUrl={user?.avatarUrl}
-                  size={64}
+                  size={54}
                   ringColor={colors.accent}
                 />
-                <View style={{ flex: 1, gap: 8 }}>
-                  <Pressable
+                <View style={{ flex: 1, gap: 6 }}>
+                  <TactilePressable
+                    haptic="tick"
                     onPress={handleChangeAvatar}
                     disabled={avatarBusy}
-                    style={[styles.primaryBtn, { backgroundColor: colors.accent, height: 42 }]}
+                    style={[
+                      styles.compactBtn,
+                      { backgroundColor: colors.accentSoft },
+                    ]}
                   >
-                    <Camera size={14} color={colors.onAccent} />
-                    <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 12 }}>
-                      {avatarBusy ? "Enviando..." : "Escolher e recortar foto"}
+                    <Camera size={13} color={colors.accent} />
+                    <Text
+                      style={{
+                        color: colors.accent,
+                        fontWeight: "800",
+                        fontSize: 12,
+                      }}
+                    >
+                      {avatarBusy ? "Enviando..." : "Alterar foto"}
                     </Text>
-                  </Pressable>
+                  </TactilePressable>
                   {user?.avatarUrl ? (
                     <Pressable onPress={handleRemoveAvatar}>
-                      <Text style={{ color: colors.danger, fontSize: 12, fontWeight: "700" }}>
+                      <Text
+                        style={{
+                          color: colors.danger,
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                        }}
+                      >
                         Remover foto
                       </Text>
                     </Pressable>
                   ) : null}
                 </View>
               </View>
-            </View>
-
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <Text style={[styles.sectionTitle, { color: colors.ink }]}>
-                Seus dados
-              </Text>
 
               <View style={{ gap: 4 }}>
-                <Text style={[styles.micro, { color: colors.inkMuted }]}>Nome completo</Text>
+                <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                  Nome completo
+                </Text>
                 <TextInput
                   value={fullName}
                   onChangeText={setFullName}
                   style={[
                     styles.input,
-                    { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
+                    {
+                      backgroundColor: colors.canvas,
+                      borderColor: colors.border,
+                      color: colors.ink,
+                    },
                   ]}
                 />
               </View>
 
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={[styles.micro, { color: colors.inkMuted }]}>Peso (kg)</Text>
+                  <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                    Peso (kg)
+                  </Text>
                   <TextInput
                     value={weightKg}
                     onChangeText={setWeightKg}
                     keyboardType="decimal-pad"
                     style={[
                       styles.input,
-                      { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink, textAlign: "center" },
+                      {
+                        backgroundColor: colors.canvas,
+                        borderColor: colors.border,
+                        color: colors.ink,
+                        textAlign: "center",
+                      },
                     ]}
                   />
                 </View>
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={[styles.micro, { color: colors.inkMuted }]}>Altura (cm)</Text>
+                  <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                    Altura (cm)
+                  </Text>
                   <TextInput
                     value={heightCm}
                     onChangeText={setHeightCm}
                     keyboardType="number-pad"
                     style={[
                       styles.input,
-                      { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink, textAlign: "center" },
+                      {
+                        backgroundColor: colors.canvas,
+                        borderColor: colors.border,
+                        color: colors.ink,
+                        textAlign: "center",
+                      },
                     ]}
                   />
                 </View>
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={[styles.micro, { color: colors.inkMuted }]}>Idade</Text>
+                  <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                    Idade
+                  </Text>
                   <TextInput
                     value={age}
                     onChangeText={setAge}
                     keyboardType="number-pad"
                     style={[
                       styles.input,
-                      { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink, textAlign: "center" },
+                      {
+                        backgroundColor: colors.canvas,
+                        borderColor: colors.border,
+                        color: colors.ink,
+                        textAlign: "center",
+                      },
                     ]}
                   />
                 </View>
               </View>
 
-              {bmi ? (
-                <Text style={{ color: colors.inkSecondary, fontSize: 12, fontWeight: "700" }}>
-                  IMC: {bmi.value} ({bmi.category})
-                </Text>
-              ) : null}
-
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={[styles.micro, { color: colors.inkMuted }]}>% Gordura</Text>
+                  <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                    % Gordura
+                  </Text>
                   <TextInput
                     value={bodyFat}
                     onChangeText={setBodyFat}
@@ -985,37 +1539,58 @@ export default function ProfileScreen() {
                     placeholderTextColor={colors.inkMuted}
                     style={[
                       styles.input,
-                      { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink, textAlign: "center" },
+                      {
+                        backgroundColor: colors.canvas,
+                        borderColor: colors.border,
+                        color: colors.ink,
+                        textAlign: "center",
+                      },
                     ]}
                   />
                 </View>
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={[styles.micro, { color: colors.inkMuted }]}>Experiência (meses)</Text>
+                  <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                    Experiência (meses)
+                  </Text>
                   <TextInput
                     value={expMonths}
                     onChangeText={setExpMonths}
                     keyboardType="number-pad"
                     style={[
                       styles.input,
-                      { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink, textAlign: "center" },
+                      {
+                        backgroundColor: colors.canvas,
+                        borderColor: colors.border,
+                        color: colors.ink,
+                        textAlign: "center",
+                      },
                     ]}
                   />
                 </View>
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={[styles.micro, { color: colors.inkMuted }]}>Sono (h)</Text>
+                  <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                    Sono (h)
+                  </Text>
                   <TextInput
                     value={sleepHours}
                     onChangeText={setSleepHours}
                     keyboardType="decimal-pad"
                     style={[
                       styles.input,
-                      { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink, textAlign: "center" },
+                      {
+                        backgroundColor: colors.canvas,
+                        borderColor: colors.border,
+                        color: colors.ink,
+                        textAlign: "center",
+                      },
                     ]}
                   />
                 </View>
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>Sexo</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                Sexo biológico
+              </Text>
               <View style={styles.chipWrap}>
                 {SEX_OPTIONS.map((o) => {
                   const active = sex === o.value;
@@ -1026,20 +1601,39 @@ export default function ProfileScreen() {
                       style={[
                         styles.chip,
                         {
-                          backgroundColor: active ? colors.accentSoft : colors.canvas,
+                          backgroundColor: active
+                            ? colors.accentSoft
+                            : colors.canvas,
                           borderColor: active ? colors.accent : colors.border,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? colors.accent : colors.ink, fontSize: 12, fontWeight: "700" }}>
+                      <Text
+                        style={{
+                          color: active ? colors.accent : colors.ink,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
                         {o.label}
                       </Text>
                     </Pressable>
                   );
                 })}
               </View>
+            </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>Nível</Text>
+            {/* Perfil de Treino */}
+            <SectionLabel title="Perfil de Treino" />
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                Nível
+              </Text>
               <View style={styles.chipWrap}>
                 {LEVEL_OPTIONS.map((o) => {
                   const active = level === o.value;
@@ -1050,12 +1644,20 @@ export default function ProfileScreen() {
                       style={[
                         styles.chip,
                         {
-                          backgroundColor: active ? colors.accentSoft : colors.canvas,
+                          backgroundColor: active
+                            ? colors.accentSoft
+                            : colors.canvas,
                           borderColor: active ? colors.accent : colors.border,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? colors.accent : colors.ink, fontSize: 12, fontWeight: "700" }}>
+                      <Text
+                        style={{
+                          color: active ? colors.accent : colors.ink,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
                         {o.label}
                       </Text>
                     </Pressable>
@@ -1063,7 +1665,9 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>Objetivo</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                Objetivo principal
+              </Text>
               <View style={styles.chipWrap}>
                 {GOAL_OPTIONS.map((o) => {
                   const active = goal === o.value;
@@ -1074,12 +1678,20 @@ export default function ProfileScreen() {
                       style={[
                         styles.chip,
                         {
-                          backgroundColor: active ? colors.accentSoft : colors.canvas,
+                          backgroundColor: active
+                            ? colors.accentSoft
+                            : colors.canvas,
                           borderColor: active ? colors.accent : colors.border,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? colors.accent : colors.ink, fontSize: 12, fontWeight: "700" }}>
+                      <Text
+                        style={{
+                          color: active ? colors.accent : colors.ink,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
                         {o.label}
                       </Text>
                     </Pressable>
@@ -1087,7 +1699,9 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>Dias disponíveis na semana</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                Dias disponíveis na semana
+              </Text>
               <View style={{ flexDirection: "row", gap: 6 }}>
                 {[2, 3, 4, 5, 6].map((d) => {
                   const active = daysPerWeek === d;
@@ -1098,12 +1712,19 @@ export default function ProfileScreen() {
                       style={[
                         styles.dayPill,
                         {
-                          backgroundColor: active ? colors.accent : colors.canvas,
+                          backgroundColor: active
+                            ? colors.accent
+                            : colors.canvas,
                           borderColor: active ? colors.accent : colors.border,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? colors.onAccent : colors.ink, fontWeight: "800" }}>
+                      <Text
+                        style={{
+                          color: active ? colors.onAccent : colors.ink,
+                          fontWeight: "800",
+                        }}
+                      >
                         {d}x
                       </Text>
                     </Pressable>
@@ -1111,7 +1732,9 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>Duração da sessão</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                Duração da sessão
+              </Text>
               <View style={{ flexDirection: "row", gap: 6 }}>
                 {[35, 45, 60, 75, 90].map((m) => {
                   const active = duration === m;
@@ -1122,12 +1745,20 @@ export default function ProfileScreen() {
                       style={[
                         styles.dayPill,
                         {
-                          backgroundColor: active ? colors.accent : colors.canvas,
+                          backgroundColor: active
+                            ? colors.accent
+                            : colors.canvas,
                           borderColor: active ? colors.accent : colors.border,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? colors.onAccent : colors.ink, fontWeight: "800", fontSize: 12 }}>
+                      <Text
+                        style={{
+                          color: active ? colors.onAccent : colors.ink,
+                          fontWeight: "800",
+                          fontSize: 12,
+                        }}
+                      >
                         {m}m
                       </Text>
                     </Pressable>
@@ -1135,7 +1766,9 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>Equipamentos</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                Ambiente principal
+              </Text>
               <View style={styles.chipWrap}>
                 {EQUIPMENT_OPTIONS.map((o) => {
                   const active = equipment === o.value;
@@ -1146,20 +1779,39 @@ export default function ProfileScreen() {
                       style={[
                         styles.chip,
                         {
-                          backgroundColor: active ? colors.accentSoft : colors.canvas,
+                          backgroundColor: active
+                            ? colors.accentSoft
+                            : colors.canvas,
                           borderColor: active ? colors.accent : colors.border,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? colors.accent : colors.ink, fontSize: 12, fontWeight: "700" }}>
+                      <Text
+                        style={{
+                          color: active ? colors.accent : colors.ink,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
                         {o.label}
                       </Text>
                     </Pressable>
                   );
                 })}
               </View>
+            </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>Estresse</Text>
+            {/* Recuperação e Grupos Prioritários */}
+            <SectionLabel title="Recuperação e Prioridades" />
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                Estresse diário
+              </Text>
               <View style={styles.chipWrap}>
                 {STRESS_OPTIONS.map((o) => {
                   const active = stress === o.value;
@@ -1170,12 +1822,20 @@ export default function ProfileScreen() {
                       style={[
                         styles.chip,
                         {
-                          backgroundColor: active ? colors.accentSoft : colors.canvas,
+                          backgroundColor: active
+                            ? colors.accentSoft
+                            : colors.canvas,
                           borderColor: active ? colors.accent : colors.border,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? colors.accent : colors.ink, fontSize: 12, fontWeight: "700" }}>
+                      <Text
+                        style={{
+                          color: active ? colors.accent : colors.ink,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
                         {o.label}
                       </Text>
                     </Pressable>
@@ -1183,7 +1843,9 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>Recuperação</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                Capacidade de recuperação
+              </Text>
               <View style={styles.chipWrap}>
                 {RECOVERY_OPTIONS.map((o) => {
                   const active = recovery === o.value;
@@ -1194,12 +1856,20 @@ export default function ProfileScreen() {
                       style={[
                         styles.chip,
                         {
-                          backgroundColor: active ? colors.accentSoft : colors.canvas,
+                          backgroundColor: active
+                            ? colors.accentSoft
+                            : colors.canvas,
                           borderColor: active ? colors.accent : colors.border,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? colors.accent : colors.ink, fontSize: 12, fontWeight: "700" }}>
+                      <Text
+                        style={{
+                          color: active ? colors.accent : colors.ink,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
                         {o.label}
                       </Text>
                     </Pressable>
@@ -1207,7 +1877,9 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>Atividade diária</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>
+                Atividade diária fora da academia
+              </Text>
               <View style={styles.chipWrap}>
                 {ACTIVITY_OPTIONS.map((o) => {
                   const active = activity === o.value;
@@ -1218,12 +1890,20 @@ export default function ProfileScreen() {
                       style={[
                         styles.chip,
                         {
-                          backgroundColor: active ? colors.accentSoft : colors.canvas,
+                          backgroundColor: active
+                            ? colors.accentSoft
+                            : colors.canvas,
                           borderColor: active ? colors.accent : colors.border,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? colors.accent : colors.ink, fontSize: 12, fontWeight: "700" }}>
+                      <Text
+                        style={{
+                          color: active ? colors.accent : colors.ink,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
                         {o.label}
                       </Text>
                     </Pressable>
@@ -1231,11 +1911,23 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
                 <Text style={[styles.micro, { color: colors.inkMuted }]}>
                   Grupos prioritários (até {MAX_PRIORITY_MUSCLES})
                 </Text>
-                <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "800" }}>
+                <Text
+                  style={{
+                    color: colors.accent,
+                    fontSize: 11,
+                    fontWeight: "800",
+                  }}
+                >
                   {priorityMuscles.length}/{MAX_PRIORITY_MUSCLES}
                 </Text>
               </View>
@@ -1251,13 +1943,21 @@ export default function ProfileScreen() {
                       style={[
                         styles.chip,
                         {
-                          backgroundColor: active ? colors.accentSoft : colors.canvas,
+                          backgroundColor: active
+                            ? colors.accentSoft
+                            : colors.canvas,
                           borderColor: active ? colors.accent : colors.border,
                           opacity: blocked ? 0.45 : 1,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? colors.accent : colors.ink, fontSize: 12, fontWeight: "700" }}>
+                      <Text
+                        style={{
+                          color: active ? colors.accent : colors.ink,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
                         {o.label}
                       </Text>
                     </Pressable>
@@ -1265,54 +1965,463 @@ export default function ProfileScreen() {
                 })}
               </View>
 
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>
-                Lesões ou limitações
-              </Text>
-              <View style={styles.chipWrap}>
-                {INJURY_OPTIONS.map((o) => {
-                  const active = injuries.includes(o.value);
-                  return (
-                    <Pressable
-                      key={o.value}
-                      onPress={() =>
-                        setInjuries((prev) =>
-                          prev.includes(o.value)
-                            ? prev.filter((x) => x !== o.value)
-                            : [...prev, o.value]
-                        )
-                      }
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: active ? `${colors.warning}22` : colors.canvas,
-                          borderColor: active ? colors.warning : colors.border,
-                        },
-                      ]}
-                    >
-                      <Text style={{ color: active ? colors.warning : colors.ink, fontSize: 12, fontWeight: "700" }}>
-                        {o.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <Pressable
+              <TactilePressable
+                haptic="tap"
                 onPress={handleSaveFicha}
                 disabled={savingFicha}
-                style={[styles.primaryBtn, { backgroundColor: colors.accent, marginTop: 6 }]}
+                style={[
+                  styles.primaryBtn,
+                  { backgroundColor: colors.accent, marginTop: 6 },
+                ]}
               >
                 {savingFicha ? (
                   <ActivityIndicator size="small" color={colors.onAccent} />
                 ) : (
                   <>
                     <Check size={16} color={colors.onAccent} />
-                    <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
+                    <Text
+                      style={{
+                        color: colors.onAccent,
+                        fontWeight: "800",
+                        fontSize: 14,
+                      }}
+                    >
                       Salvar ficha técnica
                     </Text>
                   </>
                 )}
-              </Pressable>
+              </TactilePressable>
+            </View>
+          </View>
+        ) : subTab === "INJURIES" ? (
+          /* ABA DEDICADA DE LESÕES E FISIOTERAPIA CLÍNICA */
+          <View style={{ gap: 14 }}>
+            {/* Banner Clínico */}
+            <View
+              style={[
+                styles.rehabHero,
+                {
+                  backgroundColor: colors.card,
+                  borderColor:
+                    injuries.length > 0
+                      ? `${colors.warning}70`
+                      : colors.border,
+                },
+              ]}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    flex: 1,
+                  }}
+                >
+                  <View
+                    style={[
+                      styles.rehabIconBox,
+                      {
+                        backgroundColor:
+                          injuries.length > 0
+                            ? `${colors.warning}22`
+                            : `${colors.success}1C`,
+                      },
+                    ]}
+                  >
+                    {injuries.length > 0 ? (
+                      <ShieldAlert size={20} color={colors.warning} />
+                    ) : (
+                      <ShieldCheck size={20} color={colors.success} />
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{
+                        color: colors.ink,
+                        fontSize: 15.5,
+                        fontWeight: "900",
+                      }}
+                    >
+                      Fisioterapia e Proteção Articular
+                    </Text>
+                    <Text
+                      style={{
+                        color:
+                          injuries.length > 0
+                            ? colors.warning
+                            : colors.success,
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {injuries.length === 0
+                        ? "Nenhuma lesão marcada no momento"
+                        : `${injuries.length} protocolo(s) clínico(s) selecionado(s)`}
+                    </Text>
+                  </View>
+                </View>
+
+                <TactilePressable
+                  haptic="tick"
+                  onPress={() => {
+                    setCoachInitialPrompt(
+                      injuries.length > 0
+                        ? "Como a fisioterapia adapta meus treinos para minhas lesões atuais?"
+                        : undefined
+                    );
+                    setCoachModalOpen(true);
+                  }}
+                  style={[
+                    styles.coachMiniBtn,
+                    {
+                      backgroundColor: colors.accentSoft,
+                      borderColor: `${colors.accent}44`,
+                    },
+                  ]}
+                >
+                  <Sparkles size={13} color={colors.accent} />
+                  <Text
+                    style={{
+                      color: colors.accent,
+                      fontSize: 11.5,
+                      fontWeight: "800",
+                    }}
+                  >
+                    Coach IA
+                  </Text>
+                </TactilePressable>
+              </View>
+
+              <Text
+                style={{
+                  color: colors.inkSecondary,
+                  fontSize: 12.5,
+                  lineHeight: 18.5,
+                }}
+              >
+                Marque qualquer dor, sensibilidade ou histórico de lesão abaixo.
+                A IA bloqueia movimentos contraindicados, injeta aquecimento de
+                mobilidade específico e fortalece os músculos que protegem cada
+                articulação (ex.: glúteo, posterior e panturrilha para joelho;
+                mobilidade + sóleo lento para tornozelo).
+              </Text>
+            </View>
+
+            {/* Barra de Salvar quando houver alterações */}
+            {injuriesDirty ? (
+              <TactilePressable
+                haptic="tap"
+                onPress={handleSaveInjuries}
+                disabled={savingInjuries}
+                style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+              >
+                {savingInjuries ? (
+                  <ActivityIndicator size="small" color={colors.onAccent} />
+                ) : (
+                  <>
+                    <Check size={16} color={colors.onAccent} />
+                    <Text
+                      style={{
+                        color: colors.onAccent,
+                        fontWeight: "800",
+                        fontSize: 14,
+                      }}
+                    >
+                      Salvar alterações ({injuries.length} selecionada(s))
+                    </Text>
+                  </>
+                )}
+              </TactilePressable>
+            ) : null}
+
+            {/* Lista agrupada por região anatômica */}
+            {groupedInjuries.map((group) => (
+              <View key={group.regionLabel} style={{ gap: 8 }}>
+                <SectionLabel
+                  title={group.regionLabel}
+                  rightText={`${group.items.filter((i) => injuries.includes(i.code)).length}/${group.items.length}`}
+                />
+                {group.items.map((proto) => {
+                  const active = injuries.includes(proto.code);
+                  const expanded = active || expandedInjuryCode === proto.code;
+                  return (
+                    <View
+                      key={proto.code}
+                      style={[
+                        styles.injuryCard,
+                        {
+                          backgroundColor: active
+                            ? `${colors.warning}10`
+                            : colors.card,
+                          borderColor: active ? colors.warning : colors.border,
+                        },
+                      ]}
+                    >
+                      <Pressable
+                        onPress={() => handleToggleInjury(proto.code)}
+                        style={styles.injuryHeaderRow}
+                      >
+                        <View
+                          style={[
+                            styles.checkSquare,
+                            {
+                              backgroundColor: active
+                                ? colors.warning
+                                : "transparent",
+                              borderColor: active
+                                ? colors.warning
+                                : colors.border,
+                            },
+                          ]}
+                        >
+                          {active ? (
+                            <Check size={13} color="#09090B" strokeWidth={3} />
+                          ) : null}
+                        </View>
+
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text
+                            style={{
+                              color: active ? colors.warning : colors.ink,
+                              fontSize: 14.5,
+                              fontWeight: "800",
+                            }}
+                          >
+                            {proto.name}
+                          </Text>
+                          <Text
+                            style={{
+                              color: colors.inkSecondary,
+                              fontSize: 12,
+                              lineHeight: 16.5,
+                            }}
+                          >
+                            {proto.shortDescription}
+                          </Text>
+                        </View>
+
+                        <Pressable
+                          onPress={() =>
+                            setExpandedInjuryCode((cur) =>
+                              cur === proto.code ? null : proto.code
+                            )
+                          }
+                          hitSlop={10}
+                          style={{ padding: 4 }}
+                        >
+                          {expanded ? (
+                            <ChevronUp size={17} color={colors.inkMuted} />
+                          ) : (
+                            <ChevronDown size={17} color={colors.inkMuted} />
+                          )}
+                        </Pressable>
+                      </Pressable>
+
+                      {expanded ? (
+                        <View
+                          style={[
+                            styles.protocolBox,
+                            {
+                              backgroundColor: colors.canvas,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              color: colors.inkSecondary,
+                              fontSize: 12,
+                              lineHeight: 17.5,
+                            }}
+                          >
+                            {proto.clinicalMechanism}
+                          </Text>
+
+                          <View style={{ gap: 6 }}>
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "flex-start",
+                                gap: 6,
+                              }}
+                            >
+                              <AlertTriangle
+                                size={13}
+                                color={colors.danger}
+                                style={{ marginTop: 2 }}
+                              />
+                              <Text
+                                style={{
+                                  color: colors.ink,
+                                  fontSize: 12,
+                                  lineHeight: 17,
+                                  flex: 1,
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: colors.danger,
+                                    fontWeight: "800",
+                                  }}
+                                >
+                                  Evita:{" "}
+                                </Text>
+                                {proto.avoidSummary}
+                              </Text>
+                            </View>
+
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "flex-start",
+                                gap: 6,
+                              }}
+                            >
+                              <ShieldCheck
+                                size={13}
+                                color={colors.success}
+                                style={{ marginTop: 2 }}
+                              />
+                              <Text
+                                style={{
+                                  color: colors.ink,
+                                  fontSize: 12,
+                                  lineHeight: 17,
+                                  flex: 1,
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: colors.success,
+                                    fontWeight: "800",
+                                  }}
+                                >
+                                  Fisioterapia IA:{" "}
+                                </Text>
+                                {proto.rehabFocusSummary}
+                              </Text>
+                            </View>
+                          </View>
+
+                          <View style={styles.chipWrap}>
+                            {proto.protectiveMuscles.map((m) => (
+                              <View
+                                key={m}
+                                style={[
+                                  styles.muscleTag,
+                                  { backgroundColor: `${colors.success}18` },
+                                ]}
+                              >
+                                <Text
+                                  style={{
+                                    color: colors.success,
+                                    fontSize: 11,
+                                    fontWeight: "700",
+                                  }}
+                                >
+                                  {m}
+                                </Text>
+                              </View>
+                            ))}
+                          </View>
+
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              flexWrap: "wrap",
+                              gap: 6,
+                              paddingTop: 4,
+                              borderTopWidth: StyleSheet.hairlineWidth,
+                              borderTopColor: colors.border,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: colors.accent,
+                                fontSize: 11,
+                                fontWeight: "800",
+                              }}
+                            >
+                              Cadência terapêutica: {proto.prescribedTempo}
+                            </Text>
+                            <Text
+                              style={{
+                                color: colors.inkMuted,
+                                fontSize: 11,
+                                flexShrink: 1,
+                              }}
+                            >
+                              {proto.painRule}
+                            </Text>
+                          </View>
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </View>
+            ))}
+
+            {/* Botões finais da aba Lesões */}
+            <View style={{ gap: 10, marginTop: 4 }}>
+              <TactilePressable
+                haptic="tap"
+                onPress={handleSaveInjuries}
+                disabled={savingInjuries}
+                style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+              >
+                {savingInjuries ? (
+                  <ActivityIndicator size="small" color={colors.onAccent} />
+                ) : (
+                  <>
+                    <Check size={16} color={colors.onAccent} />
+                    <Text
+                      style={{
+                        color: colors.onAccent,
+                        fontWeight: "800",
+                        fontSize: 14,
+                      }}
+                    >
+                      Salvar lesões na ficha
+                    </Text>
+                  </>
+                )}
+              </TactilePressable>
+
+              {injuries.length > 0 ? (
+                <TactilePressable
+                  haptic="tick"
+                  onPress={() => router.push("/ai-builder")}
+                  style={[
+                    styles.secondaryBtn,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.accent,
+                    },
+                  ]}
+                >
+                  <Sparkles size={15} color={colors.accent} />
+                  <Text
+                    style={{
+                      color: colors.accent,
+                      fontWeight: "800",
+                      fontSize: 13.5,
+                    }}
+                  >
+                    Gerar rotina adaptada às minhas lesões
+                  </Text>
+                </TactilePressable>
+              ) : null}
             </View>
           </View>
         ) : (
@@ -1330,7 +2439,9 @@ export default function ProfileScreen() {
                 },
               ]}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+              <View
+                style={{ flexDirection: "row", alignItems: "center", gap: 7 }}
+              >
                 <QrCode size={16} color={colors.accent} />
                 <Text style={[styles.sectionTitle, { color: colors.ink }]}>
                   Compartilhar perfil
@@ -1343,7 +2454,9 @@ export default function ProfileScreen() {
                 size={60}
                 ringColor={colors.accent}
               />
-              <Text style={{ color: colors.ink, fontSize: 18, fontWeight: "900" }}>
+              <Text
+                style={{ color: colors.ink, fontSize: 18, fontWeight: "900" }}
+              >
                 {user?.fullName || "Atleta Fitraa"}
               </Text>
               <Text
@@ -1354,7 +2467,8 @@ export default function ProfileScreen() {
                   lineHeight: 19,
                 }}
               >
-                Peça para seu amigo escanear este QR Code na aba Amigos ou digitar seu código abaixo.
+                Peça para seu amigo escanear este QR Code na aba Amigos ou
+                digitar seu código abaixo.
               </Text>
 
               {friendCode ? (
@@ -1362,7 +2476,10 @@ export default function ProfileScreen() {
                   <QrCodeSvg value={`FITRAA:${friendCode}`} size={196} />
                 </View>
               ) : (
-                <ActivityIndicator color={colors.accent} style={{ padding: 40 }} />
+                <ActivityIndicator
+                  color={colors.accent}
+                  style={{ padding: 40 }}
+                />
               )}
 
               <View
@@ -1371,7 +2488,13 @@ export default function ProfileScreen() {
                   { backgroundColor: colors.canvas, borderColor: colors.border },
                 ]}
               >
-                <Text style={{ color: colors.inkMuted, fontSize: 11.5, fontWeight: "600" }}>
+                <Text
+                  style={{
+                    color: colors.inkMuted,
+                    fontSize: 11.5,
+                    fontWeight: "600",
+                  }}
+                >
                   Seu código de amizade
                 </Text>
                 <Text
@@ -1399,11 +2522,21 @@ export default function ProfileScreen() {
                   disabled={!friendCode}
                   style={[
                     styles.secondaryBtn,
-                    { backgroundColor: colors.surfaceAlt, borderColor: colors.border, flex: 1 },
+                    {
+                      backgroundColor: colors.surfaceAlt,
+                      borderColor: colors.border,
+                      flex: 1,
+                    },
                   ]}
                 >
                   <Copy size={15} color={colors.ink} />
-                  <Text style={{ color: colors.ink, fontWeight: "800", fontSize: 13 }}>
+                  <Text
+                    style={{
+                      color: colors.ink,
+                      fontWeight: "800",
+                      fontSize: 13,
+                    }}
+                  >
                     {codeCopied ? "Copiado" : "Copiar código"}
                   </Text>
                 </Pressable>
@@ -1411,10 +2544,19 @@ export default function ProfileScreen() {
                 <Pressable
                   onPress={handleShareProfileInvite}
                   disabled={!friendCode}
-                  style={[styles.primaryBtn, { backgroundColor: colors.accent, flex: 1 }]}
+                  style={[
+                    styles.primaryBtn,
+                    { backgroundColor: colors.accent, flex: 1 },
+                  ]}
                 >
                   <Share2 size={15} color={colors.onAccent} />
-                  <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 13 }}>
+                  <Text
+                    style={{
+                      color: colors.onAccent,
+                      fontWeight: "800",
+                      fontSize: 13,
+                    }}
+                  >
                     Enviar convite
                   </Text>
                 </Pressable>
@@ -1423,6 +2565,13 @@ export default function ProfileScreen() {
           </View>
         )}
       </ScrollView>
+
+      {/* Modal Coach IA */}
+      <AiCoachModal
+        visible={coachModalOpen}
+        onClose={() => setCoachModalOpen(false)}
+        initialPrompt={coachInitialPrompt}
+      />
 
       {/* Modal Histórico do Exercício */}
       <AppSheetModal
@@ -1446,10 +2595,19 @@ export default function ProfileScreen() {
                   { backgroundColor: colors.canvas, borderColor: colors.border },
                 ]}
               >
-                <Text style={{ color: colors.accent, fontSize: 19, fontWeight: "800" }}>
-                  {exDetail.personalRecordWeight ?? 0} {weightUnit.toLowerCase()}
+                <Text
+                  style={{
+                    color: colors.accent,
+                    fontSize: 19,
+                    fontWeight: "800",
+                  }}
+                >
+                  {exDetail.personalRecordWeight ?? 0}{" "}
+                  {weightUnit.toLowerCase()}
                 </Text>
-                <Text style={{ color: colors.inkMuted, fontSize: 11.5 }}>Recorde</Text>
+                <Text style={{ color: colors.inkMuted, fontSize: 11.5 }}>
+                  Recorde
+                </Text>
               </View>
               <View
                 style={[
@@ -1457,12 +2615,16 @@ export default function ProfileScreen() {
                   { backgroundColor: colors.canvas, borderColor: colors.border },
                 ]}
               >
-                <Text style={{ color: colors.ink, fontSize: 19, fontWeight: "800" }}>
+                <Text
+                  style={{ color: colors.ink, fontSize: 19, fontWeight: "800" }}
+                >
                   {exDetail.bestEstimated1Rm
                     ? `${Math.round(exDetail.bestEstimated1Rm)} ${weightUnit.toLowerCase()}`
                     : "--"}
                 </Text>
-                <Text style={{ color: colors.inkMuted, fontSize: 11.5 }}>1RM estimado</Text>
+                <Text style={{ color: colors.inkMuted, fontSize: 11.5 }}>
+                  1RM estimado
+                </Text>
               </View>
             </View>
 
@@ -1478,16 +2640,35 @@ export default function ProfileScreen() {
                   },
                 ]}
               >
-                <Text style={{ color: colors.ink, fontSize: 13.5, fontWeight: "700" }}>
+                <Text
+                  style={{
+                    color: colors.ink,
+                    fontSize: 13.5,
+                    fontWeight: "700",
+                  }}
+                >
                   {exDetail.coachRecommendation.headline}
                 </Text>
-                <Text style={{ color: colors.inkSecondary, fontSize: 12.5, lineHeight: 18 }}>
+                <Text
+                  style={{
+                    color: colors.inkSecondary,
+                    fontSize: 12.5,
+                    lineHeight: 18,
+                  }}
+                >
                   {exDetail.coachRecommendation.nextStep}
                 </Text>
               </View>
             ) : null}
 
-            <Text style={{ color: colors.inkSecondary, fontSize: 13, fontWeight: "700", marginTop: 2 }}>
+            <Text
+              style={{
+                color: colors.inkSecondary,
+                fontSize: 13,
+                fontWeight: "700",
+                marginTop: 2,
+              }}
+            >
               Últimas séries
             </Text>
             {exDetail.history.slice(0, 12).map((h) => (
@@ -1498,9 +2679,18 @@ export default function ProfileScreen() {
                   { backgroundColor: colors.canvas, borderColor: colors.border },
                 ]}
               >
-                <Text style={{ color: colors.inkMuted, fontSize: 12 }}>{h.date}</Text>
-                <Text style={{ color: colors.ink, fontSize: 13.5, fontWeight: "700" }}>
-                  {h.weightUsed ?? 0} {weightUnit.toLowerCase()} × {h.repsCompleted ?? 0}
+                <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
+                  {h.date}
+                </Text>
+                <Text
+                  style={{
+                    color: colors.ink,
+                    fontSize: 13.5,
+                    fontWeight: "700",
+                  }}
+                >
+                  {h.weightUsed ?? 0} {weightUnit.toLowerCase()} ×{" "}
+                  {h.repsCompleted ?? 0}
                   {h.rpe ? ` · RPE ${h.rpe}` : ""}
                 </Text>
               </View>
@@ -1516,10 +2706,10 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   header: {
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    gap: 12,
+    paddingTop: 10,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 11,
   },
   miniCam: {
     position: "absolute",
@@ -1544,39 +2734,97 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     borderRadius: 14,
     borderWidth: 1,
-    padding: 4,
-    gap: 4,
+    padding: 3.5,
+    gap: 3,
   },
   segmentBtn: {
     flex: 1,
     height: 36,
-    borderRadius: 10,
+    borderRadius: 11,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    paddingHorizontal: 4,
+  },
+  tabCountBadge: {
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
   },
-  scroll: { padding: 16, paddingBottom: 36, gap: 14 },
+  scroll: { padding: 16, paddingBottom: 42, gap: 14 },
   notice: { borderRadius: 14, borderWidth: 1, padding: 12 },
   kpiRow: { flexDirection: "row", gap: 10 },
   kpiCard: {
     flex: 1,
-    borderRadius: 16,
+    borderRadius: 20,
     borderWidth: 1,
     paddingVertical: 16,
     paddingHorizontal: 12,
     alignItems: "center",
     gap: 4,
   },
-  card: { borderRadius: 18, borderWidth: 1, padding: 16, gap: 10 },
-  sectionTitle: { fontSize: 14, fontWeight: "700" },
-  eyebrow: { fontSize: 12, fontWeight: "700" },
+  card: { borderRadius: 20, borderWidth: 1, padding: 16, gap: 10 },
+  groupedCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
+  bioHeroRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  bioStat: {
+    flex: 1,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 1,
+  },
+  bmiTrack: {
+    height: 9,
+    borderRadius: 999,
+    flexDirection: "row",
+    overflow: "visible",
+    position: "relative",
+    gap: 2,
+  },
+  bmiZone: {
+    height: "100%",
+    borderRadius: 999,
+  },
+  bmiDot: {
+    position: "absolute",
+    top: -3.5,
+    marginLeft: -8,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 2.5,
+  },
+  compactBtn: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+  },
+  sectionTitle: { fontSize: 14.5, fontWeight: "800" },
   micro: { fontSize: 11, fontWeight: "700", marginTop: 2 },
   badgePill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   exRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: 12,
-    borderRadius: 12,
+    padding: 13,
+    borderRadius: 14,
     borderWidth: 1,
   },
   input: {
@@ -1589,31 +2837,84 @@ const styles = StyleSheet.create({
   },
   chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
   chip: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
     borderWidth: 1,
   },
   dayPill: {
     flex: 1,
     height: 40,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  primaryBtn: {
-    height: 48,
+  rehabHero: {
+    borderRadius: 20,
+    borderWidth: 1.2,
+    padding: 16,
+    gap: 10,
+  },
+  rehabIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  coachMiniBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  injuryCard: {
+    borderRadius: 18,
+    borderWidth: 1.2,
+    padding: 13,
+    gap: 10,
+  },
+  injuryHeaderRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 11,
+  },
+  checkSquare: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    borderWidth: 1.8,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 2,
+  },
+  protocolBox: {
     borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    gap: 9,
+  },
+  muscleTag: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  primaryBtn: {
+    height: 50,
+    borderRadius: 16,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
   },
   secondaryBtn: {
     height: 48,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
@@ -1622,20 +2923,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   qrFrame: {
-    padding: 14,
-    borderRadius: 20,
     backgroundColor: "#FFFFFF",
-    shadowColor: "#000",
-    shadowOpacity: 0.14,
-    shadowRadius: 12,
-    elevation: 4,
+    padding: 14,
+    borderRadius: 18,
   },
   codePill: {
     width: "100%",
     borderRadius: 14,
     borderWidth: 1,
     paddingVertical: 12,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     alignItems: "center",
   },
 });

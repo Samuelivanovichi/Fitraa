@@ -13,8 +13,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import {
   ArrowLeft,
+  Building2,
   Check,
   Download,
+  Home,
   KeyRound,
   LogOut,
   Mail,
@@ -29,7 +31,12 @@ import { useAuth } from "../src/contexts/AuthContext";
 import { useTheme } from "../src/contexts/ThemeContext";
 import { AppSheetModal, ConfirmDialog } from "../src/components/AppModal";
 import { AppUpdateModal } from "../src/components/AppUpdateModal";
+import { SectionLabel, SettingsRow } from "../src/components/MobilePrimitives";
 import { authApi, profileApi, supportApi } from "../src/lib/endpoints";
+import {
+  summarizeGymMissingShort,
+  summarizeHomeGearShort,
+} from "../src/lib/clinicalCatalogs";
 import {
   ACCENT_HEX,
   ACCENT_LIST,
@@ -46,7 +53,7 @@ import type { SecurityAuditEventView, SupportTicketView } from "../src/lib/types
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
   const {
     mode,
     accentColor,
@@ -102,6 +109,9 @@ export default function SettingsScreen() {
     void supportApi.listMyTickets().then(setTickets).catch(() => undefined);
     void profileApi.getSecurityEvents().then(setSecEvents).catch(() => undefined);
   }, []);
+
+  const missingGymCount = user?.missingGymEquipment?.length ?? 0;
+  const homeGearCount = user?.homeEquipment?.length ?? 0;
 
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
@@ -208,10 +218,10 @@ export default function SettingsScreen() {
             { backgroundColor: colors.surface, borderColor: colors.border },
           ]}
         >
-          <ArrowLeft size={18} color={colors.ink} />
+          <ArrowLeft size={19} color={colors.ink} />
         </Pressable>
         <Text style={[styles.topTitle, { color: colors.ink }]}>
-          Configurações do app
+          Configurações
         </Text>
         <View style={{ width: 40 }} />
       </View>
@@ -225,7 +235,10 @@ export default function SettingsScreen() {
           <View
             style={[
               styles.banner,
-              { backgroundColor: `${colors.success}18`, borderColor: `${colors.success}55` },
+              {
+                backgroundColor: `${colors.success}18`,
+                borderColor: `${colors.success}55`,
+              },
             ]}
           >
             <Text style={{ color: colors.success, fontSize: 13, fontWeight: "700" }}>
@@ -238,7 +251,10 @@ export default function SettingsScreen() {
           <View
             style={[
               styles.banner,
-              { backgroundColor: `${colors.danger}18`, borderColor: `${colors.danger}55` },
+              {
+                backgroundColor: `${colors.danger}18`,
+                borderColor: `${colors.danger}55`,
+              },
             ]}
           >
             <Text style={{ color: colors.danger, fontSize: 13, fontWeight: "700" }}>
@@ -247,17 +263,64 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
-        {/* Appearance: Mode + 14 Presets + 11 Verified Accents */}
+        {/* NOVA SEÇÃO: MEUS EQUIPAMENTOS (Ficha Técnica de Academia e Casa) */}
+        <SectionLabel
+          title="Meus Equipamentos (Ficha Técnica IA)"
+          rightText="Usado nas rotinas"
+        />
+        <View
+          style={[
+            styles.groupedCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <SettingsRow
+            icon={<Building2 size={19} color={colors.accent} />}
+            iconBg={colors.accentSoft}
+            title="Configurar academia"
+            subtitle={
+              missingGymCount === 0
+                ? "Marque aparelhos que NÃO existem na sua academia"
+                : summarizeGymMissingShort(user?.missingGymEquipment)
+            }
+            badgeText={
+              missingGymCount === 0 ? "Completa" : `${missingGymCount} ausentes`
+            }
+            badgeColor={missingGymCount === 0 ? colors.success : colors.warning}
+            onPress={() => router.push("/gym-equipment")}
+            showDivider
+          />
+          <SettingsRow
+            icon={<Home size={19} color={colors.success} />}
+            iconBg={`${colors.success}1C`}
+            title="Configurar casa"
+            subtitle={
+              homeGearCount === 0
+                ? "Selecione elásticos, halteres, barras e acessórios que você tem"
+                : summarizeHomeGearShort(user?.homeEquipment)
+            }
+            badgeText={
+              homeGearCount === 0 ? "Corporal" : `${homeGearCount} itens`
+            }
+            badgeColor={colors.accent}
+            onPress={() => router.push("/home-equipment")}
+          />
+        </View>
+
+        {/* APARÊNCIA */}
+        <SectionLabel title="Aparência" />
         <View
           style={[
             styles.card,
             { backgroundColor: colors.card, borderColor: colors.border },
           ]}
         >
-          <Text style={[styles.eyebrow, { color: colors.accent }]}>APARÊNCIA</Text>
           <View style={{ flexDirection: "row", gap: 8 }}>
             <Pressable
-              onPress={() => setMode("DARK")}
+              onPress={() => {
+                setMode("DARK");
+                if (hapticsEnabled) fitraaNative.vibrate("tick");
+              }}
               style={[
                 styles.modeBtn,
                 {
@@ -271,14 +334,17 @@ export default function SettingsScreen() {
                 style={{
                   color: mode === "DARK" ? colors.accent : colors.ink,
                   fontWeight: "800",
-                  fontSize: 13,
+                  fontSize: 13.5,
                 }}
               >
                 Escuro
               </Text>
             </Pressable>
             <Pressable
-              onPress={() => setMode("LIGHT")}
+              onPress={() => {
+                setMode("LIGHT");
+                if (hapticsEnabled) fitraaNative.vibrate("tick");
+              }}
               style={[
                 styles.modeBtn,
                 {
@@ -292,7 +358,7 @@ export default function SettingsScreen() {
                 style={{
                   color: mode === "LIGHT" ? colors.accent : colors.ink,
                   fontWeight: "800",
-                  fontSize: 13,
+                  fontSize: 13.5,
                 }}
               >
                 Claro
@@ -301,7 +367,7 @@ export default function SettingsScreen() {
           </View>
 
           <Text style={[styles.micro, { color: colors.inkMuted }]}>
-            COR DE DESTAQUE (11 CORES)
+            COR DE DESTAQUE
           </Text>
           <View style={styles.swatchGrid}>
             {ACCENT_LIST.map((key) => {
@@ -312,7 +378,7 @@ export default function SettingsScreen() {
                   key={key}
                   onPress={() => {
                     setAccentColor(key);
-                    fitraaNative.vibrate("tick");
+                    if (hapticsEnabled) fitraaNative.vibrate("tick");
                   }}
                   style={[
                     styles.swatchBtn,
@@ -341,7 +407,7 @@ export default function SettingsScreen() {
                   onPress={() => {
                     setThemePreset(p.key);
                     setAccentColor(p.accent);
-                    fitraaNative.vibrate("tick");
+                    if (hapticsEnabled) fitraaNative.vibrate("tick");
                   }}
                   style={[
                     styles.presetChip,
@@ -367,7 +433,7 @@ export default function SettingsScreen() {
                   <Text
                     style={{
                       color: active ? colors.accent : colors.ink,
-                      fontSize: 11,
+                      fontSize: 11.5,
                       fontWeight: "700",
                     }}
                     numberOfLines={1}
@@ -380,17 +446,14 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* Training, Timer & Sound Preferences */}
+        {/* TREINO, CRONÔMETRO E SOM */}
+        <SectionLabel title="Treino, Cronômetro e Som" />
         <View
           style={[
             styles.card,
             { backgroundColor: colors.card, borderColor: colors.border },
           ]}
         >
-          <Text style={[styles.eyebrow, { color: colors.accent }]}>
-            TREINO, CRONÔMETRO E SOM
-          </Text>
-
           <Text style={[styles.micro, { color: colors.inkMuted }]}>
             UNIDADE DE CARGA
           </Text>
@@ -409,7 +472,12 @@ export default function SettingsScreen() {
                     },
                   ]}
                 >
-                  <Text style={{ color: active ? colors.onAccent : colors.ink, fontWeight: "800" }}>
+                  <Text
+                    style={{
+                      color: active ? colors.onAccent : colors.ink,
+                      fontWeight: "800",
+                    }}
+                  >
                     {u}
                   </Text>
                 </Pressable>
@@ -419,7 +487,7 @@ export default function SettingsScreen() {
 
           <View style={styles.toggleRow}>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "700" }}>
+              <Text style={{ color: colors.ink, fontSize: 14.5, fontWeight: "700" }}>
                 Alertas sonoros
               </Text>
               <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
@@ -462,7 +530,7 @@ export default function SettingsScreen() {
                   <Text
                     style={{
                       color: active ? colors.accent : colors.ink,
-                      fontSize: 11,
+                      fontSize: 11.5,
                       fontWeight: "700",
                     }}
                   >
@@ -475,7 +543,7 @@ export default function SettingsScreen() {
 
           <View style={styles.toggleRow}>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "700" }}>
+              <Text style={{ color: colors.ink, fontSize: 14.5, fontWeight: "700" }}>
                 Vibração tátil
               </Text>
               <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
@@ -492,7 +560,7 @@ export default function SettingsScreen() {
 
           <View style={styles.toggleRow}>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "700" }}>
+              <Text style={{ color: colors.ink, fontSize: 14.5, fontWeight: "700" }}>
                 Manter tela acesa
               </Text>
               <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
@@ -525,7 +593,13 @@ export default function SettingsScreen() {
                     },
                   ]}
                 >
-                  <Text style={{ color: active ? colors.onAccent : colors.ink, fontWeight: "800", fontSize: 12 }}>
+                  <Text
+                    style={{
+                      color: active ? colors.onAccent : colors.ink,
+                      fontWeight: "800",
+                      fontSize: 12.5,
+                    }}
+                  >
                     {s}s
                   </Text>
                 </Pressable>
@@ -551,7 +625,13 @@ export default function SettingsScreen() {
                     },
                   ]}
                 >
-                  <Text style={{ color: active ? colors.onAccent : colors.ink, fontWeight: "800", fontSize: 12 }}>
+                  <Text
+                    style={{
+                      color: active ? colors.onAccent : colors.ink,
+                      fontWeight: "800",
+                      fontSize: 12.5,
+                    }}
+                  >
                     {s}s
                   </Text>
                 </Pressable>
@@ -577,7 +657,12 @@ export default function SettingsScreen() {
                     },
                   ]}
                 >
-                  <Text style={{ color: active ? colors.onAccent : colors.ink, fontWeight: "800" }}>
+                  <Text
+                    style={{
+                      color: active ? colors.onAccent : colors.ink,
+                      fontWeight: "800",
+                    }}
+                  >
                     {kg} kg
                   </Text>
                 </Pressable>
@@ -586,7 +671,8 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* Direct Support Channel */}
+        {/* SUPORTE */}
+        <SectionLabel title="Suporte Fitraa" />
         <View
           style={[
             styles.card,
@@ -595,13 +681,10 @@ export default function SettingsScreen() {
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Mail size={16} color={colors.accent} />
-            <Text style={[styles.eyebrow, { color: colors.ink }]}>
-              Suporte Fitraa
+            <Text style={{ color: colors.inkSecondary, fontSize: 12.5, fontWeight: "600" }}>
+              fitraa.suporte.oficial@gmail.com
             </Text>
           </View>
-          <Text style={{ color: colors.inkMuted, fontSize: 12 }}>
-            Canal oficial: fitraa.suporte.oficial@gmail.com
-          </Text>
           <TextInput
             value={supportSubject}
             onChangeText={setSupportSubject}
@@ -609,7 +692,11 @@ export default function SettingsScreen() {
             placeholderTextColor={colors.inkMuted}
             style={[
               styles.input,
-              { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
+              {
+                backgroundColor: colors.canvas,
+                borderColor: colors.border,
+                color: colors.ink,
+              },
             ]}
           />
           <TextInput
@@ -621,7 +708,11 @@ export default function SettingsScreen() {
             numberOfLines={3}
             style={[
               styles.textArea,
-              { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
+              {
+                backgroundColor: colors.canvas,
+                borderColor: colors.border,
+                color: colors.ink,
+              },
             ]}
           />
           <Pressable
@@ -659,130 +750,95 @@ export default function SettingsScreen() {
           ))}
         </View>
 
-        {/* Security, LGPD & App Updates */}
+        {/* SEGURANÇA, CONTA E ATUALIZAÇÕES */}
+        <SectionLabel title="Conta e Segurança" />
         <View
           style={[
-            styles.card,
+            styles.groupedCard,
             { backgroundColor: colors.card, borderColor: colors.border },
           ]}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Shield size={16} color={colors.accent} />
-            <Text style={[styles.eyebrow, { color: colors.ink }]}>
-              SEGURANÇA E ATUALIZAÇÕES
-            </Text>
-          </View>
-
-          <Pressable
-            onPress={handleCheckUpdate}
-            disabled={checkingUpdate}
-            style={[
-              styles.secondaryBtn,
-              { backgroundColor: colors.accentSoft, borderColor: colors.accent },
-            ]}
-          >
-            {checkingUpdate ? (
-              <ActivityIndicator size="small" color={colors.accent} />
-            ) : (
-              <>
-                <Download size={15} color={colors.accent} />
-                <Text style={{ color: colors.accent, fontWeight: "800", fontSize: 14 }}>
-                  Verificar atualizações do app
-                </Text>
-              </>
-            )}
-          </Pressable>
-
-          <Pressable
+          <SettingsRow
+            icon={
+              checkingUpdate ? (
+                <ActivityIndicator size="small" color={colors.accent} />
+              ) : (
+                <Download size={18} color={colors.accent} />
+              )
+            }
+            iconBg={colors.accentSoft}
+            title="Verificar atualizações"
+            subtitle={`Versão instalada: v${getInstalledAppVersion()}`}
+            onPress={() => {
+              if (!checkingUpdate) void handleCheckUpdate();
+            }}
+            showDivider
+          />
+          <SettingsRow
+            icon={<KeyRound size={18} color={colors.ink} />}
+            title="Alterar senha"
+            subtitle="Atualize sua senha de acesso"
             onPress={() => setPassModalOpen(true)}
-            style={[
-              styles.secondaryBtn,
-              { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-            ]}
-          >
-            <KeyRound size={15} color={colors.ink} />
-            <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}>
-              Alterar senha
-            </Text>
-          </Pressable>
-
+            showDivider
+          />
           {secEvents.length > 0 ? (
-            <>
-              <Pressable
-                onPress={() => setShowSecEvents((v) => !v)}
-                style={{ paddingVertical: 4 }}
-              >
-                <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "800" }}>
-                  {showSecEvents
-                    ? "Ocultar registro de acessos"
-                    : `Ver registro de segurança (${secEvents.length})`}
-                </Text>
-              </Pressable>
-              {showSecEvents
-                ? secEvents.slice(0, 6).map((ev) => (
-                    <View
-                      key={ev.id}
-                      style={[
-                        styles.ticketRow,
-                        { backgroundColor: colors.canvas, borderColor: colors.border },
-                      ]}
-                    >
-                      <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "800" }}>
-                        {ev.eventType} · {ev.outcome}
-                      </Text>
-                      <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                        {ev.createdAt.slice(0, 16).replace("T", " ")}
-                        {ev.maskedIp ? ` · ${ev.maskedIp}` : ""}
-                      </Text>
-                    </View>
-                  ))
-                : null}
-            </>
+            <SettingsRow
+              icon={<Shield size={18} color={colors.ink} />}
+              title="Registro de segurança"
+              subtitle={`${secEvents.length} evento(s) recentes`}
+              onPress={() => setShowSecEvents((v) => !v)}
+              showDivider
+            />
           ) : null}
-
-          <Pressable
+          <SettingsRow
+            icon={<LogOut size={18} color={colors.ink} />}
+            title="Sair de todos os dispositivos"
+            subtitle="Encerra sessões ativas em outros aparelhos"
             onPress={() => setLogoutAllConfirm(true)}
-            style={[
-              styles.secondaryBtn,
-              { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-            ]}
-          >
-            <LogOut size={15} color={colors.ink} />
-            <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}>
-              Sair de todos os dispositivos
-            </Text>
-          </Pressable>
-
-          <Pressable
+            showDivider
+          />
+          <SettingsRow
+            icon={<LogOut size={18} color={colors.ink} />}
+            title="Sair desta conta"
             onPress={() => setLogoutConfirm(true)}
-            style={[
-              styles.secondaryBtn,
-              { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-            ]}
-          >
-            <LogOut size={15} color={colors.ink} />
-            <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}>
-              Sair desta conta
-            </Text>
-          </Pressable>
-
-          <Pressable
+            showDivider
+          />
+          <SettingsRow
+            icon={<Trash2 size={18} color={colors.danger} />}
+            iconBg={`${colors.danger}1A`}
+            title="Excluir minha conta"
+            subtitle="Remove permanentemente seus dados (LGPD)"
+            destructive
             onPress={() => setDeleteModalOpen(true)}
+          />
+        </View>
+
+        {showSecEvents && secEvents.length > 0 ? (
+          <View
             style={[
-              styles.secondaryBtn,
-              { backgroundColor: `${colors.danger}16`, borderColor: `${colors.danger}44` },
+              styles.card,
+              { backgroundColor: colors.card, borderColor: colors.border },
             ]}
           >
-            <Trash2 size={15} color={colors.danger} />
-            <Text style={{ color: colors.danger, fontWeight: "700", fontSize: 14 }}>
-              Excluir minha conta
-            </Text>
-          </Pressable>
-
-          <Text style={{ color: colors.inkMuted, fontSize: 11, textAlign: "center", marginTop: 4 }}>
-            Fitraa v{getInstalledAppVersion()}
-          </Text>
-        </View>
+            {secEvents.slice(0, 6).map((ev) => (
+              <View
+                key={ev.id}
+                style={[
+                  styles.ticketRow,
+                  { backgroundColor: colors.canvas, borderColor: colors.border },
+                ]}
+              >
+                <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "800" }}>
+                  {ev.eventType} · {ev.outcome}
+                </Text>
+                <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
+                  {ev.createdAt.slice(0, 16).replace("T", " ")}
+                  {ev.maskedIp ? ` · ${ev.maskedIp}` : ""}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
       </ScrollView>
 
       <AppSheetModal
@@ -800,7 +856,11 @@ export default function SettingsScreen() {
             secureTextEntry
             style={[
               styles.input,
-              { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
+              {
+                backgroundColor: colors.canvas,
+                borderColor: colors.border,
+                color: colors.ink,
+              },
             ]}
           />
           <TextInput
@@ -811,7 +871,11 @@ export default function SettingsScreen() {
             secureTextEntry
             style={[
               styles.input,
-              { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
+              {
+                backgroundColor: colors.canvas,
+                borderColor: colors.border,
+                color: colors.ink,
+              },
             ]}
           />
           <Pressable
@@ -865,7 +929,11 @@ export default function SettingsScreen() {
             secureTextEntry
             style={[
               styles.input,
-              { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
+              {
+                backgroundColor: colors.canvas,
+                borderColor: colors.border,
+                color: colors.ink,
+              },
             ]}
           />
           <Pressable
@@ -898,35 +966,39 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   iconBtn: {
     width: 40,
     height: 40,
-    borderRadius: 12,
+    borderRadius: 20,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  topTitle: { fontSize: 17, fontWeight: "900" },
-  scroll: { padding: 16, paddingBottom: 36, gap: 14 },
-  banner: { borderRadius: 14, borderWidth: 1, padding: 12 },
-  card: { borderRadius: 18, borderWidth: 1, padding: 16, gap: 11 },
-  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 1 },
-  micro: { fontSize: 10, fontWeight: "800", letterSpacing: 0.9, marginTop: 2 },
+  topTitle: { fontSize: 18, fontWeight: "900" },
+  scroll: { padding: 16, paddingBottom: 42, gap: 14 },
+  banner: { borderRadius: 16, borderWidth: 1, padding: 13 },
+  groupedCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
+  card: { borderRadius: 20, borderWidth: 1, padding: 16, gap: 12 },
+  micro: { fontSize: 10.5, fontWeight: "800", letterSpacing: 0.7, marginTop: 2 },
   modeBtn: {
     flex: 1,
-    height: 42,
-    borderRadius: 12,
+    height: 44,
+    borderRadius: 14,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
   },
-  swatchGrid: { flexDirection: "row", flexWrap: "wrap", gap: 9 },
+  swatchGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   swatchBtn: {
     width: 36,
     height: 36,
@@ -934,15 +1006,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  presetGrid: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  presetGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   presetChip: {
-    width: "48.5%",
+    width: "48.4%",
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    borderRadius: 11,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    borderRadius: 13,
     borderWidth: 1,
   },
   chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
@@ -950,9 +1022,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 8,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
   },
   toggleRow: {
@@ -960,46 +1032,38 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 12,
+    paddingVertical: 2,
   },
   barPill: {
     flex: 1,
-    height: 38,
-    borderRadius: 10,
+    height: 40,
+    borderRadius: 12,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
   input: {
-    height: 44,
-    borderRadius: 12,
+    height: 46,
+    borderRadius: 14,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    fontSize: 14,
+    paddingHorizontal: 14,
+    fontSize: 14.5,
   },
   textArea: {
-    minHeight: 82,
-    borderRadius: 12,
+    minHeight: 84,
+    borderRadius: 14,
     borderWidth: 1,
-    padding: 12,
-    fontSize: 14,
+    padding: 13,
+    fontSize: 14.5,
     textAlignVertical: "top",
   },
   primaryBtn: {
-    height: 46,
-    borderRadius: 13,
+    height: 48,
+    borderRadius: 15,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
   },
-  secondaryBtn: {
-    height: 44,
-    borderRadius: 13,
-    borderWidth: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  ticketRow: { borderRadius: 12, borderWidth: 1, padding: 10, gap: 2 },
+  ticketRow: { borderRadius: 13, borderWidth: 1, padding: 11, gap: 2 },
 });

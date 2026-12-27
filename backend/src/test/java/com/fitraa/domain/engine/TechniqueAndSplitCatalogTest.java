@@ -104,28 +104,26 @@ class TechniqueAndSplitCatalogTest {
             List<QuestionnaireQuestion> shortQuestions = WorkoutQuestionnaireCatalog.getQuestions(QuestionnaireMode.SHORT, lang);
             List<QuestionnaireQuestion> longQuestions = WorkoutQuestionnaireCatalog.getQuestions(QuestionnaireMode.LONG, lang);
 
-            assertThat(shortQuestions).hasSize(10);
-            assertThat(longQuestions).hasSize(30);
+            assertThat(shortQuestions).hasSize(8);
+            assertThat(longQuestions).hasSize(18);
 
             verifyQuestionList(shortQuestions);
             verifyQuestionList(longQuestions);
 
-            // Long questionnaire begins with the exact 10 core biomechanical questions
-            assertThat(longQuestions.subList(0, 10)).isEqualTo(shortQuestions);
+            // Long questionnaire begins with the exact 8 essential scientific questions
+            assertThat(longQuestions.subList(0, 8)).isEqualTo(shortQuestions);
 
-            // Verify V5 high-impact 10 core & 30 deep question IDs
+            // Verify V6 high-impact 8 essential & 18 clinical/biomechanical question IDs
             assertThat(longQuestions).allSatisfy(q -> assertThat(q.id()).startsWith("q_"));
             assertThat(shortQuestions.stream().map(QuestionnaireQuestion::id).toList()).containsExactly(
+                    "q_environment",
                     "q_goal",
                     "q_days",
+                    "q_session_time",
                     "q_split_pref",
-                    "q_equipment",
-                    "q_focus",
-                    "q_warmup",
-                    "q_mobility",
-                    "q_joint_care",
-                    "q_intensity_style",
-                    "q_recovery"
+                    "q_focus_areas",
+                    "q_effort_style",
+                    "q_readiness_recovery"
             );
         }
 

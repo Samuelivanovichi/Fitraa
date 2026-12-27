@@ -72,6 +72,13 @@ public class UpdateUserProfileUseCase {
                 command.preferredSplitType(),
                 Instant.now()
         );
+        if (command.missingGymEquipment() != null || command.homeEquipment() != null) {
+            user.updateEquipmentConfiguration(
+                    command.missingGymEquipment(),
+                    command.homeEquipment(),
+                    Instant.now()
+            );
+        }
 
         User saved = userRepository.save(user);
         return UserProfileResult.from(saved, mediaStoragePort.resolveUrl(saved.getAvatarObjectKey()));
@@ -104,8 +111,71 @@ public class UpdateUserProfileUseCase {
             ActivityLevel activityLevel,
             List<String> injuriesLimitations,
             List<String> priorityMuscleGroups,
-            SplitType preferredSplitType
+            SplitType preferredSplitType,
+            List<String> missingGymEquipment,
+            List<String> homeEquipment
     ) {
+        public UpdateUserProfileCommand(
+                String fullName,
+                BigDecimal weightKg,
+                BigDecimal heightCm,
+                Integer age,
+                Sex sex,
+                FitnessLevel fitnessLevel,
+                Integer sessionDurationMinutes,
+                WeightUnit weightUnit,
+                Boolean soundEnabled,
+                SoundProfile soundProfile,
+                AccentColor accentColor,
+                ThemeMode themeMode,
+                ThemePreset themePreset,
+                String language,
+                Boolean onboardingCompleted,
+                TrainingGoal primaryGoal,
+                Integer trainingExperienceMonths,
+                Integer daysPerWeekAvailable,
+                EquipmentAccess equipmentAccess,
+                BigDecimal sleepHoursAvg,
+                StressLevel stressLevel,
+                RecoveryCapacity recoveryCapacity,
+                BigDecimal bodyFatPercentage,
+                ActivityLevel activityLevel,
+                List<String> injuriesLimitations,
+                List<String> priorityMuscleGroups,
+                SplitType preferredSplitType
+        ) {
+            this(
+                    fullName,
+                    weightKg,
+                    heightCm,
+                    age,
+                    sex,
+                    fitnessLevel,
+                    sessionDurationMinutes,
+                    weightUnit,
+                    soundEnabled,
+                    soundProfile,
+                    accentColor,
+                    themeMode,
+                    themePreset,
+                    language,
+                    onboardingCompleted,
+                    primaryGoal,
+                    trainingExperienceMonths,
+                    daysPerWeekAvailable,
+                    equipmentAccess,
+                    sleepHoursAvg,
+                    stressLevel,
+                    recoveryCapacity,
+                    bodyFatPercentage,
+                    activityLevel,
+                    injuriesLimitations,
+                    priorityMuscleGroups,
+                    preferredSplitType,
+                    null,
+                    null
+            );
+        }
         public UpdateUserProfileCommand(
                 String fullName,
                 BigDecimal weightKg,

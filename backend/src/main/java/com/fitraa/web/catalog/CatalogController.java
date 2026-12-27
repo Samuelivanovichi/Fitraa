@@ -1,5 +1,9 @@
 package com.fitraa.web.catalog;
 
+import com.fitraa.domain.engine.EquipmentCatalog;
+import com.fitraa.domain.engine.EquipmentCatalog.EquipmentCatalogView;
+import com.fitraa.domain.engine.InjuryRehabCatalog;
+import com.fitraa.domain.engine.InjuryRehabCatalog.InjuryProtocolView;
 import com.fitraa.domain.engine.SetTechniqueProfile;
 import com.fitraa.domain.engine.SplitCatalog;
 import com.fitraa.domain.engine.SplitProfile;
@@ -20,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/catalog")
-@Tag(name = "Scientific Catalogs", description = "Catálogos científicos oficiais de técnicas de treino e divisões semanais em pt-BR, en e es")
+@Tag(name = "Scientific Catalogs", description = "Catálogos científicos oficiais de técnicas, divisões, equipamentos e protocolos fisioterapêuticos de lesões")
 @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME_NAME)
 public class CatalogController {
 
@@ -42,6 +46,26 @@ public class CatalogController {
     ) {
         AppLanguage resolved = resolveLanguage(lang, acceptLanguage);
         return ResponseEntity.ok(SplitCatalog.getAll(resolved));
+    }
+
+    @GetMapping("/equipment")
+    @Operation(summary = "Lista equipamentos convencionais de academia (para excluir os ausentes) e de casa (para ativar os disponíveis)")
+    public ResponseEntity<EquipmentCatalogView> listEquipment(
+            @RequestParam(required = false) String lang,
+            @RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage
+    ) {
+        AppLanguage resolved = resolveLanguage(lang, acceptLanguage);
+        return ResponseEntity.ok(EquipmentCatalog.getCatalog(resolved));
+    }
+
+    @GetMapping("/injuries")
+    @Operation(summary = "Lista os 13 protocolos fisioterapêuticos de lesões com contraindicações, músculos protetores e impacto na IA")
+    public ResponseEntity<List<InjuryProtocolView>> listInjuries(
+            @RequestParam(required = false) String lang,
+            @RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage
+    ) {
+        AppLanguage resolved = resolveLanguage(lang, acceptLanguage);
+        return ResponseEntity.ok(InjuryRehabCatalog.getAll(resolved));
     }
 
     private static AppLanguage resolveLanguage(String langParam, String acceptLanguage) {

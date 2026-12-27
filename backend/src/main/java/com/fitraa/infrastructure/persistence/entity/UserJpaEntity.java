@@ -142,6 +142,14 @@ public class UserJpaEntity {
     @Column(name = "priority_muscle_groups", nullable = false, columnDefinition = "jsonb")
     private List<String> priorityMuscleGroups = new ArrayList<>();
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "missing_gym_equipment", nullable = false, columnDefinition = "jsonb")
+    private List<String> missingGymEquipment = new ArrayList<>();
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "home_equipment", nullable = false, columnDefinition = "jsonb")
+    private List<String> homeEquipment = new ArrayList<>();
+
     @Enumerated(EnumType.STRING)
     @Column(name = "preferred_split_type", length = 30)
     private SplitType preferredSplitType;

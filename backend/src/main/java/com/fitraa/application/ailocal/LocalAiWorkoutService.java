@@ -135,6 +135,8 @@ public class LocalAiWorkoutService {
                 command.activityLevel(),
                 command.injuriesLimitations(),
                 command.priorityMuscleGroups(),
+                command.missingGymEquipment(),
+                command.homeEquipment(),
                 command.preferredSplitType(),
                 command.questionnaireMode(),
                 command.questionnaireAnswers()
@@ -186,6 +188,8 @@ public class LocalAiWorkoutService {
                 command.activityLevel(),
                 command.injuriesLimitations(),
                 command.priorityMuscleGroups(),
+                command.missingGymEquipment(),
+                command.homeEquipment(),
                 command.preferredSplitType(),
                 command.questionnaireMode(),
                 command.questionnaireAnswers()
@@ -284,6 +288,11 @@ public class LocalAiWorkoutService {
                             null,
                             null,
                             null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
                             command.primaryGoal(),
                             command.trainingExperienceMonths(),
                             command.daysPerWeek(),
@@ -295,7 +304,9 @@ public class LocalAiWorkoutService {
                             command.activityLevel(),
                             command.injuriesLimitations(),
                             command.priorityMuscleGroups(),
-                            command.preferredSplitType()
+                            command.preferredSplitType(),
+                            command.missingGymEquipment(),
+                            command.homeEquipment()
                     )
             );
         }
@@ -439,7 +450,9 @@ public class LocalAiWorkoutService {
                 new ArrayList<>(evolvedPriorities),
                 null,
                 QuestionnaireMode.SHORT,
-                Map.of("q_exercise_variety", "VARIED_MESOCYCLE")
+                Map.of("q_exercise_variety", "VARIED_MESOCYCLE"),
+                user.getMissingGymEquipment() != null ? user.getMissingGymEquipment() : List.of(),
+                user.getHomeEquipment() != null ? user.getHomeEquipment() : List.of()
         );
 
         Map<UUID, BigDecimal> calibrated = userProgressService.computeCalibratedWeightsByExercise(authenticatedUserId);
@@ -522,6 +535,8 @@ public class LocalAiWorkoutService {
             ActivityLevel activityLevel,
             List<String> injuriesLimitations,
             List<String> priorityMuscleGroups,
+            List<String> missingGymEquipment,
+            List<String> homeEquipment,
             SplitType preferredSplitType,
             QuestionnaireMode questionnaireMode,
             Map<String, String> questionnaireAnswers
@@ -546,7 +561,9 @@ public class LocalAiWorkoutService {
                 priorityMuscleGroups != null ? priorityMuscleGroups : (savedUser != null ? savedUser.getPriorityMuscleGroups() : List.of()),
                 preferredSplitType != null ? preferredSplitType : (savedUser != null ? savedUser.getPreferredSplitType() : null),
                 questionnaireMode,
-                questionnaireAnswers
+                questionnaireAnswers,
+                missingGymEquipment != null ? missingGymEquipment : (savedUser != null ? savedUser.getMissingGymEquipment() : List.of()),
+                homeEquipment != null ? homeEquipment : (savedUser != null ? savedUser.getHomeEquipment() : List.of())
         );
     }
 
@@ -672,6 +689,8 @@ public class LocalAiWorkoutService {
             ActivityLevel activityLevel,
             List<String> injuriesLimitations,
             List<String> priorityMuscleGroups,
+            List<String> missingGymEquipment,
+            List<String> homeEquipment,
             SplitType preferredSplitType,
             QuestionnaireMode questionnaireMode,
             Map<String, String> questionnaireAnswers,
@@ -698,6 +717,8 @@ public class LocalAiWorkoutService {
             ActivityLevel activityLevel,
             List<String> injuriesLimitations,
             List<String> priorityMuscleGroups,
+            List<String> missingGymEquipment,
+            List<String> homeEquipment,
             SplitType preferredSplitType,
             QuestionnaireMode questionnaireMode,
             Map<String, String> questionnaireAnswers,

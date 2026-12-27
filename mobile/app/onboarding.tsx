@@ -10,14 +10,17 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { ArrowLeft, ArrowRight, Check } from "lucide-react-native";
+import { ArrowLeft, ArrowRight, Check, Info } from "lucide-react-native";
 import { useAuth } from "../src/contexts/AuthContext";
 import { useTheme } from "../src/contexts/ThemeContext";
 import { profileApi } from "../src/lib/endpoints";
 import {
+  INJURY_PROTOCOL_CATALOG,
+  normalizeInjuryCodes,
+} from "../src/lib/clinicalCatalogs";
+import {
   EQUIPMENT_OPTIONS,
   GOAL_OPTIONS,
-  INJURY_OPTIONS,
   LEVEL_OPTIONS,
   MAX_PRIORITY_MUSCLES,
   PRIORITY_MUSCLE_OPTIONS,
@@ -34,7 +37,7 @@ import { fitraaNative } from "../src/lib/nativeBridge";
 export default function OnboardingScreen() {
   const router = useRouter();
   const { user, setUser } = useAuth();
-  const { colors } = useTheme();
+  const { colors, hapticsEnabled } = useTheme();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [weightKg, setWeightKg] = useState(
@@ -63,8 +66,8 @@ export default function OnboardingScreen() {
   const [priorityMuscles, setPriorityMuscles] = useState<string[]>(
     user?.priorityMuscleGroups ?? []
   );
-  const [injuries, setInjuries] = useState<string[]>(
-    user?.injuriesLimitations ?? []
+  const [injuries, setInjuries] = useState<string[]>(() =>
+    normalizeInjuryCodes(user?.injuriesLimitations)
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +77,7 @@ export default function OnboardingScreen() {
     setter: React.Dispatch<React.SetStateAction<string[]>>,
     value: string
   ) => {
+    if (hapticsEnabled) fitraaNative.vibrate("tick");
     setter(
       list.includes(value)
         ? list.filter((i) => i !== value)
@@ -87,15 +91,15 @@ export default function OnboardingScreen() {
     const h = Number(heightCm.replace(",", "."));
     const a = Number(age);
     if (!Number.isFinite(w) || w < 30 || w > 250) {
-      setError("Informe um peso valido (30 a 250 kg).");
+      setError("Informe um peso válido (30 a 250 kg).");
       return;
     }
     if (!Number.isFinite(h) || h < 120 || h > 230) {
-      setError("Informe uma altura valida (120 a 230 cm).");
+      setError("Informe uma altura válida (120 a 230 cm).");
       return;
     }
     if (!Number.isFinite(a) || a < 14 || a > 95) {
-      setError("Informe uma idade valida.");
+      setError("Informe uma idade válida.");
       return;
     }
 
@@ -116,7 +120,7 @@ export default function OnboardingScreen() {
         onboardingCompleted: true,
       });
       setUser(updated);
-      fitraaNative.vibrate("workout_done");
+      if (hapticsEnabled) fitraaNative.vibrate("workout_done");
       router.replace(goToAi ? "/ai-builder" : "/(tabs)/today");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao salvar perfil.");
@@ -175,7 +179,9 @@ export default function OnboardingScreen() {
               },
             ]}
           >
-            <Text style={{ color: colors.danger, fontSize: 13, fontWeight: "600" }}>
+            <Text
+              style={{ color: colors.danger, fontSize: 13, fontWeight: "600" }}
+            >
               {error}
             </Text>
           </View>
@@ -187,7 +193,7 @@ export default function OnboardingScreen() {
               Seus dados físicos
             </Text>
             <Text style={[styles.sub, { color: colors.inkSecondary }]}>
-              Base para calibrar cargas e volume.
+              Base para calibrar cargas, volume e fisiologia do plano.
             </Text>
 
             <View style={styles.row3}>
@@ -248,7 +254,7 @@ export default function OnboardingScreen() {
             </View>
 
             <Text style={[styles.label, { color: colors.inkSecondary }]}>
-              SEXO BIOLOGICO
+              SEXO BIOLÓGICO
             </Text>
             <View style={styles.chipGrid}>
               {SEX_OPTIONS.map((opt) => {
@@ -260,7 +266,9 @@ export default function OnboardingScreen() {
                     style={[
                       styles.chip,
                       {
-                        backgroundColor: active ? colors.accentSoft : colors.surface,
+                        backgroundColor: active
+                          ? colors.accentSoft
+                          : colors.surface,
                         borderColor: active ? colors.accent : colors.border,
                       },
                     ]}
@@ -279,7 +287,7 @@ export default function OnboardingScreen() {
             </View>
 
             <Text style={[styles.label, { color: colors.inkSecondary }]}>
-              NIVEL DE TREINO
+              NÍVEL DE TREINO
             </Text>
             <View style={styles.chipGrid}>
               {LEVEL_OPTIONS.map((opt) => {
@@ -291,7 +299,9 @@ export default function OnboardingScreen() {
                     style={[
                       styles.chip,
                       {
-                        backgroundColor: active ? colors.accentSoft : colors.surface,
+                        backgroundColor: active
+                          ? colors.accentSoft
+                          : colors.surface,
                         borderColor: active ? colors.accent : colors.border,
                       },
                     ]}
@@ -333,7 +343,9 @@ export default function OnboardingScreen() {
                     style={[
                       styles.chip,
                       {
-                        backgroundColor: active ? colors.accentSoft : colors.surface,
+                        backgroundColor: active
+                          ? colors.accentSoft
+                          : colors.surface,
                         borderColor: active ? colors.accent : colors.border,
                       },
                     ]}
@@ -428,7 +440,9 @@ export default function OnboardingScreen() {
                     style={[
                       styles.chip,
                       {
-                        backgroundColor: active ? colors.accentSoft : colors.surface,
+                        backgroundColor: active
+                          ? colors.accentSoft
+                          : colors.surface,
                         borderColor: active ? colors.accent : colors.border,
                       },
                     ]}
@@ -445,6 +459,26 @@ export default function OnboardingScreen() {
                 );
               })}
             </View>
+
+            <View
+              style={[
+                styles.tipCard,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <Info size={15} color={colors.accent} />
+              <Text
+                style={{
+                  color: colors.inkSecondary,
+                  fontSize: 12,
+                  lineHeight: 17,
+                  flex: 1,
+                }}
+              >
+                Depois, em Configurações você pode marcar exatamente quais
+                aparelhos faltam na sua academia e o que você tem em casa.
+              </Text>
+            </View>
           </View>
         )}
 
@@ -454,11 +488,13 @@ export default function OnboardingScreen() {
               Foco e proteção articular
             </Text>
             <Text style={[styles.sub, { color: colors.inkSecondary }]}>
-              Opcional. Ajuda a montar treinos evitando movimentos que sobrecarregam suas articulações.
+              Opcional. A IA usa suas lesões para montar aquecimento de
+              fisioterapia e fortalecer músculos protetores.
             </Text>
 
             <Text style={[styles.label, { color: colors.inkSecondary }]}>
-              GRUPOS PRIORITÁRIOS (ATÉ {MAX_PRIORITY_MUSCLES}) · {priorityMuscles.length}/{MAX_PRIORITY_MUSCLES}
+              GRUPOS PRIORITÁRIOS (ATÉ {MAX_PRIORITY_MUSCLES}) ·{" "}
+              {priorityMuscles.length}/{MAX_PRIORITY_MUSCLES}
             </Text>
             <View style={styles.chipGrid}>
               {PRIORITY_MUSCLE_OPTIONS.map((opt) => {
@@ -469,7 +505,10 @@ export default function OnboardingScreen() {
                   <Pressable
                     key={opt.value}
                     onPress={() => {
-                      if (!active && priorityMuscles.length >= MAX_PRIORITY_MUSCLES) {
+                      if (
+                        !active &&
+                        priorityMuscles.length >= MAX_PRIORITY_MUSCLES
+                      ) {
                         return;
                       }
                       toggleItem(priorityMuscles, setPriorityMuscles, opt.value);
@@ -477,7 +516,9 @@ export default function OnboardingScreen() {
                     style={[
                       styles.chip,
                       {
-                        backgroundColor: active ? colors.accentSoft : colors.surface,
+                        backgroundColor: active
+                          ? colors.accentSoft
+                          : colors.surface,
                         borderColor: active ? colors.accent : colors.border,
                         opacity: blocked ? 0.45 : 1,
                       },
@@ -497,31 +538,60 @@ export default function OnboardingScreen() {
             </View>
 
             <Text style={[styles.label, { color: colors.inkSecondary }]}>
-              LESÕES OU LIMITAÇÕES (SELECIONE SE HOUVER)
+              LESÕES OU LIMITAÇÕES (FISIOTERAPIA IA)
             </Text>
-            <View style={styles.chipGrid}>
-              {INJURY_OPTIONS.map((opt) => {
-                const active = injuries.includes(opt.value);
+            <View style={{ gap: 8 }}>
+              {INJURY_PROTOCOL_CATALOG.map((proto) => {
+                const active = injuries.includes(proto.code);
                 return (
                   <Pressable
-                    key={opt.value}
-                    onPress={() => toggleItem(injuries, setInjuries, opt.value)}
+                    key={proto.code}
+                    onPress={() => toggleItem(injuries, setInjuries, proto.code)}
                     style={[
-                      styles.chip,
+                      styles.injuryRow,
                       {
-                        backgroundColor: active ? `${colors.warning}22` : colors.surface,
+                        backgroundColor: active
+                          ? `${colors.warning}1A`
+                          : colors.surface,
                         borderColor: active ? colors.warning : colors.border,
                       },
                     ]}
                   >
-                    <Text
+                    <View
                       style={[
-                        styles.chipText,
-                        { color: active ? colors.warning : colors.ink },
+                        styles.checkBox,
+                        {
+                          backgroundColor: active
+                            ? colors.warning
+                            : "transparent",
+                          borderColor: active ? colors.warning : colors.border,
+                        },
                       ]}
                     >
-                      {opt.label}
-                    </Text>
+                      {active ? (
+                        <Check size={12} color="#09090B" strokeWidth={3} />
+                      ) : null}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={{
+                          color: active ? colors.warning : colors.ink,
+                          fontSize: 13.5,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {proto.name}
+                      </Text>
+                      <Text
+                        style={{
+                          color: colors.inkMuted,
+                          fontSize: 11.5,
+                          marginTop: 1,
+                        }}
+                      >
+                        {proto.shortDescription}
+                      </Text>
+                    </View>
                   </Pressable>
                 );
               })}
@@ -575,7 +645,9 @@ export default function OnboardingScreen() {
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}
             >
-              <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}>
+              <Text
+                style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}
+              >
                 Ir direto para o app
               </Text>
             </Pressable>
@@ -605,7 +677,12 @@ const styles = StyleSheet.create({
   },
   stepDots: { flexDirection: "row", alignItems: "center", gap: 6 },
   stepBar: { height: 5, borderRadius: 3 },
-  stepLabel: { fontSize: 13, fontWeight: "700", width: 40, textAlign: "right" },
+  stepLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    width: 40,
+    textAlign: "right",
+  },
   scroll: { paddingHorizontal: 20, paddingBottom: 32 },
   errorBox: {
     borderWidth: 1,
@@ -615,7 +692,7 @@ const styles = StyleSheet.create({
   },
   section: { gap: 14 },
   title: { fontSize: 25, fontWeight: "900" },
-  sub: { fontSize: 14, marginBottom: 4 },
+  sub: { fontSize: 14, marginBottom: 4, lineHeight: 20 },
   label: { fontSize: 11, fontWeight: "800", letterSpacing: 1, marginTop: 4 },
   row3: { flexDirection: "row", gap: 10 },
   input: {
@@ -643,13 +720,37 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  tipCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+  },
+  injuryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+  },
+  checkBox: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 1.8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   bottomBar: {
     padding: 16,
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   primaryBtn: {
     height: 52,
-    borderRadius: 14,
+    borderRadius: 16,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -658,7 +759,7 @@ const styles = StyleSheet.create({
   primaryText: { fontSize: 15, fontWeight: "800" },
   secondaryBtn: {
     height: 46,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",

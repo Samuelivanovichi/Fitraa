@@ -14,17 +14,33 @@ import { useRouter } from "expo-router";
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
+  Building2,
   Check,
   ClipboardCheck,
   Clock,
+  HeartPulse,
+  Home,
+  ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Zap,
 } from "lucide-react-native";
 import { useAuth } from "../src/contexts/AuthContext";
 import { useTheme } from "../src/contexts/ThemeContext";
 import { ExerciseGif } from "../src/components/ExerciseGif";
+import {
+  SectionLabel,
+  SettingsRow,
+  TactilePressable,
+} from "../src/components/MobilePrimitives";
 import { aiLocalApi } from "../src/lib/endpoints";
+import {
+  normalizeInjuryCodes,
+  summarizeGymMissingShort,
+  summarizeHomeGearShort,
+} from "../src/lib/clinicalCatalogs";
 import {
   formatSeconds,
   formatSplitType,
@@ -72,6 +88,13 @@ export default function PersonalizedRoutineScreen() {
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const activeInjuries = useMemo(
+    () => normalizeInjuryCodes(user?.injuriesLimitations),
+    [user?.injuriesLimitations]
+  );
+  const missingGymCount = user?.missingGymEquipment?.length ?? 0;
+  const homeGearCount = user?.homeEquipment?.length ?? 0;
+
   const buildBaseProfile = () => ({
     weightKg: user?.weightKg ?? 75,
     heightCm: user?.heightCm ?? 175,
@@ -88,8 +111,10 @@ export default function PersonalizedRoutineScreen() {
     stressLevel: user?.stressLevel ?? null,
     recoveryCapacity: user?.recoveryCapacity ?? null,
     activityLevel: user?.activityLevel ?? null,
-    injuriesLimitations: user?.injuriesLimitations ?? [],
+    injuriesLimitations: activeInjuries,
     priorityMuscleGroups: user?.priorityMuscleGroups ?? [],
+    missingGymEquipment: user?.missingGymEquipment ?? [],
+    homeEquipment: user?.homeEquipment ?? [],
     preferredSplitType: user?.preferredSplitType ?? null,
     language: "pt-BR" as const,
   });
@@ -146,15 +171,61 @@ export default function PersonalizedRoutineScreen() {
     }
   };
 
-  const handleSelectOption = (questionId: string, value: string) => {
-    if (hapticsEnabled) fitraaNative.vibrate("tick");
-    const nextAnswers = { ...answers, [questionId]: value };
-    setAnswers(nextAnswers);
+  const parseSelectedValues = (raw: string | undefined): string[] => {
+    if (!raw) return [];
+    return raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
   };
 
+  const handleSelectOption = (
+    question: QuestionnaireQuestion,
+    value: string
+  ) => {
+    if (hapticsEnabled) fitraaNative.vibrate("tick");
+
+    if (!question.multiSelect) {
+      setAnswers((prev) => ({ ...prev, [question.id]: value }));
+      return;
+    }
+
+    const exclusive = question.exclusiveOptionValue ?? null;
+    const maxSel = question.maxSelections && question.maxSelections > 0
+      ? question.maxSelections
+      : 3;
+
+    setAnswers((prev) => {
+      const current = parseSelectedValues(prev[question.id]);
+      if (exclusive && value === exclusive) {
+        return { ...prev, [question.id]: exclusive };
+      }
+
+      const withoutExclusive = exclusive
+        ? current.filter((v) => v !== exclusive)
+        : current;
+
+      if (withoutExclusive.includes(value)) {
+        const next = withoutExclusive.filter((v) => v !== value);
+        return { ...prev, [question.id]: next.join(",") };
+      }
+
+      if (withoutExclusive.length >= maxSel) {
+        return prev;
+      }
+
+      return { ...prev, [question.id]: [...withoutExclusive, value].join(",") };
+    });
+  };
+
+  const currentQuestion = questions[currentIdx] ?? null;
+  const currentSelectedValues = currentQuestion
+    ? parseSelectedValues(answers[currentQuestion.id])
+    : [];
+  const canProceedQuestion = currentSelectedValues.length > 0;
+
   const handleNextOrGenerate = () => {
-    const q = questions[currentIdx];
-    if (!q || !answers[q.id]) return;
+    if (!currentQuestion || !canProceedQuestion) return;
     if (currentIdx < questions.length - 1) {
       setCurrentIdx((i) => i + 1);
     } else {
@@ -163,6 +234,7 @@ export default function PersonalizedRoutineScreen() {
   };
 
   const handleRemovePreviewItem = (dayOfWeek: number, idx: number) => {
+    if (hapticsEnabled) fitraaNative.vibrate("tick");
     setEditableDays((prev) =>
       prev.map((d) =>
         d.dayOfWeek === dayOfWeek
@@ -217,6 +289,7 @@ export default function PersonalizedRoutineScreen() {
         invalidateCachePrefix("workout_day_"),
         invalidateCachePrefix("calendar_"),
         invalidateCachePrefix("splits_"),
+        invalidateCachePrefix("athlete_intel"),
         refreshProfile(),
       ]);
       void syncFourMonthBundle(true);
@@ -231,7 +304,6 @@ export default function PersonalizedRoutineScreen() {
     }
   };
 
-  const currentQuestion = questions[currentIdx] ?? null;
   const isLastQuestion =
     questions.length > 0 && currentIdx === questions.length - 1;
   const progressPct =
@@ -263,7 +335,8 @@ export default function PersonalizedRoutineScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.canvas }]}>
       <View style={[styles.topBar, { borderBottomColor: colors.border }]}>
-        <Pressable
+        <TactilePressable
+          haptic="tick"
           onPress={handleBack}
           style={[
             styles.iconBtn,
@@ -271,15 +344,18 @@ export default function PersonalizedRoutineScreen() {
           ]}
         >
           <ArrowLeft size={18} color={colors.ink} />
-        </Pressable>
+        </TactilePressable>
         <Text style={[styles.topTitle, { color: colors.ink }]}>
           Nova rotina personalizada
         </Text>
-        <View style={{ width: 40 }} />
+        <View style={{ width: 38 }} />
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[
+          styles.scroll,
+          phase === "QUESTIONNAIRE" && { paddingBottom: 112 },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
@@ -287,10 +363,15 @@ export default function PersonalizedRoutineScreen() {
           <View
             style={[
               styles.errorBox,
-              { backgroundColor: `${colors.danger}18`, borderColor: `${colors.danger}55` },
+              {
+                backgroundColor: `${colors.danger}18`,
+                borderColor: `${colors.danger}55`,
+              },
             ]}
           >
-            <Text style={{ color: colors.danger, fontSize: 13, fontWeight: "700" }}>
+            <Text
+              style={{ color: colors.danger, fontSize: 13, fontWeight: "700" }}
+            >
               {error}
             </Text>
           </View>
@@ -298,44 +379,143 @@ export default function PersonalizedRoutineScreen() {
 
         {phase === "SELECT_MODE" ? (
           <View style={{ gap: 14 }}>
-            <View style={{ gap: 4 }}>
+            <View style={{ gap: 5 }}>
               <Text style={[styles.eyebrow, { color: colors.accent }]}>
-                QUESTIONÁRIO DE TREINO
+                PRESCRIÇÃO CIENTÍFICA PERSONALIZADA
               </Text>
-              <Text style={{ color: colors.ink, fontSize: 22, fontWeight: "900" }}>
-                Escolha como montar seu plano
+              <Text
+                style={{ color: colors.ink, fontSize: 22, fontWeight: "900" }}
+              >
+                Escolha seu formulário
               </Text>
-              <Text style={{ color: colors.inkSecondary, fontSize: 13, lineHeight: 19 }}>
-                Cada resposta define sua divisão semanal, escolha de exercícios,
-                volume, descanso e proteções para suas articulações.
+              <Text
+                style={{
+                  color: colors.inkSecondary,
+                  fontSize: 13,
+                  lineHeight: 19,
+                }}
+              >
+                A IA cruza suas respostas com sua ficha técnica de academia,
+                casa e fisioterapia de lesões para montar um plano sob medida.
               </Text>
             </View>
 
-            {/* Opção 1: Questionário Rápido (10 perguntas) */}
-            <Pressable
+            {/* Ficha Técnica Ativa usada na montagem */}
+            <SectionLabel
+              title="Sua Ficha Técnica Ativa"
+              rightText="Toque para ajustar"
+            />
+            <View
+              style={[
+                styles.groupedCard,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <SettingsRow
+                icon={<Building2 size={17} color={colors.accent} />}
+                iconBg={colors.accentSoft}
+                title="Academia"
+                subtitle={summarizeGymMissingShort(user?.missingGymEquipment)}
+                badgeText={
+                  missingGymCount === 0
+                    ? "Completa"
+                    : `${missingGymCount} ausentes`
+                }
+                badgeColor={
+                  missingGymCount === 0 ? colors.success : colors.warning
+                }
+                onPress={() => router.push("/gym-equipment")}
+                showDivider
+              />
+              <SettingsRow
+                icon={<Home size={17} color={colors.success} />}
+                iconBg={`${colors.success}1C`}
+                title="Casa"
+                subtitle={summarizeHomeGearShort(user?.homeEquipment)}
+                badgeText={
+                  homeGearCount === 0 ? "Corporal" : `${homeGearCount} itens`
+                }
+                badgeColor={colors.accent}
+                onPress={() => router.push("/home-equipment")}
+                showDivider
+              />
+              <SettingsRow
+                icon={<HeartPulse size={17} color={colors.warning} />}
+                iconBg={`${colors.warning}1E`}
+                title="Lesões e Fisioterapia"
+                subtitle={
+                  activeInjuries.length === 0
+                    ? "Nenhuma limitação ativa"
+                    : `${activeInjuries.length} protocolo(s) de reabilitação aplicado(s)`
+                }
+                badgeText={
+                  activeInjuries.length === 0
+                    ? "Livre"
+                    : `${activeInjuries.length} ativa(s)`
+                }
+                badgeColor={
+                  activeInjuries.length === 0 ? colors.success : colors.warning
+                }
+                onPress={() =>
+                  router.push({
+                    pathname: "/(tabs)/profile",
+                    params: { tab: "INJURIES" },
+                  })
+                }
+              />
+            </View>
+
+            <SectionLabel title="Formulários Científicos" />
+
+            {/* Formulário 1: Essencial Científico (8 perguntas) */}
+            <TactilePressable
+              haptic="tick"
               onPress={() => void handleStartQuestionnaire("SHORT")}
               disabled={loadingQs}
-              style={({ pressed }) => [
+              style={[
                 styles.modeCard,
                 {
                   backgroundColor: colors.card,
                   borderColor: colors.accent,
-                  opacity: pressed ? 0.85 : 1,
                 },
               ]}
             >
               <View style={styles.modeHeader}>
-                <View style={[styles.modeIcon, { backgroundColor: colors.accentSoft }]}>
+                <View
+                  style={[
+                    styles.modeIcon,
+                    { backgroundColor: colors.accentSoft },
+                  ]}
+                >
                   <Zap size={20} color={colors.accent} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.ink, fontSize: 17, fontWeight: "900" }}>
-                    Questionário Rápido
+                  <Text
+                    style={{
+                      color: colors.ink,
+                      fontSize: 16.5,
+                      fontWeight: "900",
+                    }}
+                  >
+                    Formulário Essencial
                   </Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                      marginTop: 2,
+                    }}
+                  >
                     <Clock size={12} color={colors.accent} />
-                    <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "700" }}>
-                      10 perguntas · ~1 minuto
+                    <Text
+                      style={{
+                        color: colors.accent,
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
+                      8 perguntas diretas · ~1 minuto
                     </Text>
                   </View>
                 </View>
@@ -345,37 +525,87 @@ export default function PersonalizedRoutineScreen() {
                   <ArrowRight size={18} color={colors.accent} />
                 )}
               </View>
-              <Text style={{ color: colors.inkSecondary, fontSize: 13, lineHeight: 19 }}>
-                Define objetivo, frequência semanal (2 a 6 dias), divisão, equipamentos,
-                destaque muscular, tempo de sessão e estilo de treino.
+              <View style={styles.sciencePillRow}>
+                <View
+                  style={[
+                    styles.scienceBadge,
+                    { backgroundColor: colors.surfaceAlt },
+                  ]}
+                >
+                  <BookOpen size={11} color={colors.inkSecondary} />
+                  <Text
+                    style={{
+                      color: colors.inkSecondary,
+                      fontSize: 10.5,
+                      fontWeight: "700",
+                    }}
+                  >
+                    FITT-VP · NSCA · RIR · Múltipla escolha
+                  </Text>
+                </View>
+              </View>
+              <Text
+                style={{
+                  color: colors.inkSecondary,
+                  fontSize: 13,
+                  lineHeight: 19,
+                }}
+              >
+                Sem redundâncias: local (academia, casa ou híbrido), objetivo,
+                frequência, tempo real, divisão, até 2 grupos prioritários,
+                intensidade e prontidão de recuperação.
               </Text>
-            </Pressable>
+            </TactilePressable>
 
-            {/* Opção 2: Questionário Completo (30 perguntas) */}
-            <Pressable
+            {/* Formulário 2: Avaliação Clínica & Biomecânica Completa (18 perguntas) */}
+            <TactilePressable
+              haptic="tick"
               onPress={() => void handleStartQuestionnaire("LONG")}
               disabled={loadingQs}
-              style={({ pressed }) => [
+              style={[
                 styles.modeCard,
                 {
                   backgroundColor: colors.card,
                   borderColor: colors.border,
-                  opacity: pressed ? 0.85 : 1,
                 },
               ]}
             >
               <View style={styles.modeHeader}>
-                <View style={[styles.modeIcon, { backgroundColor: colors.surfaceAlt }]}>
+                <View
+                  style={[
+                    styles.modeIcon,
+                    { backgroundColor: colors.surfaceAlt },
+                  ]}
+                >
                   <ClipboardCheck size={20} color={colors.ink} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.ink, fontSize: 17, fontWeight: "900" }}>
-                    Questionário Completo
+                  <Text
+                    style={{
+                      color: colors.ink,
+                      fontSize: 16.5,
+                      fontWeight: "900",
+                    }}
+                  >
+                    Avaliação Clínica & Biomecânica
                   </Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                      marginTop: 2,
+                    }}
+                  >
                     <SlidersHorizontal size={12} color={colors.inkMuted} />
-                    <Text style={{ color: colors.inkMuted, fontSize: 12, fontWeight: "700" }}>
-                      30 perguntas · ~3 minutos
+                    <Text
+                      style={{
+                        color: colors.inkMuted,
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
+                      18 perguntas científicas · ~2,5 minutos
                     </Text>
                   </View>
                 </View>
@@ -385,11 +615,37 @@ export default function PersonalizedRoutineScreen() {
                   <ArrowRight size={18} color={colors.inkMuted} />
                 )}
               </View>
-              <Text style={{ color: colors.inkSecondary, fontSize: 13, lineHeight: 19 }}>
-                Avaliação aprofundada: pontos fracos superiores e inferiores, mobilidade
-                de ombros/quadril/joelhos, sono, estresse, recuperação, platô e cadência.
+              <View style={styles.sciencePillRow}>
+                <View
+                  style={[
+                    styles.scienceBadge,
+                    { backgroundColor: colors.surfaceAlt },
+                  ]}
+                >
+                  <ShieldCheck size={11} color={colors.success} />
+                  <Text
+                    style={{
+                      color: colors.inkSecondary,
+                      fontSize: 10.5,
+                      fontWeight: "700",
+                    }}
+                  >
+                    PAR-Q+ · ACSM · FMS · McGill · RAMP · Periodização
+                  </Text>
+                </View>
+              </View>
+              <Text
+                style={{
+                  color: colors.inkSecondary,
+                  fontSize: 13,
+                  lineHeight: 19,
+                }}
+              >
+                Inclui triagem de saúde (PAR-Q+), proporções corporais,
+                restrições de mobilidade, tolerância lombar, resposta a volume,
+                assimetrias, aquecimento e progressão.
               </Text>
-            </Pressable>
+            </TactilePressable>
 
             {/* Técnicas avançadas */}
             <View
@@ -398,13 +654,33 @@ export default function PersonalizedRoutineScreen() {
                 { backgroundColor: colors.card, borderColor: colors.border },
               ]}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
+                  <Text
+                    style={{
+                      color: colors.ink,
+                      fontSize: 14,
+                      fontWeight: "800",
+                    }}
+                  >
                     Incluir técnicas avançadas
                   </Text>
-                  <Text style={{ color: colors.inkMuted, fontSize: 12, marginTop: 2 }}>
-                    Cluster Set, Rest-Pause, Drop Set, Pirâmide e Cadência controlada
+                  <Text
+                    style={{
+                      color: colors.inkMuted,
+                      fontSize: 12,
+                      marginTop: 2,
+                    }}
+                  >
+                    Cluster Set, Rest-Pause, Drop Set, Pirâmide e Cadência
+                    controlada
                   </Text>
                 </View>
                 <Switch
@@ -420,54 +696,182 @@ export default function PersonalizedRoutineScreen() {
           <View style={{ gap: 14 }}>
             {/* Barra de Progresso */}
             <View style={{ gap: 6 }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
                 <Text style={[styles.eyebrow, { color: colors.accent }]}>
                   {currentQuestion.category.toUpperCase()}
                 </Text>
-                <Text style={{ color: colors.inkMuted, fontSize: 12, fontWeight: "800" }}>
-                  Pergunta {currentIdx + 1} de {questions.length}
+                <Text
+                  style={{
+                    color: colors.inkMuted,
+                    fontSize: 12,
+                    fontWeight: "800",
+                  }}
+                >
+                  {currentIdx + 1} / {questions.length}
                 </Text>
               </View>
-              <View style={[styles.progressTrack, { backgroundColor: colors.surfaceAlt }]}>
+              <View
+                style={[
+                  styles.progressTrack,
+                  { backgroundColor: colors.surfaceAlt },
+                ]}
+              >
                 <View
                   style={[
                     styles.progressFill,
-                    { backgroundColor: colors.accent, width: `${progressPct}%` },
+                    {
+                      backgroundColor: colors.accent,
+                      width: `${progressPct}%`,
+                    },
                   ]}
                 />
               </View>
             </View>
 
-            <Text style={{ color: colors.ink, fontSize: 20, fontWeight: "900", lineHeight: 27 }}>
+            {/* Base científica + indicador de múltipla escolha */}
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {currentQuestion.scientificBasis ? (
+                <View
+                  style={[
+                    styles.scienceBadge,
+                    { backgroundColor: colors.surfaceAlt },
+                  ]}
+                >
+                  <BookOpen size={11} color={colors.accent} />
+                  <Text
+                    style={{
+                      color: colors.inkSecondary,
+                      fontSize: 11,
+                      fontWeight: "700",
+                    }}
+                  >
+                    Base: {currentQuestion.scientificBasis}
+                  </Text>
+                </View>
+              ) : null}
+
+              {currentQuestion.multiSelect ? (
+                <View
+                  style={[
+                    styles.scienceBadge,
+                    { backgroundColor: colors.accentSoft },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: colors.accent,
+                      fontSize: 11,
+                      fontWeight: "800",
+                    }}
+                  >
+                    Múltipla escolha · {currentSelectedValues.length}/
+                    {currentQuestion.maxSelections || 3}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            <Text
+              style={{
+                color: colors.ink,
+                fontSize: 20,
+                fontWeight: "900",
+                lineHeight: 27,
+              }}
+            >
               {currentQuestion.prompt}
             </Text>
 
             <View style={{ gap: 10 }}>
               {currentQuestion.options.map((opt) => {
-                const selected = answers[currentQuestion.id] === opt.value;
+                const selected = currentSelectedValues.includes(opt.value);
+                const maxSel =
+                  currentQuestion.maxSelections &&
+                  currentQuestion.maxSelections > 0
+                    ? currentQuestion.maxSelections
+                    : 3;
+                const isExclusive =
+                  currentQuestion.exclusiveOptionValue === opt.value;
+                const limitReached =
+                  Boolean(currentQuestion.multiSelect) &&
+                  !selected &&
+                  !isExclusive &&
+                  currentSelectedValues.filter(
+                    (v) => v !== currentQuestion.exclusiveOptionValue
+                  ).length >= maxSel;
+
                 return (
                   <Pressable
                     key={opt.value}
-                    onPress={() => handleSelectOption(currentQuestion.id, opt.value)}
-                    style={[
+                    onPress={() => handleSelectOption(currentQuestion, opt.value)}
+                    style={({ pressed }) => [
                       styles.optCard,
                       {
-                        backgroundColor: selected ? colors.accentSoft : colors.card,
+                        backgroundColor: selected
+                          ? colors.accentSoft
+                          : colors.card,
                         borderColor: selected ? colors.accent : colors.border,
+                        opacity: limitReached ? 0.48 : pressed ? 0.88 : 1,
                       },
                     ]}
                   >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                      <View
-                        style={[
-                          styles.radioOuter,
-                          { borderColor: selected ? colors.accent : colors.border },
-                        ]}
-                      >
-                        {selected ? (
-                          <View style={[styles.radioInner, { backgroundColor: colors.accent }]} />
-                        ) : null}
-                      </View>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 11,
+                      }}
+                    >
+                      {currentQuestion.multiSelect ? (
+                        <View
+                          style={[
+                            styles.checkboxOuter,
+                            {
+                              borderColor: selected
+                                ? colors.accent
+                                : colors.border,
+                              backgroundColor: selected
+                                ? colors.accent
+                                : "transparent",
+                            },
+                          ]}
+                        >
+                          {selected ? (
+                            <Check
+                              size={13}
+                              color={colors.onAccent}
+                              strokeWidth={3}
+                            />
+                          ) : null}
+                        </View>
+                      ) : (
+                        <View
+                          style={[
+                            styles.radioOuter,
+                            {
+                              borderColor: selected
+                                ? colors.accent
+                                : colors.border,
+                            },
+                          ]}
+                        >
+                          {selected ? (
+                            <View
+                              style={[
+                                styles.radioInner,
+                                { backgroundColor: colors.accent },
+                              ]}
+                            />
+                          ) : null}
+                        </View>
+                      )}
+
                       <View style={{ flex: 1 }}>
                         <Text
                           style={{
@@ -496,62 +900,6 @@ export default function PersonalizedRoutineScreen() {
                 );
               })}
             </View>
-
-            {/* Botões Anterior / Próxima ou Gerar */}
-            <View style={{ flexDirection: "row", gap: 10, marginTop: 6 }}>
-              <Pressable
-                onPress={handleBack}
-                disabled={generating}
-                style={[
-                  styles.secondaryBtn,
-                  { backgroundColor: colors.surface, borderColor: colors.border, flex: 1 },
-                ]}
-              >
-                <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}>
-                  Anterior
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={handleNextOrGenerate}
-                disabled={!answers[currentQuestion.id] || generating}
-                style={[
-                  styles.primaryBtn,
-                  {
-                    backgroundColor: answers[currentQuestion.id]
-                      ? colors.accent
-                      : colors.surfaceAlt,
-                    flex: 1.5,
-                    opacity: generating ? 0.65 : 1,
-                  },
-                ]}
-              >
-                {generating ? (
-                  <ActivityIndicator size="small" color={colors.onAccent} />
-                ) : (
-                  <>
-                    <Text
-                      style={{
-                        color: answers[currentQuestion.id]
-                          ? colors.onAccent
-                          : colors.inkMuted,
-                        fontWeight: "800",
-                        fontSize: 14,
-                      }}
-                    >
-                      {isLastQuestion ? "Montar minha rotina" : "Próxima"}
-                    </Text>
-                    <ArrowRight
-                      size={16}
-                      color={
-                        answers[currentQuestion.id]
-                          ? colors.onAccent
-                          : colors.inkMuted
-                      }
-                    />
-                  </>
-                )}
-              </Pressable>
-            </View>
           </View>
         ) : preview ? (
           /* FASE 3: PRÉVIA EDITÁVEL DO PLANO */
@@ -578,11 +926,18 @@ export default function PersonalizedRoutineScreen() {
                 ]}
               />
               <Text style={{ color: colors.inkSecondary, fontSize: 13 }}>
-                {preview.daysPerWeek}x por semana · ~{preview.estimatedSessionMinutes} min por treino
+                {preview.daysPerWeek}x por semana · ~
+                {preview.estimatedSessionMinutes} min por treino
                 {preview.bmi ? ` · IMC ${preview.bmi.toFixed(1)}` : ""}
               </Text>
               {preview.rationale ? (
-                <Text style={{ color: colors.inkMuted, fontSize: 12, lineHeight: 18 }}>
+                <Text
+                  style={{
+                    color: colors.inkMuted,
+                    fontSize: 12,
+                    lineHeight: 18,
+                  }}
+                >
                   {preview.rationale}
                 </Text>
               ) : null}
@@ -595,7 +950,10 @@ export default function PersonalizedRoutineScreen() {
                 return (
                   <Pressable
                     key={d.dayOfWeek}
-                    onPress={() => setSelectedDay(d.dayOfWeek)}
+                    onPress={() => {
+                      if (hapticsEnabled) fitraaNative.vibrate("tick");
+                      setSelectedDay(d.dayOfWeek);
+                    }}
                     style={[
                       styles.dowBtn,
                       {
@@ -639,17 +997,38 @@ export default function PersonalizedRoutineScreen() {
                   { backgroundColor: colors.card, borderColor: colors.border },
                 ]}
               >
-                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                  }}
+                >
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
-                      {formatWeekdayLong(activePreviewDay.dayOfWeek).toUpperCase()}
+                      {formatWeekdayLong(
+                        activePreviewDay.dayOfWeek
+                      ).toUpperCase()}
                     </Text>
-                    <Text style={{ color: colors.ink, fontSize: 17, fontWeight: "900", marginTop: 2 }}>
+                    <Text
+                      style={{
+                        color: colors.ink,
+                        fontSize: 17,
+                        fontWeight: "900",
+                        marginTop: 2,
+                      }}
+                    >
                       {activePreviewDay.name}
                     </Text>
                   </View>
                   {!activePreviewDay.restDay ? (
-                    <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "800" }}>
+                    <Text
+                      style={{
+                        color: colors.accent,
+                        fontSize: 12,
+                        fontWeight: "800",
+                      }}
+                    >
                       ~{activePreviewDay.estimatedMinutes} min
                     </Text>
                   ) : null}
@@ -660,44 +1039,131 @@ export default function PersonalizedRoutineScreen() {
                     Dia de descanso planejado para recuperação muscular.
                   </Text>
                 ) : (
-                  <View style={{ gap: 8 }}>
-                    {activePreviewDay.items.map((it, idx) => (
-                      <View
-                        key={`${it.exerciseId}-${idx}`}
-                        style={[
-                          styles.previewExRow,
-                          { backgroundColor: colors.canvas, borderColor: colors.border },
-                        ]}
-                      >
-                        <ExerciseGif
-                          externalId={it.exercise?.externalId}
-                          mediaUrl={it.exercise?.mediaUrl}
-                          size={46}
-                        />
-                        <View style={{ flex: 1 }}>
-                          <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "800" }}>
-                            {it.exercise?.namePt || "Exercício"}
-                          </Text>
-                          <Text style={{ color: colors.inkMuted, fontSize: 11, marginTop: 2 }}>
-                            {it.setsCount} × {it.repsTarget} · {formatSeconds(it.restSeconds)} ·{" "}
-                            {formatTechniqueShort(it.trainingTechnique)}
-                          </Text>
-                          {it.exercise?.targetMuscle ? (
-                            <Text style={{ color: colors.inkMuted, fontSize: 10.5 }}>
-                              {formatTargetMuscle(it.exercise.targetMuscle)}
-                            </Text>
-                          ) : null}
-                        </View>
-                        <Pressable
-                          onPress={() =>
-                            handleRemovePreviewItem(activePreviewDay.dayOfWeek, idx)
-                          }
-                          hitSlop={10}
+                  <View style={{ gap: 9 }}>
+                    {activePreviewDay.items.map((it, idx) => {
+                      const isPhysioWarmup = it.notes
+                        ?.toLowerCase()
+                        .startsWith("aquecimento fisioterap");
+                      const isRampWarmup =
+                        !isPhysioWarmup &&
+                        it.notes?.toLowerCase().startsWith("aquecimento");
+                      return (
+                        <View
+                          key={`${it.exerciseId}-${idx}`}
+                          style={[
+                            styles.previewExRow,
+                            {
+                              backgroundColor: colors.canvas,
+                              borderColor: isPhysioWarmup
+                                ? `${colors.success}66`
+                                : colors.border,
+                            },
+                          ]}
                         >
-                          <Trash2 size={15} color={colors.danger} />
-                        </Pressable>
-                      </View>
-                    ))}
+                          <ExerciseGif
+                            externalId={it.exercise?.externalId}
+                            mediaUrl={it.exercise?.mediaUrl}
+                            size={46}
+                          />
+                          <View style={{ flex: 1, gap: 2 }}>
+                            {isPhysioWarmup ? (
+                              <View
+                                style={[
+                                  styles.itemTag,
+                                  { backgroundColor: `${colors.success}20` },
+                                ]}
+                              >
+                                <HeartPulse size={10} color={colors.success} />
+                                <Text
+                                  style={{
+                                    color: colors.success,
+                                    fontSize: 9.5,
+                                    fontWeight: "900",
+                                  }}
+                                >
+                                  FISIOTERAPIA · MOBILIDADE
+                                </Text>
+                              </View>
+                            ) : isRampWarmup ? (
+                              <View
+                                style={[
+                                  styles.itemTag,
+                                  { backgroundColor: colors.accentSoft },
+                                ]}
+                              >
+                                <Sparkles size={10} color={colors.accent} />
+                                <Text
+                                  style={{
+                                    color: colors.accent,
+                                    fontSize: 9.5,
+                                    fontWeight: "900",
+                                  }}
+                                >
+                                  AQUECIMENTO RAMP
+                                </Text>
+                              </View>
+                            ) : null}
+
+                            <Text
+                              style={{
+                                color: colors.ink,
+                                fontSize: 13.5,
+                                fontWeight: "800",
+                              }}
+                            >
+                              {it.exercise?.namePt || "Exercício"}
+                            </Text>
+                            <Text
+                              style={{
+                                color: colors.inkMuted,
+                                fontSize: 11,
+                              }}
+                            >
+                              {it.setsCount} × {it.repsTarget} ·{" "}
+                              {formatSeconds(it.restSeconds)} ·{" "}
+                              {formatTechniqueShort(it.trainingTechnique)}
+                              {it.cadence ? ` · ${it.cadence}` : ""}
+                            </Text>
+                            {it.exercise?.targetMuscle ? (
+                              <Text
+                                style={{
+                                  color: colors.inkMuted,
+                                  fontSize: 10.5,
+                                }}
+                              >
+                                {formatTargetMuscle(it.exercise.targetMuscle)}
+                              </Text>
+                            ) : null}
+                            {it.notes ? (
+                              <Text
+                                style={{
+                                  color: isPhysioWarmup
+                                    ? colors.success
+                                    : colors.inkSecondary,
+                                  fontSize: 11,
+                                  lineHeight: 15.5,
+                                  marginTop: 2,
+                                }}
+                                numberOfLines={3}
+                              >
+                                {it.notes}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Pressable
+                            onPress={() =>
+                              handleRemovePreviewItem(
+                                activePreviewDay.dayOfWeek,
+                                idx
+                              )
+                            }
+                            hitSlop={10}
+                          >
+                            <Trash2 size={15} color={colors.danger} />
+                          </Pressable>
+                        </View>
+                      );
+                    })}
                   </View>
                 )}
               </View>
@@ -709,8 +1175,22 @@ export default function PersonalizedRoutineScreen() {
                 { backgroundColor: colors.card, borderColor: colors.border },
               ]}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-                <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "700", flex: 1 }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <Text
+                  style={{
+                    color: colors.ink,
+                    fontSize: 13,
+                    fontWeight: "700",
+                    flex: 1,
+                  }}
+                >
                   Atualizar minha ficha técnica com essas respostas
                 </Text>
                 <Switch
@@ -722,12 +1202,16 @@ export default function PersonalizedRoutineScreen() {
               </View>
             </View>
 
-            <Pressable
+            <TactilePressable
+              haptic="tap"
               onPress={handleApplyPlan}
               disabled={applying}
               style={[
                 styles.primaryBtn,
-                { backgroundColor: colors.accent, opacity: applying ? 0.65 : 1 },
+                {
+                  backgroundColor: colors.accent,
+                  opacity: applying ? 0.65 : 1,
+                },
               ]}
             >
               {applying ? (
@@ -735,28 +1219,108 @@ export default function PersonalizedRoutineScreen() {
               ) : (
                 <>
                   <Check size={17} color={colors.onAccent} />
-                  <Text style={{ color: colors.onAccent, fontSize: 15, fontWeight: "800" }}>
+                  <Text
+                    style={{
+                      color: colors.onAccent,
+                      fontSize: 15,
+                      fontWeight: "800",
+                    }}
+                  >
                     Ativar rotina e gerar calendário
                   </Text>
                 </>
               )}
-            </Pressable>
+            </TactilePressable>
 
             <Pressable
               onPress={() => setPhase("SELECT_MODE")}
               disabled={applying}
               style={[
                 styles.secondaryBtn,
-                { backgroundColor: colors.surface, borderColor: colors.border },
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
               ]}
             >
-              <Text style={{ color: colors.ink, fontWeight: "700", fontSize: 13 }}>
+              <Text
+                style={{ color: colors.ink, fontWeight: "700", fontSize: 13 }}
+              >
                 Refazer questionário
               </Text>
             </Pressable>
           </View>
         ) : null}
       </ScrollView>
+
+      {/* Barra inferior fixa na zona do polegar durante o Questionário */}
+      {phase === "QUESTIONNAIRE" && currentQuestion ? (
+        <View
+          style={[
+            styles.stickyFooter,
+            { backgroundColor: colors.surface, borderTopColor: colors.border },
+          ]}
+        >
+          <Pressable
+            onPress={handleBack}
+            disabled={generating}
+            style={[
+              styles.secondaryBtn,
+              {
+                backgroundColor: colors.canvas,
+                borderColor: colors.border,
+                flex: 1,
+              },
+            ]}
+          >
+            <Text
+              style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}
+            >
+              Anterior
+            </Text>
+          </Pressable>
+
+          <TactilePressable
+            haptic="tick"
+            onPress={handleNextOrGenerate}
+            disabled={!canProceedQuestion || generating}
+            style={[
+              styles.primaryBtn,
+              {
+                backgroundColor: canProceedQuestion
+                  ? colors.accent
+                  : colors.surfaceAlt,
+                flex: 1.6,
+                opacity: generating ? 0.65 : 1,
+              },
+            ]}
+          >
+            {generating ? (
+              <ActivityIndicator size="small" color={colors.onAccent} />
+            ) : (
+              <>
+                <Text
+                  style={{
+                    color: canProceedQuestion
+                      ? colors.onAccent
+                      : colors.inkMuted,
+                    fontWeight: "800",
+                    fontSize: 14,
+                  }}
+                >
+                  {isLastQuestion ? "Montar minha rotina" : "Próxima"}
+                </Text>
+                <ArrowRight
+                  size={16}
+                  color={
+                    canProceedQuestion ? colors.onAccent : colors.inkMuted
+                  }
+                />
+              </>
+            )}
+          </TactilePressable>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -769,7 +1333,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: 14,
     paddingVertical: 11,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   iconBtn: {
     width: 38,
@@ -786,17 +1350,22 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   errorBox: {
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
     padding: 12,
   },
   eyebrow: {
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: "800",
-    letterSpacing: 1,
+    letterSpacing: 0.9,
+  },
+  groupedCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: "hidden",
   },
   modeCard: {
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1.5,
     padding: 16,
     gap: 10,
@@ -813,8 +1382,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  sciencePillRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  scienceBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
   card: {
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     padding: 15,
     gap: 10,
@@ -829,14 +1411,14 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   optCard: {
-    borderRadius: 15,
-    borderWidth: 1.2,
+    borderRadius: 16,
+    borderWidth: 1.3,
     padding: 14,
   },
   radioOuter: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    width: 21,
+    height: 21,
+    borderRadius: 11,
     borderWidth: 2,
     alignItems: "center",
     justifyContent: "center",
@@ -846,9 +1428,17 @@ const styles = StyleSheet.create({
     height: 10,
     borderRadius: 5,
   },
+  checkboxOuter: {
+    width: 21,
+    height: 21,
+    borderRadius: 6,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   nameInput: {
     height: 46,
-    borderRadius: 12,
+    borderRadius: 13,
     borderWidth: 1,
     paddingHorizontal: 12,
     fontSize: 16,
@@ -857,7 +1447,7 @@ const styles = StyleSheet.create({
   dowBtn: {
     flex: 1,
     height: 44,
-    borderRadius: 12,
+    borderRadius: 13,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
@@ -870,15 +1460,25 @@ const styles = StyleSheet.create({
   },
   previewExRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: 10,
-    borderRadius: 13,
+    borderRadius: 15,
     borderWidth: 1,
-    padding: 9,
+    padding: 10,
+  },
+  itemTag: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 999,
+    marginBottom: 2,
   },
   primaryBtn: {
-    height: 48,
-    borderRadius: 14,
+    height: 50,
+    borderRadius: 16,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -886,13 +1486,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   secondaryBtn: {
-    height: 46,
-    borderRadius: 14,
+    height: 48,
+    borderRadius: 16,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
     paddingHorizontal: 14,
+  },
+  stickyFooter: {
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 16,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
 });

@@ -8,12 +8,14 @@ import type {
   AnnualCalendarView,
   AthleteIntelligenceReport,
   AuthResponse,
+  CoachAnswer,
   CompleteWorkoutRequest,
   CreateSplitRequest,
   CreateSupportTicketRequest,
   CustomDailyWorkoutPreviewView,
   DailyWorkoutView,
   DuplicateSplitRequest,
+  EquipmentCatalogView,
   ExerciseDetail,
   ExerciseFiltersResponse,
   ExercisePageResponse,
@@ -24,6 +26,7 @@ import type {
   GoogleLoginRequest,
   HomeSwapPreview,
   ImportSharedWorkoutRequest,
+  InjuryProtocolView,
   JointInviteView,
   JointWorkoutMode,
   LoadRiskAssessment,
@@ -479,6 +482,35 @@ export const aiLocalApi = {
     return apiRequest<WorkoutSplitDetailView>("/api/v1/ai-local/apply-swap", {
       method: "POST",
       body: { workoutItemId, newExerciseId },
+    });
+  },
+
+  askCoach(question: string, language = "pt-BR"): Promise<CoachAnswer> {
+    return apiRequest<CoachAnswer>("/api/v1/ai-local/ask", {
+      method: "POST",
+      body: { question, language },
+    });
+  },
+
+  evolveRoutine(lang = "pt-BR"): Promise<LocalAiAppliedPlanView> {
+    return apiRequest<LocalAiAppliedPlanView>("/api/v1/ai-local/evolve-routine", {
+      method: "POST",
+      query: { lang },
+      timeoutMs: 35000,
+    });
+  },
+};
+
+export const catalogApi = {
+  getEquipment(lang = "pt-BR"): Promise<EquipmentCatalogView> {
+    return apiRequest<EquipmentCatalogView>("/api/v1/catalog/equipment", {
+      query: { lang },
+    });
+  },
+
+  getInjuries(lang = "pt-BR"): Promise<InjuryProtocolView[]> {
+    return apiRequest<InjuryProtocolView[]>("/api/v1/catalog/injuries", {
+      query: { lang },
     });
   },
 };

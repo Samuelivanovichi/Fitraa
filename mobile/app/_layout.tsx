@@ -37,6 +37,8 @@ function RootNavigator() {
         <Stack.Screen name="onboarding" />
         <Stack.Screen name="(tabs)" options={{ animation: "fade" }} />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="gym-equipment" />
+        <Stack.Screen name="home-equipment" />
         <Stack.Screen
           name="camera-story"
           options={{ animation: "slide_from_bottom", presentation: "fullScreenModal" }}

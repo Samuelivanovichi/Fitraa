@@ -246,16 +246,19 @@ export function decodeCadence(cadence: string | null | undefined): string | null
 }
 
 export const INJURY_OPTIONS: { value: string; label: string }[] = [
-  { value: "lombar", label: "Lombar / Coluna" },
-  { value: "hernia_disco", label: "Hérnia de Disco / Ciático" },
-  { value: "ombro", label: "Ombros / Manguito" },
-  { value: "joelho", label: "Joelhos / Ligamentos" },
-  { value: "condromalacia", label: "Condromalácia Patelar" },
-  { value: "punho_cotovelo", label: "Punho / Cotovelo" },
-  { value: "quadril", label: "Quadril / Pubalgia" },
-  { value: "pescoco", label: "Cervical / Pescoço" },
-  { value: "tornozelo", label: "Tornozelo / Pé" },
-  { value: "peitoral", label: "Peitoral / Esterno" },
+  { value: "tornozelo_entorse", label: "Entorse / Instabilidade de Tornozelo" },
+  { value: "tornozelo_aquiles_fascite", label: "Tendinite de Aquiles / Fascite / Canelite" },
+  { value: "joelho_condromalacia", label: "Condromalácia Patelar / Dor Anterior" },
+  { value: "joelho_ligamento_menisco", label: "Pós-LCA / Menisco / Tendinite Patelar" },
+  { value: "lombar_hernia", label: "Hérnia de Disco / Protusão / Ciático" },
+  { value: "lombar_lombalgia", label: "Lombalgia / Fadiga Lombar" },
+  { value: "ombro_manguito_impacto", label: "Manguito Rotador / Impacto / Bursite" },
+  { value: "ombro_instabilidade_labrum", label: "Instabilidade / Luxação / Labrum" },
+  { value: "cotovelo_epicondilite", label: "Epicondilite (Cotovelo)" },
+  { value: "punho_tendinite_carpo", label: "Tendinite de Punho / Túnel do Carpo" },
+  { value: "quadril_impacto_pubalgia", label: "Impacto de Quadril / Pubalgia / Bursite" },
+  { value: "cervical_pescoco", label: "Cervicalgia / Protusão Cervical" },
+  { value: "peitoral_esterno", label: "Peitoral / Esterno / Costela" },
 ];
 
 export const MAX_PRIORITY_MUSCLES = 3;

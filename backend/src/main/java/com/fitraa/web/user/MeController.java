@@ -118,7 +118,9 @@ public class MeController {
                         request.activityLevel(),
                         request.injuriesLimitations(),
                         request.priorityMuscleGroups(),
-                        request.preferredSplitType()
+                        request.preferredSplitType(),
+                        request.missingGymEquipment(),
+                        request.homeEquipment()
                 );
 
         UserProfileResult updated = updateUserProfileUseCase.execute(currentUser.userId(), command);

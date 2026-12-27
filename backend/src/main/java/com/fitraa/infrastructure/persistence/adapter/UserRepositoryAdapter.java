@@ -88,6 +88,8 @@ public class UserRepositoryAdapter implements UserRepository {
         entity.setActivityLevel(user.getActivityLevel());
         entity.setInjuriesLimitations(new ArrayList<>(user.getInjuriesLimitations()));
         entity.setPriorityMuscleGroups(new ArrayList<>(user.getPriorityMuscleGroups()));
+        entity.setMissingGymEquipment(new ArrayList<>(user.getMissingGymEquipment()));
+        entity.setHomeEquipment(new ArrayList<>(user.getHomeEquipment()));
         entity.setPreferredSplitType(user.getPreferredSplitType());
         entity.setLgpdConsentAcceptedAt(user.getLgpdConsentAcceptedAt());
         entity.setLgpdConsentVersion(user.getLgpdConsentVersion());
@@ -161,6 +163,10 @@ public class UserRepositoryAdapter implements UserRepository {
                 entity.getHealthDataConsentAcceptedAt()
         );
         domain.restoreFriendCode(entity.getFriendCode());
+        domain.restoreEquipmentConfiguration(
+                entity.getMissingGymEquipment() != null ? entity.getMissingGymEquipment() : List.of(),
+                entity.getHomeEquipment() != null ? entity.getHomeEquipment() : List.of()
+        );
         return domain;
     }
 }

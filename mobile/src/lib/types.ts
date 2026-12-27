@@ -201,6 +201,8 @@ export interface UserProfile {
   activityLevel: ActivityLevel | null;
   injuriesLimitations: string[];
   priorityMuscleGroups: string[];
+  missingGymEquipment?: string[];
+  homeEquipment?: string[];
   preferredSplitType: SplitType | null;
   lgpdConsentAcceptedAt?: string | null;
   lgpdConsentVersion?: string | null;
@@ -293,6 +295,8 @@ export interface UpdateProfileRequest {
   activityLevel?: ActivityLevel | null;
   injuriesLimitations?: string[] | null;
   priorityMuscleGroups?: string[] | null;
+  missingGymEquipment?: string[] | null;
+  homeEquipment?: string[] | null;
   preferredSplitType?: SplitType | null;
 }
 
@@ -343,6 +347,41 @@ export interface QuestionnaireQuestion {
   category: string;
   prompt: string;
   options: QuestionnaireOption[];
+  multiSelect?: boolean;
+  maxSelections?: number;
+  scientificBasis?: string | null;
+  exclusiveOptionValue?: string | null;
+}
+
+export interface EquipmentItemView {
+  code: string;
+  category: string;
+  categoryLabel: string;
+  name: string;
+  description: string;
+  iconKey: string;
+}
+
+export interface EquipmentCatalogView {
+  gymEquipment: EquipmentItemView[];
+  homeEquipment: EquipmentItemView[];
+}
+
+export interface InjuryProtocolView {
+  code: string;
+  area: string;
+  region: string;
+  regionLabel: string;
+  name: string;
+  shortDescription: string;
+  clinicalMechanism: string;
+  avoidSummary: string;
+  rehabFocusSummary: string;
+  protectiveMuscles: string[];
+  prescribedTempo: string;
+  painRule: string;
+  lowerBodyRelevant: boolean;
+  upperBodyRelevant: boolean;
 }
 
 // --- Exercises ---
@@ -800,6 +839,8 @@ export interface LocalAiPreviewRequest {
   activityLevel?: ActivityLevel | null;
   injuriesLimitations?: string[] | null;
   priorityMuscleGroups?: string[] | null;
+  missingGymEquipment?: string[] | null;
+  homeEquipment?: string[] | null;
   preferredSplitType?: SplitType | null;
   questionnaireMode?: QuestionnaireMode | null;
   questionnaireAnswers?: Record<string, string> | null;
@@ -862,6 +903,8 @@ export interface LocalAiApplyRequest {
   activityLevel?: ActivityLevel | null;
   injuriesLimitations?: string[] | null;
   priorityMuscleGroups?: string[] | null;
+  missingGymEquipment?: string[] | null;
+  homeEquipment?: string[] | null;
   preferredSplitType?: SplitType | null;
   questionnaireMode?: QuestionnaireMode | null;
   questionnaireAnswers?: Record<string, string> | null;

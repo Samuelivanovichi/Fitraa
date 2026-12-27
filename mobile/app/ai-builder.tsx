@@ -19,11 +19,11 @@ import {
   Check,
   ClipboardCheck,
   Clock,
+  Flame,
   HeartPulse,
   Home,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Zap,
 } from "lucide-react-native";
@@ -395,8 +395,8 @@ export default function PersonalizedRoutineScreen() {
                   lineHeight: 19,
                 }}
               >
-                A IA cruza suas respostas com sua ficha técnica de academia,
-                casa e fisioterapia de lesões para montar um plano sob medida.
+                Cruzamos suas respostas com seus equipamentos de academia, casa
+                e cuidados articulares para montar um plano sob medida.
               </Text>
             </View>
 
@@ -442,11 +442,11 @@ export default function PersonalizedRoutineScreen() {
               <SettingsRow
                 icon={<HeartPulse size={17} color={colors.warning} />}
                 iconBg={`${colors.warning}1E`}
-                title="Lesões e Fisioterapia"
+                title="Lesões e limitações"
                 subtitle={
                   activeInjuries.length === 0
                     ? "Nenhuma limitação ativa"
-                    : `${activeInjuries.length} protocolo(s) de reabilitação aplicado(s)`
+                    : `${activeInjuries.length} cuidado(s) articular(es) ativo(s)`
                 }
                 badgeText={
                   activeInjuries.length === 0
@@ -456,12 +456,7 @@ export default function PersonalizedRoutineScreen() {
                 badgeColor={
                   activeInjuries.length === 0 ? colors.success : colors.warning
                 }
-                onPress={() =>
-                  router.push({
-                    pathname: "/(tabs)/profile",
-                    params: { tab: "INJURIES" },
-                  })
-                }
+                onPress={() => router.push("/injuries")}
               />
             </View>
 
@@ -630,7 +625,7 @@ export default function PersonalizedRoutineScreen() {
                       fontWeight: "700",
                     }}
                   >
-                    PAR-Q+ · ACSM · FMS · McGill · RAMP · Periodização
+                    PAR-Q+ · ACSM · FMS · McGill · Periodização
                   </Text>
                 </View>
               </View>
@@ -1041,10 +1036,10 @@ export default function PersonalizedRoutineScreen() {
                 ) : (
                   <View style={{ gap: 9 }}>
                     {activePreviewDay.items.map((it, idx) => {
-                      const isPhysioWarmup = it.notes
-                        ?.toLowerCase()
-                        .startsWith("aquecimento fisioterap");
-                      const isRampWarmup =
+                      const isPhysioWarmup =
+                        it.notes?.toLowerCase().includes("proteger a articulação") ||
+                        it.notes?.toLowerCase().startsWith("aquecimento fisioterap");
+                      const isWarmup =
                         !isPhysioWarmup &&
                         it.notes?.toLowerCase().startsWith("aquecimento");
                       return (
@@ -1081,17 +1076,17 @@ export default function PersonalizedRoutineScreen() {
                                     fontWeight: "900",
                                   }}
                                 >
-                                  FISIOTERAPIA · MOBILIDADE
+                                  MOBILIDADE · CUIDADO ARTICULAR
                                 </Text>
                               </View>
-                            ) : isRampWarmup ? (
+                            ) : isWarmup ? (
                               <View
                                 style={[
                                   styles.itemTag,
                                   { backgroundColor: colors.accentSoft },
                                 ]}
                               >
-                                <Sparkles size={10} color={colors.accent} />
+                                <Flame size={10} color={colors.accent} />
                                 <Text
                                   style={{
                                     color: colors.accent,
@@ -1099,7 +1094,7 @@ export default function PersonalizedRoutineScreen() {
                                     fontWeight: "900",
                                   }}
                                 >
-                                  AQUECIMENTO RAMP
+                                  AQUECIMENTO
                                 </Text>
                               </View>
                             ) : null}

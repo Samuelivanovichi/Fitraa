@@ -277,4 +277,64 @@ class EquipmentAndRehabAiEngineTest {
         assertThat(equipAnswer.topic()).isEqualTo("EQUIPMENT_STRATEGY");
         assertThat(equipAnswer.answer()).contains("2 aparelho(s) ausente(s)");
     }
+
+    @Test
+    void shouldProduceBiomechanicsAccurateCaptionsAndNeverAssignWeightToPlankOrWarmup() {
+        BiometricProfileInput profile = new BiometricProfileInput(
+                new BigDecimal("72"), new BigDecimal("178"), 24, Sex.MALE,
+                FitnessLevel.INTERMEDIATE, 60, 4, true,
+                TrainingGoal.HYPERTROPHY, 18, EquipmentAccess.FULL_GYM,
+                new BigDecimal("7.5"), null, null, null,
+                List.of("tornozelo_entorse"), List.of("glutes"), null,
+                QuestionnaireMode.LONG,
+                Map.of(
+                        "q_environment", "GYM",
+                        "q_days", "4",
+                        "q_split_pref", "UPPER_LOWER",
+                        "q_effort_style", "CONTROLLED_TEMPO",
+                        "q_warmup_protocol", "FULL_RAMP_REHAB"
+                ),
+                List.of(), List.of()
+        );
+        GeneratedWorkoutPlan plan = engine.generate(profile, realCatalog, AppLanguage.PT_BR, Map.of());
+        List<GeneratedItem> allGenerated = plan.days().stream()
+                .filter(d -> !d.restDay())
+                .flatMap(d -> d.items().stream())
+                .toList();
+
+        // 1) Abduction / adduction / fly / leg curl / row exercises MUST NEVER say "na descida"
+        for (GeneratedItem it : allGenerated) {
+            Exercise ex = catalogById.get(it.exerciseId());
+            String nameLow = ex.getNameEn().toLowerCase(Locale.ROOT);
+            String notesLow = it.notes() == null ? "" : it.notes().toLowerCase(Locale.ROOT);
+            if (nameLow.contains("abduct") || nameLow.contains("adduct") || nameLow.contains("leg curl")
+                    || nameLow.contains("row") || nameLow.contains("pulldown") || nameLow.contains("fly")) {
+                assertThat(notesLow)
+                        .as("Exercise '%s' must not use 'descida' in cadence/execution note: %s", ex.getNameEn(), it.notes())
+                        .doesNotContain("na descida");
+            }
+            // 2) Warmup calf/ankle exercises must mention tornozelos e panturrilhas, not quadril e coluna
+            if (notesLow.startsWith("aquecimento") && (nameLow.contains("calf") || nameLow.contains("ankle"))) {
+                assertThat(notesLow).contains("tornozelos e panturrilhas");
+                assertThat(notesLow).doesNotContain("quadril e coluna");
+            }
+            // 3) Plank / stretch / warmup exercises must have null targetWeight
+            if (notesLow.startsWith("aquecimento") || nameLow.contains("plank") || nameLow.contains("stretch")) {
+                assertThat(it.targetWeight())
+                        .as("Warmup/bodyweight exercise '%s' must not get a kg targetWeight", ex.getNameEn())
+                        .isNull();
+            }
+        }
+
+        // 4) ProgressionCoachEngine must NEVER fabricate a kg load for plank/bodyweight timed drills
+        Exercise plank = realCatalog.stream()
+                .filter(e -> e.getNameEn().toLowerCase(Locale.ROOT).contains("plank")
+                        && "body weight".equalsIgnoreCase(e.getEquipment()))
+                .findFirst().orElseThrow();
+        User u = User.registerNew("test@fitraa.app", "hash", "Test", Instant.now());
+        var rec = ProgressionCoachEngine.analyzeExercise(
+                u, plank, List.of(), Map.of(), "30s", null, java.time.LocalDate.now(), AppLanguage.PT_BR
+        );
+        assertThat(rec.recommendedWeight()).isNull();
+    }
 }

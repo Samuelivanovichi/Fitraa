@@ -93,24 +93,34 @@ public class MediaController {
         return buildMediaResponse(stored, cacheControl, false);
     }
 
+    private static final java.util.Set<String> ALLOWED_MEDIA_TYPES = java.util.Set.of(
+            "image/gif",
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/svg+xml"
+    );
+
     private ResponseEntity<byte[]> buildMediaResponse(
             MediaStoragePort.StoredMedia stored,
             String cacheControl,
             boolean privateNoIndex
     ) {
-        MediaType mediaType;
-        try {
-            mediaType = MediaType.parseMediaType(stored.contentType());
-        } catch (Exception ex) {
-            mediaType = MediaType.APPLICATION_OCTET_STREAM;
-        }
+        String rawType = stored.contentType() == null ? "" : stored.contentType().split(";")[0].trim().toLowerCase(java.util.Locale.ROOT);
+        MediaType mediaType = ALLOWED_MEDIA_TYPES.contains(rawType)
+                ? MediaType.parseMediaType(rawType)
+                : MediaType.APPLICATION_OCTET_STREAM;
 
         ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
                 .contentType(mediaType)
                 .contentLength(stored.content().length)
                 .header(HttpHeaders.CACHE_CONTROL, cacheControl)
+                .header("X-Content-Type-Options", "nosniff")
                 .header("Cross-Origin-Resource-Policy", "cross-origin");
 
+        if ("image/svg+xml".equals(rawType)) {
+            builder.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+        }
         if (privateNoIndex) {
             builder.header("X-Robots-Tag", "noindex, nofollow");
         }

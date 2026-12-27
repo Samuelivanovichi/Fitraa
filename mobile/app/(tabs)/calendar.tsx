@@ -24,8 +24,8 @@ import {
   Plus,
   Share2,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
+  Zap,
 } from "lucide-react-native";
 import { useTheme } from "../../src/contexts/ThemeContext";
 import { AppSheetModal, ConfirmDialog } from "../../src/components/AppModal";
@@ -124,7 +124,7 @@ function swapReasonLabel(code: string | undefined): {
     return { text: "APARELHO AUSENTE NA ACADEMIA", tone: "danger" };
   }
   if (code === "INJURY_PROTECTION" || code === "INJURY_CONFLICT") {
-    return { text: "PROTEÇÃO ARTICULAR / FISIOTERAPIA", tone: "success" };
+    return { text: "PROTEÇÃO ARTICULAR", tone: "success" };
   }
   if (code === "PLATEAU" || code === "STAGNATION") {
     return { text: "QUEBRA DE PLATÔ", tone: "accent" };
@@ -758,7 +758,7 @@ export default function CalendarScreen() {
                 ]}
               >
                 <Text style={[styles.sectionEyebrow, { color: colors.accent }]}>
-                  Trocas inteligentes sugeridas pela IA
+                  Trocas sugeridas para sua rotina
                 </Text>
                 {intelligence!.swapSuggestions.slice(0, 4).map((sw) => {
                   const badge = swapReasonLabel(sw.reasonCode);
@@ -1073,7 +1073,7 @@ export default function CalendarScreen() {
               ]}
             >
               <View style={[styles.menuIcon, { backgroundColor: colors.accent }]}>
-                <Sparkles size={18} color={colors.onAccent} />
+                <Zap size={18} color={colors.onAccent} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: colors.ink, fontSize: 15, fontWeight: "800" }}>

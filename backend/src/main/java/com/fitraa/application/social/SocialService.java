@@ -522,7 +522,7 @@ public class SocialService {
 
     @Transactional(readOnly = true)
     public List<UserSearchResultView> searchUsers(UUID meId, String rawQuery) {
-        String q = rawQuery == null ? "" : rawQuery.trim();
+        String q = rawQuery == null ? "" : rawQuery.trim().replaceFirst("(?i)^FITRAA:", "").trim();
         if (q.length() < 2 || q.length() > 100) {
             return List.of();
         }
@@ -653,6 +653,14 @@ public class SocialService {
         }
 
         LocalDate today = LocalDate.now();
+        boolean alreadyPendingToday = jointInviteRepository.findRecentInvolving(meId, today).stream()
+                .anyMatch(inv -> "PENDING".equals(inv.getStatus())
+                        && today.equals(inv.getScheduledDate())
+                        && ((inv.getSenderId().equals(meId) && inv.getReceiverId().equals(friendUserId))
+                        || (inv.getSenderId().equals(friendUserId) && inv.getReceiverId().equals(meId))));
+        if (alreadyPendingToday) {
+            throw new ConflictException("Já existe um convite de treino pendente entre vocês para hoje.");
+        }
         String note = rawNote == null ? null : rawNote.trim();
         if (note != null && note.length() > 400) {
             note = note.substring(0, 400);

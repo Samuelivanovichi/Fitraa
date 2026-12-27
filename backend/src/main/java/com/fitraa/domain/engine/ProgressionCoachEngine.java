@@ -226,9 +226,9 @@ public final class ProgressionCoachEngine {
         }
         LoadSafetyProfile safety = LoadSafetyEvaluator.evaluateProfile(user, exercise, lastWeight, bestWeight, sessionsCount);
 
-        // 0. No history yet -> calibrate initial weight safely
+        // 0. No history yet -> calibrate initial weight safely (skip bodyweight/bands/isometric holds)
         if (sessions.isEmpty() || lastWeight == null) {
-            BigDecimal initialSuggested = resolveInitialSuggestedWeight(prescribedTargetWeight, safety, weightUnit);
+            BigDecimal initialSuggested = resolveInitialSuggestedWeight(exercise, repRange, prescribedTargetWeight, safety, weightUnit);
             return new ExerciseCoachRecommendation(
                     exercise.getId(),
                     exName,
@@ -1102,12 +1102,29 @@ public final class ProgressionCoachEngine {
     }
 
     private static BigDecimal resolveInitialSuggestedWeight(
+            Exercise exercise,
+            RepRange repRange,
             BigDecimal prescribedTargetWeight,
             LoadSafetyProfile safety,
             WeightUnit unit
     ) {
         if (prescribedTargetWeight != null && prescribedTargetWeight.compareTo(BigDecimal.ZERO) > 0) {
             return prescribedTargetWeight.setScale(1, RoundingMode.HALF_UP);
+        }
+        if (repRange != null && repRange.timeBased()) {
+            return null;
+        }
+        if (exercise != null) {
+            String eq = exercise.getEquipment() == null ? "" : exercise.getEquipment().toLowerCase(Locale.ROOT);
+            String name = exercise.getNameEn() == null ? "" : exercise.getNameEn().toLowerCase(Locale.ROOT);
+            if (eq.equals("body weight") || eq.equals("assisted") || eq.equals("band")
+                    || eq.equals("resistance band") || eq.equals("roller")
+                    || eq.equals("stability ball") || eq.equals("bosu ball")
+                    || name.contains("plank") || name.contains("stretch")
+                    || name.contains("circles") || name.contains("pose")
+                    || name.contains("dead bug") || name.contains("bird dog")) {
+                return null;
+            }
         }
         double estimate = Math.max(unit == WeightUnit.LB ? 10.0 : 4.0, safety.recommendedMaxWeight() * 0.55);
         return BigDecimal.valueOf(roundPractical(estimate, unit)).setScale(1, RoundingMode.HALF_UP);

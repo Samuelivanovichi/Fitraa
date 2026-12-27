@@ -39,6 +39,10 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
     private static final String AI_PREVIEW_PATH = "/api/v1/ai-local/preview";
     private static final String AI_APPLY_PATH = "/api/v1/ai-local/apply";
     private static final String AI_SUPPLEMENTS_PATH = "/api/v1/ai-local/supplements";
+    private static final String SOCIAL_SEARCH_PATH = "/api/v1/social/search";
+    private static final String SOCIAL_FRIEND_REQ_PATH = "/api/v1/social/friends/request";
+    private static final String SOCIAL_JOINT_INVITE_PATH = "/api/v1/social/joint-workouts/invite";
+    private static final String SOCIAL_POSTS_PATH = "/api/v1/social/posts";
     private static final String SHARES_PREFIX = "/api/v1/shares/";
     private static final String SHARES_MINE_PATH = "/api/v1/shares/mine";
 
@@ -76,12 +80,16 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
                     && !AVATAR_UPLOAD_PATH.equals(path)
                     && !SUPPORT_CONTACT_PATH.equals(path)
                     && !AI_PREVIEW_PATH.equals(path)
-                    && !AI_APPLY_PATH.equals(path);
+                    && !AI_APPLY_PATH.equals(path)
+                    && !SOCIAL_FRIEND_REQ_PATH.equals(path)
+                    && !SOCIAL_JOINT_INVITE_PATH.equals(path)
+                    && !SOCIAL_POSTS_PATH.equals(path);
         }
         if (HttpMethod.GET.matches(request.getMethod())) {
             return !isPublicShareLookupPath(path)
                     && !DATA_EXPORT_PATH.equals(path)
-                    && !AI_SUPPLEMENTS_PATH.equals(path);
+                    && !AI_SUPPLEMENTS_PATH.equals(path)
+                    && !SOCIAL_SEARCH_PATH.equals(path);
         }
         if (HttpMethod.DELETE.matches(request.getMethod())) {
             return !ACCOUNT_ME_PATH.equals(path);
@@ -157,6 +165,18 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
             action = "ai:generate";
             maxRequests = 30;
             window = Duration.ofSeconds(300);
+        } else if (SOCIAL_SEARCH_PATH.equals(path)) {
+            action = "social:search";
+            maxRequests = 40;
+            window = Duration.ofSeconds(60);
+        } else if (SOCIAL_FRIEND_REQ_PATH.equals(path) || SOCIAL_JOINT_INVITE_PATH.equals(path)) {
+            action = "social:invite";
+            maxRequests = 25;
+            window = Duration.ofSeconds(300);
+        } else if (SOCIAL_POSTS_PATH.equals(path)) {
+            action = "social:post";
+            maxRequests = 12;
+            window = Duration.ofSeconds(600);
         } else if (isPublicShareLookupPath(path)) {
             action = "share:lookup";
             maxRequests = properties.shareLookupMaxRequests();

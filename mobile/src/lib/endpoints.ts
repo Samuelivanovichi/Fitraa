@@ -327,6 +327,17 @@ export const splitsApi = {
       { method: "DELETE" }
     );
   },
+
+  reorderItems(
+    splitId: string,
+    dayId: string,
+    itemIds: string[]
+  ): Promise<WorkoutItemView[]> {
+    return apiRequest<WorkoutItemView[]>(
+      `/api/v1/splits/${splitId}/days/${dayId}/items/reorder`,
+      { method: "PUT", body: { itemIds } }
+    );
+  },
 };
 
 export const calendarApi = {
@@ -482,13 +493,6 @@ export const aiLocalApi = {
     return apiRequest<WorkoutSplitDetailView>("/api/v1/ai-local/apply-swap", {
       method: "POST",
       body: { workoutItemId, newExerciseId },
-    });
-  },
-
-  askCoach(question: string, language = "pt-BR"): Promise<CoachAnswer> {
-    return apiRequest<CoachAnswer>("/api/v1/ai-local/ask", {
-      method: "POST",
-      body: { question, language },
     });
   },
 

@@ -56,6 +56,10 @@ import {
   isCacheFresh,
   setCached,
 } from "../../src/lib/sqliteCache";
+import {
+  markLocalWindowDirty,
+  syncFourMonthBundle,
+} from "../../src/lib/localWorkoutStore";
 import { fitraaNative } from "../../src/lib/nativeBridge";
 import type {
   FriendProfileView,
@@ -174,7 +178,7 @@ export default function FriendsScreen() {
   );
 
   useEffect(() => {
-    const trimmed = searchQuery.trim();
+    const trimmed = searchQuery.trim().replace(/^FITRAA:/i, "").trim();
     if (trimmed.length < 2) {
       setSearchResults([]);
       return;
@@ -189,9 +193,35 @@ export default function FriendsScreen() {
       } finally {
         setSearching(false);
       }
-    }, 320);
+    }, 300);
     return () => clearTimeout(timer);
   }, [searchQuery]);
+
+  const handleAddByTypedCode = async () => {
+    const cleaned = searchQuery
+      .trim()
+      .replace(/^FITRAA:/i, "")
+      .trim()
+      .toUpperCase();
+    if (cleaned.length < 4) return;
+    setActionBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await socialApi.sendFriendRequest({ friendCode: cleaned });
+      setStatusMsg(`Pedido de amizade enviado para ${cleaned}.`);
+      setSearchQuery("");
+      setSearchResults([]);
+      await loadOverview(true, true);
+      fitraaNative.vibrate("workout_done");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Código de amizade não encontrado."
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
 
   const handlePickGalleryForFeed = async () => {
     setErrorMsg(null);
@@ -449,7 +479,9 @@ export default function FriendsScreen() {
     try {
       await socialApi.respondJointWorkout(inviteId, accept);
       if (accept) {
+        markLocalWindowDirty();
         await invalidateCachePrefix("workout_day_");
+        void syncFourMonthBundle(true);
         setStatusMsg("Treino em dupla confirmado e sincronizado no seu dia.");
       }
       await loadOverview(true, true);
@@ -599,7 +631,7 @@ export default function FriendsScreen() {
           />
         ) : tab === "FEED" ? (
           <>
-            {/* GymRats-style Stories Strip */}
+            {/* Stories Strip */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -738,7 +770,7 @@ export default function FriendsScreen() {
               </Pressable>
             </View>
 
-            {/* GymRats Feed Posts */}
+            {/* Feed Posts */}
             {feedPosts.length === 0 ? (
               <View
                 style={[
@@ -968,6 +1000,21 @@ export default function FriendsScreen() {
                 <QrCode size={19} color={colors.accent} />
               </Pressable>
             </View>
+
+            {/^((FITRAA:)?FIT-[A-Z0-9]{4,}|[A-Z0-9]{6,8})$/i.test(searchQuery.trim()) &&
+            searchResults.length === 0 &&
+            !searching ? (
+              <Pressable
+                onPress={() => void handleAddByTypedCode()}
+                disabled={actionBusy}
+                style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+              >
+                <UserPlus size={16} color={colors.onAccent} />
+                <Text style={{ color: colors.onAccent, fontSize: 13.5, fontWeight: "800" }}>
+                  Adicionar pelo código {searchQuery.trim().replace(/^FITRAA:/i, "").toUpperCase()}
+                </Text>
+              </Pressable>
+            ) : null}
 
             {searchResults.length > 0 ? (
               <View
@@ -1689,7 +1736,7 @@ export default function FriendsScreen() {
               paddingBottom: 28,
             }}
           >
-            Aponte a câmera para o QR Code na aba Perfil → Compartilhar do seu amigo.
+            Aponte a câmera para o QR Code na aba Perfil → Convite do seu amigo.
           </Text>
         </SafeAreaView>
       </Modal>
@@ -1703,7 +1750,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingTop: 12,
     paddingBottom: 14,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 12,
   },
   headerTop: {

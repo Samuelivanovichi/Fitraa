@@ -2337,17 +2337,17 @@ public class LocalWorkoutEngine {
 
             boolean isInjuryRehabDrill = !ctx.injuryFlags().isEmpty()
                     && InjuryRehabCatalog.scoreRehabWarmupMatch(best.exercise(), ctx.injuryFlags(), isLowerDay, isUpperDay) > 0;
-            String focusLabel = resolveWarmupFocusLabel(ctx, isLowerDay, isUpperDay, lang);
+            String focusLabel = resolveWarmupFocusLabel(best.exercise(), ctx, isLowerDay, isUpperDay, lang);
             String note = isInjuryRehabDrill
                     ? tr(lang,
-                            "Aquecimento fisioterapêutico e mobilidade (%s): 2 séries leves, lentas e sem dor (≤ 3/10) para preparar e reabilitar a articulação antes do treino.",
-                            "Physiotherapy warm-up & mobility (%s): 2 light, slow pain-free sets (≤ 3/10) to mobilize and rehabilitate the joint before main sets.",
-                            "Calentamiento fisioterapéutico (%s): 2 series ligeras y controladas sin dolor (≤ 3/10) antes de las cargas principales."
+                            "Aquecimento e mobilidade (%s): 2 séries leves, lentas e confortáveis (sem dor acima de 3/10) para preparar e proteger a articulação antes do treino.",
+                            "Joint-care warm-up & mobility (%s): 2 light, slow, comfortable sets (discomfort ≤ 3/10) to prepare and protect the joint before main sets.",
+                            "Calentamiento y movilidad (%s): 2 series ligeras y lentas sin dolor (≤ 3/10) para preparar y proteger la articulación antes del entrenamiento."
                     ).formatted(focusLabel)
                     : tr(lang,
-                            "Aquecimento científico e mobilidade (%s): 2 séries leves e controladas para lubrificar articulações e ativar a musculatura antes das cargas principais.",
-                            "Scientific warm-up & mobility (%s): 2 light, controlled sets to lubricate joints and prime target muscles before working loads.",
-                            "Calentamiento científico y movilidad (%s): 2 series ligeras y controladas para lubricar articulaciones y activar la musculatura antes de las cargas principales."
+                            "Aquecimento e mobilidade (%s): 2 séries leves e controladas para preparar as articulações e ativar a musculatura antes das cargas principais.",
+                            "Warm-up & mobility (%s): 2 light, controlled sets to lubricate joints and activate target muscles before working loads.",
+                            "Calentamiento y movilidad (%s): 2 series ligeras y controladas para preparar las articulaciones y activar la musculatura antes de las cargas principales."
                     ).formatted(focusLabel);
 
             drills.add(new DraftItem(
@@ -2510,18 +2510,57 @@ public class LocalWorkoutEngine {
         return best;
     }
 
-    private String resolveWarmupFocusLabel(ResolvedContext ctx, boolean isLowerDay, boolean isUpperDay, AppLanguage lang) {
+    private String resolveWarmupFocusLabel(
+            Exercise exercise,
+            ResolvedContext ctx,
+            boolean isLowerDay,
+            boolean isUpperDay,
+            AppLanguage lang
+    ) {
+        if (exercise != null) {
+            String name = exercise.getNameEn() == null ? "" : exercise.getNameEn().toLowerCase(Locale.ROOT);
+            String bp = exercise.getBodyPart() == null ? "" : exercise.getBodyPart().toLowerCase(Locale.ROOT);
+            String target = exercise.getTargetMuscle() == null ? "" : exercise.getTargetMuscle().toLowerCase(Locale.ROOT);
+            if ("lower legs".equals(bp) || name.contains("calf") || name.contains("ankle")
+                    || name.contains("peroneal") || name.contains("tibialis") || target.contains("calves")) {
+                return tr(lang, "tornozelos e panturrilhas", "ankles & calves", "tobillos y pantorrillas");
+            }
+            if ("lower arms".equals(bp) || name.contains("wrist") || target.contains("forearm")) {
+                return tr(lang, "punhos e antebraços", "wrists & forearms", "muñecas y antebrazos");
+            }
+            if ("neck".equals(bp) || name.contains("neck")) {
+                return tr(lang, "cervical e postura", "neck & posture", "cervical y postura");
+            }
+            if ("shoulders".equals(bp) || name.contains("shoulder") || name.contains("scapula")
+                    || name.contains("rotator") || name.contains("rear delt") || name.contains("reverse fly")) {
+                return tr(lang, "ombros e escápulas", "shoulders & scapula", "hombros y escápulas");
+            }
+            if (name.contains("plank") || name.contains("dead bug") || name.contains("pallof")
+                    || name.contains("bird dog") || "waist".equals(bp)) {
+                return tr(lang, "core e coluna", "core & spine", "core y columna");
+            }
+            if (name.contains("glute") || name.contains("piriformis") || name.contains("abduct")
+                    || name.contains("adduct") || name.contains("hip") || name.contains("pelvic") || name.contains("groin")) {
+                return tr(lang, "quadril e glúteos", "hips & glutes", "cadera y glúteos");
+            }
+            if ("upper legs".equals(bp) || name.contains("hamstring") || name.contains("quad") || name.contains("knee")) {
+                return tr(lang, "joelhos e pernas", "knees & legs", "rodillas y piernas");
+            }
+            if ("chest".equals(bp) || "back".equals(bp)) {
+                return tr(lang, "tronco e ombros", "upper torso & shoulders", "torso y hombros");
+            }
+        }
         if (ctx.mobilityAreas().contains(MobilityArea.SHOULDERS) && isUpperDay) {
             return tr(lang, "ombros e escápulas", "shoulders & scapula", "hombros y escápulas");
         }
-        if (ctx.mobilityAreas().contains(MobilityArea.HIPS_SPINE)) {
-            return tr(lang, "quadril e coluna", "hips & spine", "cadera y columna");
-        }
         if (ctx.mobilityAreas().contains(MobilityArea.ANKLES) && isLowerDay) {
-            return tr(lang, "tornozelos e agachamento", "ankles & squat prep", "tobillos y sentadilla");
+            return tr(lang, "tornozelos e panturrilhas", "ankles & calves", "tobillos y pantorrillas");
         }
         if (ctx.mobilityAreas().contains(MobilityArea.KNEES) && isLowerDay) {
             return tr(lang, "estabilidade de joelhos", "knee stability", "estabilidad de rodillas");
+        }
+        if (ctx.mobilityAreas().contains(MobilityArea.HIPS_SPINE)) {
+            return tr(lang, "quadril e coluna", "hips & spine", "cadera y columna");
         }
         if (isLowerDay) {
             return tr(lang, "membros inferiores e core", "lower body & core", "tren inferior y core");
@@ -3040,39 +3079,42 @@ public class LocalWorkoutEngine {
             bioCue = tr(lang, " Use straps se a pegada limitar.", " Use lifting straps if grip limits.", " Usa correas si el agarre limita.");
         }
 
+        String sub = resolveMovementSubPattern(selected);
         String executionCue = buildExecutionCoachingCue(selected, ctx, lang);
         String clinicalCautionCue = "";
         if (ctx.hypertensionCaution()) {
             clinicalCautionCue = tr(lang,
-                    " Respiração (PA controlada): expire na força sem prender o ar (evite manobra de Valsalva).",
-                    " Breathing (BP care): exhale smoothly during effort; avoid holding breath (no Valsalva).",
-                    " Respiración (TA controlada): exhala en el esfuerzo sin contener el aire.");
+                    " Respiração: expire durante o esforço sem prender o ar.",
+                    " Breathing: exhale smoothly during effort without holding your breath.",
+                    " Respiración: exhala durante el esfuerzo sin contener el aire.");
         }
-        String progressionCue = compound
-                ? tr(lang, " Ao fechar o topo da faixa com técnica limpa, suba +2,5 kg.", " Once you hit the top of the rep range cleanly, add +2.5 kg.", " Al completar el tope de repeticiones con buena técnica, sube +2,5 kg.")
-                : tr(lang, " Ao fechar todas as séries limpas, aumente a menor carga disponível (+1 a +2 kg).", " Once all sets feel clean at the top range, add the smallest load step (+1–2 kg).", " Al cerrar todas las series limpias, sube el menor incremento (+1–2 kg).");
+        String progressionCue = ("CORE_PLANK".equals(sub) || "STRETCH_MOBILITY".equals(sub))
+                ? ""
+                : (compound
+                        ? tr(lang, " Ao fechar o topo das repetições com boa técnica, suba +2,5 kg.", " Once you hit the top of the rep range cleanly, add +2.5 kg.", " Al completar el tope de repeticiones con buena técnica, sube +2,5 kg.")
+                        : tr(lang, " Ao fechar todas as séries limpas, aumente a menor carga disponível (+1 a +2 kg).", " Once all sets feel clean at the top range, add the smallest load step (+1–2 kg).", " Al cerrar todas las series limpias, sube el menor incremento (+1–2 kg)."));
         String fullBioCue = executionCue + bioCue + clinicalCautionCue + progressionCue;
 
         return switch (technique) {
             case TEMPO_TRAINING -> tr(lang,
-                    "Cadência controlada 3-1-1-0 (%s): 3s na descida, 1s de pausa e subida firme sem impulso.%s",
-                    "Controlled 3-1-1-0 tempo (%s): 3s lowering, 1s stretch pause, crisp drive without momentum.%s",
-                    "Cadencia controlada 3-1-1-0 (%s): 3s en la bajada, 1s de pausa y subida firme sin impulso.%s"
-            ).formatted(effort, fullBioCue);
+                    "Cadência controlada (%s): %s.%s",
+                    "Controlled tempo (%s): %s.%s",
+                    "Cadencia controlada (%s): %s.%s"
+            ).formatted(effort, cadencePhaseDescription(sub, lang), fullBioCue);
             case PAUSED_REPS -> tr(lang,
-                    "Repetições pausadas 2-2-1-0 (%s): pause 2s no ponto mais alongado eliminando impulso.%s",
-                    "Paused reps 2-2-1-0 (%s): dead-stop 2s pause in the stretched position to remove bounce.%s",
-                    "Repeticiones pausadas 2-2-1-0 (%s): pausa 2s en el punto estirado eliminando el rebote.%s"
+                    "Repetições pausadas (%s): pause 2s no ponto de maior alongamento sem usar impulso.%s",
+                    "Paused reps (%s): dead-stop 2s pause in the stretched position to remove bounce.%s",
+                    "Repeticiones pausadas (%s): pausa 2s en el punto estirado eliminando el rebote.%s"
             ).formatted(effort, fullBioCue);
             case LENGTHENED_PARTIALS -> tr(lang,
-                    "Parciais Alongadas (%s): após as repetições completas, execute 4–6 parciais na metade mais alongada.%s",
+                    "Parciais Alongadas (%s): após as repetições completas, faça 4–6 repetições curtas na fase mais alongada.%s",
                     "Lengthened Partials (%s): after full repetitions, complete 4–6 controlled partials in the stretched half.%s",
                     "Parciales Estiradas (%s): tras las repeticiones completas, realiza 4–6 parciales en la mitad estirada.%s"
             ).formatted(effort, fullBioCue);
             case PEAK_CONTRACTION -> tr(lang,
-                    "Contração de Pico 2-0-1-2 (%s): sustente 2s de contração firme no topo.%s",
-                    "Peak Contraction 2-0-1-2 (%s): hold a firm 2s squeeze at the top of each repetition.%s",
-                    "Contracción Pico 2-0-1-2 (%s): sostén 2s de contracción firme arriba.%s"
+                    "Contração de Pico (%s): segure 2s contraindo firme no ponto de contração máxima.%s",
+                    "Peak Contraction (%s): hold a firm 2s squeeze at peak contraction of each repetition.%s",
+                    "Contracción Pico (%s): sostén 2s de contracción firme en el punto máximo.%s"
             ).formatted(effort, fullBioCue);
             case REVERSE_PYRAMID -> tr(lang,
                     "Pirâmide Decrescente (%s): série mais pesada primeiro após 2 séries leves de aquecimento, depois reduza ~10%%.%s",
@@ -3080,24 +3122,24 @@ public class LocalWorkoutEngine {
                     "Pirámide Inversa (%s): serie más pesada primero tras 2 series ligeras de calentamiento y reduce ~10%%.%s"
             ).formatted(effort, fullBioCue);
             case ASCENDING_PYRAMID -> tr(lang,
-                    "Pirâmide Crescente (%s): aumente a carga progressivamente aquecendo as articulações com segurança.%s",
+                    "Pirâmide Crescente (%s): aumente a carga aos poucos aquecendo bem as articulações.%s",
                     "Ascending Pyramid (%s): ramp load progressively to warm joints safely into top effort.%s",
                     "Pirámide Ascendente (%s): sube carga progresivamente preparando las articulaciones con seguridad.%s"
             ).formatted(effort, fullBioCue);
             case WAVE_LOADING -> tr(lang,
-                    "Ondas de Carga (%s): ondas 6-4-2 para construir força com qualidade.%s",
+                    "Ondas de Carga (%s): ondas 6-4-2 para construir força com técnica limpa.%s",
                     "Wave Loading (%s): 6-4-2 load waves building crisp strength.%s",
                     "Ondas de Carga (%s): ondas 6-4-2 construyendo fuerza con calidad.%s"
             ).formatted(effort, fullBioCue);
             case DROP_SET -> tr(lang,
-                    "Drop-Set (%s): ao atingir o limite técnico, reduza 25%% da carga imediatamente sem pausa.%s",
+                    "Drop-Set (%s): ao chegar ao limite técnico, reduza ~25%% da carga e continue sem descanso.%s",
                     "Drop-Set (%s): at technical limit, strip ~25%% load immediately and continue without rest.%s",
                     "Drop-Set (%s): al llegar al límite técnico, reduce 25%% la carga de inmediato sin pausa.%s"
             ).formatted(effort, fullBioCue);
             case SUPER_SET -> tr(lang,
-                    "Super-Set antagonista (%s): alterne com o exercício pareado com transição rápida.%s",
-                    "Antagonist Super-Set (%s): alternate directly with the paired exercise using brisk transitions.%s",
-                    "Súper-Serie antagonista (%s): alterna con el ejercicio emparejado con transición ágil.%s"
+                    "Super-Set (%s): alterne com o exercício pareado mantendo transição ágil.%s",
+                    "Super-Set (%s): alternate directly with the paired exercise using brisk transitions.%s",
+                    "Súper-Serie (%s): alterna con el ejercicio emparejado con transición ágil.%s"
             ).formatted(effort, fullBioCue);
             default -> {
                 if (profile.fitnessLevel() == FitnessLevel.BEGINNER || profile.age() >= 60) {
@@ -3115,16 +3157,118 @@ public class LocalWorkoutEngine {
                 }
                 yield compound
                         ? tr(lang,
-                                "Esforço alvo (%s): progressão controlada mantendo trajetória limpa em todas as séries.%s",
+                                "Esforço alvo (%s): mantenha trajetória limpa e controle em todas as séries.%s",
                                 "Target effort (%s): controlled progression keeping a clean path across every set.%s",
                                 "Esfuerzo objetivo (%s): progresión controlada manteniendo trayectoria limpia.%s"
                         ).formatted(effort, fullBioCue)
                         : tr(lang,
-                                "Esforço alvo (%s): controle na descida com foco total no músculo trabalhado.%s",
-                                "Target effort (%s): controlled lowering with strict focus on the target muscle.%s",
-                                "Esfuerzo objetivo (%s): bajada controlada con foco total en el músculo trabajado.%s"
-                        ).formatted(effort, fullBioCue);
+                                "Esforço alvo (%s): %s.%s",
+                                "Target effort (%s): %s.%s",
+                                "Esfuerzo objetivo (%s): %s.%s"
+                        ).formatted(effort, smoothControlPhrase(sub, lang), fullBioCue);
             }
+        };
+    }
+
+    private String cadencePhaseDescription(String sub, AppLanguage lang) {
+        return switch (sub) {
+            case "HIP_ABDUCTION" -> tr(lang,
+                    "abra as pernas com firmeza, segure 1s aberto e volte fechando em 3s",
+                    "press legs outward crisply, hold 1s open, and return closed in 3s",
+                    "abre las piernas con firmeza, sostén 1s y vuelve cerrando en 3s");
+            case "HIP_ADDUCTION" -> tr(lang,
+                    "feche as pernas contraindo a parte interna, segure 1s e volte abrindo em 3s",
+                    "squeeze legs inward crisply, hold 1s closed, and return open in 3s",
+                    "cierra las piernas con firmeza, sostén 1s y vuelve abriendo en 3s");
+            case "CHEST_FLY" -> tr(lang,
+                    "feche os braços contraindo o peitoral, segure 1s no centro e abra em 3s",
+                    "bring arms together squeezing chest, pause 1s, and open slowly in 3s",
+                    "cierra los brazos contrayendo el pecho, sostén 1s y abre en 3s");
+            case "HORIZONTAL_ROW" -> tr(lang,
+                    "puxe firme aproximando as escápulas, segure 1s e estenda voltando em 3s",
+                    "pull crisply squeezing shoulder blades, pause 1s, and return in 3s",
+                    "tira firme juntando escápulas, sostén 1s y vuelve estirando en 3s");
+            case "VERTICAL_PULL" -> tr(lang,
+                    "puxe firme levando os cotovelos para baixo, segure 1s e controle a subida em 3s",
+                    "pull down crisply driving elbows to ribs, pause 1s, and control the return in 3s",
+                    "tira firme llevando los codos abajo, sostén 1s y vuelve controlando en 3s");
+            case "LEG_CURL" -> tr(lang,
+                    "flexione os joelhos contraindo os posteriores, segure 1s e volte estendendo em 3s",
+                    "curl smoothly squeezing hamstrings, pause 1s, and extend back in 3s",
+                    "flexiona las rodillas contrayendo isquios, sostén 1s y vuelve extendiendo en 3s");
+            case "LEG_EXTENSION" -> tr(lang,
+                    "estenda os joelhos contraindo a coxa, segure 1s estendido e volte dobrando em 3s",
+                    "extend knees squeezing quads, pause 1s at the top, and lower back in 3s",
+                    "extiende las rodillas contrayendo cuádriceps, sostén 1s y vuelve en 3s");
+            case "LEG_PRESS_PATTERN" -> tr(lang,
+                    "recolha a plataforma em 3s sem tirar o quadril do banco, pause 1s e empurre firme",
+                    "control the sled back in 3s keeping hips planted, pause 1s, and press crisply",
+                    "recoge la plataforma en 3s con cadera fija, pausa 1s y empuja firme");
+            case "EXTERNAL_ROTATION" -> tr(lang,
+                    "gire o antebraço com firmeza, segure 1s no final e volte devagar em 3s",
+                    "rotate smoothly outward, pause 1s, and return slowly in 3s",
+                    "gira el antebrazo con control, sostén 1s y vuelve despacio en 3s");
+            case "TRICEP_EXT" -> tr(lang,
+                    "estenda os cotovelos contraindo o tríceps, segure 1s e volte dobrando em 3s",
+                    "extend elbows squeezing triceps, pause 1s, and bend back slowly in 3s",
+                    "extiende los codos contrayendo tríceps, sostén 1s y vuelve en 3s");
+            case "LATERAL_RAISE", "REAR_DELT" -> tr(lang,
+                    "eleve conduzindo pelos cotovelos, segure 1s no topo e volte controlando em 3s",
+                    "raise leading with elbows, hold 1s at shoulder height, and lower in 3s",
+                    "eleva guiando con los codos, sostén 1s arriba y baja en 3s");
+            case "CALF_RAISE" -> tr(lang,
+                    "desça alongando em 3s, pause 1s embaixo e empurre firme na ponta dos pés",
+                    "lower into a full stretch in 3s, pause 1s at the bottom, and press up crisply",
+                    "baja estirando en 3s, pausa 1s abajo y empuja firme en punta de pies");
+            case "CORE_PLANK", "STRETCH_MOBILITY" -> tr(lang,
+                    "mantenha postura alinhada, movimento suave e respiração contínua",
+                    "keep aligned posture, smooth motion, and steady breathing",
+                    "mantén postura alineada, movimiento suave y respiración continua");
+            case "CORE_FLEXION" -> tr(lang,
+                    "contraia o abdômen de forma firme, segure 1s e volte devagar em 3s",
+                    "contract your abs firmly, pause 1s, and return slowly in 3s",
+                    "contrae el abdomen con firmeza, sostén 1s y vuelve despacio en 3s");
+            default -> tr(lang,
+                    "controle o retorno em 3s, pause 1s no alongamento e execute a força firme sem impulso",
+                    "control the return in 3s, pause 1s in the stretch, and drive crisply without momentum",
+                    "controla el retorno en 3s, pausa 1s en el estiramiento y empuja firme sin impulso");
+        };
+    }
+
+    private String smoothControlPhrase(String sub, AppLanguage lang) {
+        return switch (sub) {
+            case "HIP_ABDUCTION" -> tr(lang,
+                    "controle o fechamento no retorno com foco nos glúteos",
+                    "control the closing return focusing on your glutes",
+                    "controla el cierre en el retorno enfocando los glúteos");
+            case "HIP_ADDUCTION" -> tr(lang,
+                    "controle a abertura no retorno com foco na parte interna da coxa",
+                    "control the opening return focusing on inner thighs",
+                    "controla la apertura en el retorno enfocando aductores");
+            case "CHEST_FLY" -> tr(lang,
+                    "controle a abertura dos braços com foco no peitoral",
+                    "control the arm opening focusing on your chest",
+                    "controla la apertura de brazos enfocando el pecho");
+            case "HORIZONTAL_ROW", "VERTICAL_PULL" -> tr(lang,
+                    "controle o retorno alongando bem as costas sem soltar o peso",
+                    "control the return stretching your back without dropping the stack",
+                    "controla el retorno estirando bien la espalda");
+            case "LEG_CURL" -> tr(lang,
+                    "controle a extensão no retorno com foco nos posteriores de coxa",
+                    "control the extension return focusing on your hamstrings",
+                    "controla la extensión enfocando los isquiotibiales");
+            case "LEG_EXTENSION" -> tr(lang,
+                    "controle o retorno dobrando os joelhos com foco no quadríceps",
+                    "control the bending return focusing on your quads",
+                    "controla el retorno enfocando el cuádriceps");
+            case "CORE_PLANK", "STRETCH_MOBILITY" -> tr(lang,
+                    "mantenha controle corporal e respiração constante",
+                    "keep steady body control and smooth breathing",
+                    "mantén control corporal y respiración constante");
+            default -> tr(lang,
+                    "controle a volta do movimento com foco total no músculo trabalhado",
+                    "control the return phase with full focus on the target muscle",
+                    "controla la vuelta del movimiento enfocando el músculo trabajado");
         };
     }
 
@@ -3134,53 +3278,93 @@ public class LocalWorkoutEngine {
 
         String cue = switch (sub) {
             case "HORIZONTAL_PRESS", "INCLINE_PRESS", "DECLINE_PRESS" -> tr(lang,
-                    " Execução: retraia as escápulas no banco, desça controlado até o peitoral e empurre firme.",
+                    " Execução: apoie bem as escápulas no banco, controle a volta até próximo ao peitoral e empurre firme.",
                     " Execution: retract shoulder blades into the bench, lower under control, and press crisply.",
                     " Ejecución: retrae las escápulas en el banco, baja controlado y empuja firme.");
             case "CHEST_FLY" -> tr(lang,
-                    " Execução: cotovelos semiflexionados fixos, alongue bem o peitoral e feche contraindo no centro.",
-                    " Execution: keep a slight fixed elbow bend, stretch deeply, and squeeze across the chest.",
-                    " Ejecución: codos semiflexionados fijos, estira bien y contrae en el centro.");
+                    " Execução: mantenha os cotovelos semiflexionados e fixos, feche contraindo o peitoral e abra devagar.",
+                    " Execution: keep a slight fixed elbow bend, squeeze across the chest, and open slowly.",
+                    " Ejecución: codos semiflexionados fijos, cierra contrayendo el pecho y abre despacio.");
             case "VERTICAL_PRESS" -> tr(lang,
-                    " Execução: abdômen firme, cotovelos levemente à frente do tronco sem hiperestender a lombar.",
+                    " Execução: abdômen firme e cotovelos levemente à frente do tronco, sem arquear a lombar.",
                     " Execution: brace your core, keep elbows slightly forward, and avoid arching your lower back.",
-                    " Ejecución: abdomen firme, codos ligeramente adelante sin hiperextender la lumbar.");
+                    " Ejecución: abdomen firme, codos ligeramente adelante sin arquear la lumbar.");
             case "VERTICAL_PULL" -> tr(lang,
-                    " Execução: inicie abaixando os ombros e puxe os cotovelos em direção às costelas.",
-                    " Execution: depress shoulders first and drive your elbows down toward your ribs.",
-                    " Ejecución: desciende primero los hombros y lleva los codos hacia las costillas.");
+                    " Execução: abaixe os ombros primeiro, puxe levando os cotovelos às costelas e controle a volta.",
+                    " Execution: depress shoulders first, drive elbows toward your ribs, and control the return.",
+                    " Ejecución: desciende los hombros primero, lleva los codos a las costillas y controla la vuelta.");
             case "HORIZONTAL_ROW" -> tr(lang,
                     " Execução: puxe levando os cotovelos para trás, feche as escápulas e controle a volta alongando.",
                     " Execution: drive elbows back, squeeze shoulder blades together, and control the stretch.",
                     " Ejecución: lleva los codos atrás, junta las escápulas y controla el estiramiento.");
-            case "SQUAT_PATTERN", "LEG_PRESS_PATTERN" -> tr(lang,
-                    " Execução: pés firmes, joelhos alinhados com a ponta dos pés e amplitude controlada sem tirar o quadril do apoio.",
-                    " Execution: keep feet rooted, knees tracking over toes, and controlled depth without hip tuck.",
-                    " Ejecución: pies firmes, rodillas alineadas con las puntas y recorrido controlado.");
+            case "SQUAT_PATTERN" -> tr(lang,
+                    " Execução: pés firmes, joelhos alinhados com a ponta dos pés e amplitude confortável com coluna estável.",
+                    " Execution: keep feet rooted, knees tracking over toes, and controlled depth with a stable spine.",
+                    " Ejecución: pies firmes, rodillas alineadas con las puntas y profundidad controlada.");
+            case "LEG_PRESS_PATTERN" -> tr(lang,
+                    " Execução: pés firmes na plataforma, joelhos alinhados e quadril sempre encostado no assento ao recolher.",
+                    " Execution: keep feet planted, knees aligned, and hips glued to the seat as you bend.",
+                    " Ejecución: pies firmes en la plataforma, rodillas alineadas y cadera pegada al asiento.");
             case "HIP_HINGE" -> tr(lang,
-                    " Execução: leve o quadril para trás com coluna neutra até sentir alongar os posteriores e suba contraindo glúteos.",
+                    " Execução: leve o quadril para trás com coluna neutra até sentir alongar os posteriores e retorne contraindo os glúteos.",
                     " Execution: hinge hips backward with a neutral spine until hamstrings load, then drive hips through.",
-                    " Ejecución: lleva la cadera atrás con columna neutra hasta estirar isquios y sube contrayendo glúteos.");
+                    " Ejecución: lleva la cadera atrás con columna neutra hasta estirar isquios y vuelve contrayendo glúteos.");
             case "LUNGE_UNILATERAL" -> tr(lang,
-                    " Execução: tronco estável, empurre pelo meio do pé da frente mantendo joelho alinhado.",
+                    " Execução: tronco estável e empurre pelo meio do pé da frente mantendo o joelho alinhado.",
                     " Execution: keep torso stable and drive through the mid-foot of the front leg.",
                     " Ejecución: tronco estable, empuja con el medio del pie delantero.");
-            case "LEG_CURL", "LEG_EXTENSION" -> tr(lang,
-                    " Execução: quadril firme no banco, segure 1s no pico de contração e desça devagar.",
-                    " Execution: keep hips pinned to the pad, pause 1s at peak contraction, and lower slowly.",
-                    " Ejecución: cadera firme en el banco, sostén 1s arriba y baja despacio.");
+            case "GLUTE_BRIDGE" -> tr(lang,
+                    " Execução: empurre pelos calcanhares elevando o quadril até alinhar o tronco, contraia os glúteos no topo e desça devagar.",
+                    " Execution: drive through your heels until torso aligns, squeeze glutes at the top, and lower slowly.",
+                    " Ejecución: empuja con los talones elevando la cadera, contrae glúteos arriba y baja despacio.");
+            case "HIP_ABDUCTION" -> tr(lang,
+                    " Execução: tronco estável no apoio, afaste as pernas contraindo a lateral dos glúteos e volte fechando devagar.",
+                    " Execution: keep torso steady, press legs outward engaging outer glutes, and close slowly.",
+                    " Ejecución: tronco estable, abre las piernas activando glúteo medio y cierra despacio.");
+            case "HIP_ADDUCTION" -> tr(lang,
+                    " Execução: costas apoiadas, aproxime as pernas contraindo a parte interna da coxa e volte abrindo devagar.",
+                    " Execution: keep back supported, squeeze legs together engaging inner thighs, and open slowly.",
+                    " Ejecución: espalda apoyada, junta las piernas contrayendo aductores y abre despacio.");
+            case "LEG_CURL" -> tr(lang,
+                    " Execução: quadril firme no apoio sem levantar a lombar, flexione os joelhos e estenda devagar no retorno.",
+                    " Execution: keep hips anchored to the pad, curl smoothly, and extend slowly on the return.",
+                    " Ejecución: cadera firme en el banco, flexiona las rodillas y extiende despacio al volver.");
+            case "LEG_EXTENSION" -> tr(lang,
+                    " Execução: costas e quadril firmes no banco, estenda os joelhos contraindo a coxa e retorne dobrando devagar.",
+                    " Execution: keep back and hips anchored, extend knees squeezing quads, and return slowly.",
+                    " Ejecución: espalda y cadera firmes, extiende las rodillas contrayendo cuádriceps y vuelve despacio.");
             case "CALF_RAISE" -> tr(lang,
-                    " Execução: pausa de 1s totalmente alongado embaixo e subida máxima na ponta dos pés sem quicar.",
+                    " Execução: pause 1s alongando totalmente embaixo e empurre ao máximo na ponta dos pés sem quicar.",
                     " Execution: pause 1s in the deep stretch at the bottom and press all the way up without bouncing.",
                     " Ejecución: pausa 1s estirado abajo y sube al máximo sin rebotar.");
             case "LATERAL_RAISE", "REAR_DELT" -> tr(lang,
-                    " Execução: suba conduzindo pelos cotovelos até a linha dos ombros sem balançar o tronco.",
-                    " Execution: lead with elbows up to shoulder height without swinging your torso.",
-                    " Ejecución: sube guiando con los codos hasta la altura de los hombros sin balancear.");
-            case "BICEP_CURL", "TRICEP_EXT" -> tr(lang,
-                    " Execução: mantenha os cotovelos fixos ao lado do corpo e evite roubar com impulso lombar.",
-                    " Execution: lock elbows in place and avoid swinging your torso to move the load.",
-                    " Ejecución: mantén los codos fijos y evita balancear el tronco.");
+                    " Execução: conduza pelos cotovelos até a linha dos ombros sem balançar o tronco e retorne devagar.",
+                    " Execution: lead with elbows up to shoulder height without swinging your torso and lower slowly.",
+                    " Ejecución: guía con los codos hasta la altura de los hombros sin balancear y baja despacio.");
+            case "EXTERNAL_ROTATION" -> tr(lang,
+                    " Execução: cotovelo estável junto ao tronco, gire o antebraço com controle sem erguer o ombro.",
+                    " Execution: keep elbow tucked steadily to your side and rotate smoothly without shrugging.",
+                    " Ejecución: codo fijo junto al torso, gira el antebrazo con control sin elevar el hombro.");
+            case "BICEP_CURL" -> tr(lang,
+                    " Execução: cotovelos fixos ao lado do corpo, flexione sem balançar a lombar e controle o retorno.",
+                    " Execution: keep elbows steady at your sides, curl without swinging, and lower under control.",
+                    " Ejecución: codos fijos a los lados, flexiona sin balancear y controla la vuelta.");
+            case "TRICEP_EXT" -> tr(lang,
+                    " Execução: mantenha os cotovelos firmes, estenda os braços contraindo o tríceps e retorne devagar.",
+                    " Execution: keep elbows fixed, extend fully squeezing triceps, and return slowly.",
+                    " Ejecución: mantén los codos firmes, extiende contrayendo tríceps y vuelve despacio.");
+            case "CORE_PLANK" -> tr(lang,
+                    " Execução: abdômen e glúteos contraídos, quadril alinhado e respiração contínua.",
+                    " Execution: brace abs and glutes, keep hips aligned, and breathe steadily.",
+                    " Ejecución: abdomen y glúteos firmes, cadera alineada y respiración continua.");
+            case "CORE_FLEXION" -> tr(lang,
+                    " Execução: contraia o abdômen aproximando costelas e quadril sem puxar o pescoço.",
+                    " Execution: curl ribs toward hips using your abs without pulling on your neck.",
+                    " Ejecución: contrae el abdomen acercando costillas y cadera sin tirar del cuello.");
+            case "STRETCH_MOBILITY" -> tr(lang,
+                    " Execução: movimento suave na sua amplitude confortável, respirando fundo sem dor aguda.",
+                    " Execution: move smoothly within comfortable range, breathing deeply without sharp pain.",
+                    " Ejecución: movimiento suave en tu rango cómodo, respirando profundo sin dolor agudo.");
             default -> "";
         };
         return cue + jointNote;
@@ -3189,13 +3373,25 @@ public class LocalWorkoutEngine {
     private String resolveMovementSubPattern(ClassifiedExercise c) {
         String name = c.exercise().getNameEn().toLowerCase(Locale.ROOT);
         String bp = c.exercise().getBodyPart().toLowerCase(Locale.ROOT);
+        if (name.contains("stretch") || name.contains("circles") || name.contains("mobility") || name.contains("pose")) {
+            return "STRETCH_MOBILITY";
+        }
+        if (name.contains("external rotation") || name.contains("internal rotation") || name.contains("rotator")) {
+            return "EXTERNAL_ROTATION";
+        }
+        if (name.contains("abduct") || name.contains("clam") || name.contains("fire hydrant")) {
+            return "HIP_ABDUCTION";
+        }
+        if (name.contains("adduct")) {
+            return "HIP_ADDUCTION";
+        }
         if (name.contains("leg press")) return "LEG_PRESS_PATTERN";
         if (name.contains("leg extension")) return "LEG_EXTENSION";
         if (name.contains("leg curl")) return "LEG_CURL";
         if (name.contains("lunge") || name.contains("split squat") || name.contains("step-up") || name.contains("step up")) return "LUNGE_UNILATERAL";
         if (name.contains("squat") || name.contains("hack")) return "SQUAT_PATTERN";
         if (name.contains("deadlift") || name.contains("good morning") || name.contains("back extension")) return "HIP_HINGE";
-        if (name.contains("hip thrust") || name.contains("glute bridge") || name.contains("abduction")) return "GLUTE_BRIDGE";
+        if (name.contains("hip thrust") || name.contains("glute bridge") || name.contains("pelvic tilt")) return "GLUTE_BRIDGE";
         if (name.contains("calf") || "lower legs".equals(bp)) return "CALF_RAISE";
         if (name.contains("incline") && (name.contains("press") || name.contains("bench"))) return "INCLINE_PRESS";
         if (name.contains("decline") && (name.contains("press") || name.contains("bench"))) return "DECLINE_PRESS";
@@ -3210,22 +3406,27 @@ public class LocalWorkoutEngine {
         if (name.contains("row")) return "HORIZONTAL_ROW";
         if (name.contains("tricep") || name.contains("pushdown") || name.contains("skull") || name.contains("kickback")) return "TRICEP_EXT";
         if (name.contains("curl")) return "BICEP_CURL";
-        if (name.contains("plank")) return "CORE_PLANK";
+        if (name.contains("plank") || name.contains("dead bug") || name.contains("pallof") || name.contains("bird dog") || name.contains("hollow")) return "CORE_PLANK";
         if ("waist".equals(bp)) return "CORE_FLEXION";
         return c.primaryGroup().name();
     }
 
     private BigDecimal estimateInitialTargetWeight(ClassifiedExercise c, BiometricProfileInput profile) {
         String eq = c.exercise().getEquipment().toLowerCase(Locale.ROOT);
-        if (eq.equals("body weight") || eq.equals("assisted") || eq.equals("band") || eq.equals("resistance band") || eq.equals("roller")) {
+        String sub = resolveMovementSubPattern(c);
+        if (eq.equals("body weight") || eq.equals("assisted") || eq.equals("band")
+                || eq.equals("resistance band") || eq.equals("roller")
+                || eq.equals("stability ball") || eq.equals("bosu ball")
+                || "CORE_PLANK".equals(sub) || "STRETCH_MOBILITY".equals(sub)) {
             return null;
         }
         double bw = profile.weightKg().doubleValue();
-        String sub = resolveMovementSubPattern(c);
         boolean lowerBody = sub.equals("LEG_PRESS_PATTERN")
                 || sub.equals("SQUAT_PATTERN")
                 || sub.equals("HIP_HINGE")
                 || sub.equals("GLUTE_BRIDGE")
+                || sub.equals("HIP_ABDUCTION")
+                || sub.equals("HIP_ADDUCTION")
                 || sub.equals("LEG_EXTENSION")
                 || sub.equals("LEG_CURL")
                 || sub.equals("CALF_RAISE")
@@ -4630,16 +4831,16 @@ public class LocalWorkoutEngine {
             String rehabSummary = InjuryRehabCatalog.summarizeActiveRehabProtocols(
                     profile.injuriesLimitations(), ctx.injuryFlags(), AppLanguage.PT_BR
             );
-            sb.append("Fisioterapia e proteção articular ativas: ").append(rehabSummary).append(". ");
+            sb.append("Cuidados articulares ativos: ").append(rehabSummary).append(". ");
         }
         if (ctx.hypertensionCaution()) {
-            sb.append("Protocolo PA controlada: sem sobrecarga Valsalva extrema, respiração contínua. ");
+            sb.append("Atenção à respiração: mantenha fluxo contínuo sem prender o ar nas repetições. ");
         }
         if (ctx.recentSedentary()) {
-            sb.append("Readaptação gradual ACSM ativa para retorno seguro aos treinos. ");
+            sb.append("Readaptação gradual ativa para um retorno seguro e progressivo. ");
         }
         if (ctx.cardioCaution()) {
-            sb.append("Intensidade moderada segura (RPE ≤ 7); recomendamos acompanhamento médico. ");
+            sb.append("Intensidade moderada e segura; recomendamos acompanhamento médico. ");
         }
 
         sb.append("Descanso: ").append(rest.compoundRest()).append("s principais / ")

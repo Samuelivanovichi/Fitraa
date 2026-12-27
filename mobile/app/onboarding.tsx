@@ -488,8 +488,8 @@ export default function OnboardingScreen() {
               Foco e proteção articular
             </Text>
             <Text style={[styles.sub, { color: colors.inkSecondary }]}>
-              Opcional. A IA usa suas lesões para montar aquecimento de
-              fisioterapia e fortalecer músculos protetores.
+              Opcional. Usamos essas informações para adaptar o aquecimento e
+              fortalecer músculos que protegem suas articulações.
             </Text>
 
             <Text style={[styles.label, { color: colors.inkSecondary }]}>
@@ -538,7 +538,7 @@ export default function OnboardingScreen() {
             </View>
 
             <Text style={[styles.label, { color: colors.inkSecondary }]}>
-              LESÕES OU LIMITAÇÕES (FISIOTERAPIA IA)
+              LESÕES OU LIMITAÇÕES ARTICULARES
             </Text>
             <View style={{ gap: 8 }}>
               {INJURY_PROTOCOL_CATALOG.map((proto) => {

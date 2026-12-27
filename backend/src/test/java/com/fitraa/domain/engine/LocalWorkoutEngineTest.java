@@ -954,8 +954,8 @@ class LocalWorkoutEngineTest {
         // 2. Plan 1 prepends 2 scientific warmup/mobility drills at the start of training days
         GeneratedDay p1Day1 = trainingDays(plan1).get(0);
         assertThat(p1Day1.items().get(0).restSeconds()).isEqualTo(30);
-        assertThat(p1Day1.items().get(0).notes()).contains("Aquecimento científico");
-        assertThat(p1Day1.items().get(1).notes()).contains("Aquecimento científico");
+        assertThat(p1Day1.items().get(0).notes()).contains("Aquecimento e mobilidade");
+        assertThat(p1Day1.items().get(1).notes()).contains("Aquecimento e mobilidade");
 
         // 3. Plan 2 filters to home dumbbells / bodyweight and uses traditional techniques
         assertThat(allItems(plan2)).allSatisfy(item -> {

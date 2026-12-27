@@ -326,10 +326,10 @@ public final class DailyCustomWorkoutEngine {
                 pickedIds.add(rehabOpener.getId());
                 boolean isHold = normalize(rehabOpener.getNameEn()).contains("stretch") || normalize(rehabOpener.getNameEn()).contains("plank");
                 String rehabNote = lang == AppLanguage.EN
-                        ? "Physiotherapy mobility & joint prep based on your injury profile (keep discomfort ≤ 3/10)."
+                        ? "Warm-up & joint mobility adapted to your profile (keep discomfort ≤ 3/10)."
                         : (lang == AppLanguage.ES
-                            ? "Movilidad fisioterapéutica y preparación articular según tus lesiones (molestia ≤ 3/10)."
-                            : "Aquecimento fisioterapêutico e mobilidade conforme sua ficha de lesões (mantenha desconforto ≤ 3/10).");
+                            ? "Calentamiento y movilidad articular según tu perfil (molestia ≤ 3/10)."
+                            : "Aquecimento e mobilidade adaptados ao seu perfil articular (mantenha desconforto ≤ 3/10).");
                 items.add(new CustomWorkoutItemSpec(
                         UUID.randomUUID(),
                         rehabOpener.getId(),

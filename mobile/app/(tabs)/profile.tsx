@@ -18,15 +18,12 @@ import * as Clipboard from "expo-clipboard";
 import Svg, { Circle, Line, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import {
   Activity,
-  AlertTriangle,
   BarChart3,
   Building2,
   Camera,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Copy,
   Flame,
   HeartPulse,
@@ -34,16 +31,12 @@ import {
   QrCode,
   Settings,
   Share2,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
   TrendingUp,
 } from "lucide-react-native";
 import { useAuth } from "../../src/contexts/AuthContext";
 import { useTheme } from "../../src/contexts/ThemeContext";
 import { AvatarView } from "../../src/components/AvatarView";
 import { AppSheetModal } from "../../src/components/AppModal";
-import { AiCoachModal } from "../../src/components/AiCoachModal";
 import {
   SectionLabel,
   SettingsRow,
@@ -52,7 +45,6 @@ import {
 import { QrCodeSvg } from "../../src/components/QrCodeSvg";
 import { profileApi, progressApi, socialApi } from "../../src/lib/endpoints";
 import {
-  INJURY_PROTOCOL_CATALOG,
   normalizeInjuryCodes,
   summarizeGymMissingShort,
   summarizeHomeGearShort,
@@ -85,7 +77,6 @@ import type {
   EquipmentAccess,
   ExerciseProgressDetailResponse,
   FitnessLevel,
-  InjuryProtocolView,
   ProgressOverviewResponse,
   RecoveryCapacity,
   Sex,
@@ -95,7 +86,7 @@ import type {
   TrainingGoal,
 } from "../../src/lib/types";
 
-type ProfileSubTab = "PROGRESS" | "FICHA" | "INJURIES" | "SHARES";
+type ProfileSubTab = "PROGRESS" | "FICHA" | "SHARES";
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -123,14 +114,10 @@ export default function ProfileScreen() {
   const [loading, setLoading] = useState(() => !getCachedSync(progKey));
   const [refreshing, setRefreshing] = useState(false);
 
-  // Detalhe do exercício & Coach IA
+  // Detalhe do exercício
   const [exDetail, setExDetail] =
     useState<ExerciseProgressDetailResponse | null>(null);
   const [loadingExDetail, setLoadingExDetail] = useState(false);
-  const [coachModalOpen, setCoachModalOpen] = useState(false);
-  const [coachInitialPrompt, setCoachInitialPrompt] = useState<
-    string | undefined
-  >(undefined);
 
   // Ficha técnica completa
   const [fullName, setFullName] = useState(user?.fullName ?? "");
@@ -180,14 +167,10 @@ export default function ProfileScreen() {
   const [injuries, setInjuries] = useState<string[]>(() =>
     normalizeInjuryCodes(user?.injuriesLimitations)
   );
-  const [expandedInjuryCode, setExpandedInjuryCode] = useState<string | null>(
-    null
-  );
   const [priorityMuscles, setPriorityMuscles] = useState<string[]>(
     (user?.priorityMuscleGroups ?? []).slice(0, MAX_PRIORITY_MUSCLES)
   );
   const [savingFicha, setSavingFicha] = useState(false);
-  const [savingInjuries, setSavingInjuries] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -198,7 +181,6 @@ export default function ProfileScreen() {
     if (
       requested === "PROGRESS" ||
       requested === "FICHA" ||
-      requested === "INJURIES" ||
       requested === "SHARES"
     ) {
       setSubTab(requested);
@@ -336,30 +318,6 @@ export default function ProfileScreen() {
     return Math.round(((clamped - 15) / (36 - 15)) * 100);
   }, [bmi]);
 
-  const groupedInjuries = useMemo(() => {
-    const map = new Map<string, InjuryProtocolView[]>();
-    for (const proto of INJURY_PROTOCOL_CATALOG) {
-      const arr = map.get(proto.regionLabel) ?? [];
-      arr.push(proto);
-      map.set(proto.regionLabel, arr);
-    }
-    return Array.from(map.entries()).map(([regionLabel, items]) => ({
-      regionLabel,
-      items,
-    }));
-  }, []);
-
-  const savedInjuriesNormalized = useMemo(
-    () => normalizeInjuryCodes(user?.injuriesLimitations),
-    [user?.injuriesLimitations]
-  );
-
-  const injuriesDirty = useMemo(() => {
-    const a = [...injuries].sort().join("|");
-    const b = [...savedInjuriesNormalized].sort().join("|");
-    return a !== b;
-  }, [injuries, savedInjuriesNormalized]);
-
   const missingGymCount = user?.missingGymEquipment?.length ?? 0;
   const homeGearCount = user?.homeEquipment?.length ?? 0;
 
@@ -378,45 +336,6 @@ export default function ProfileScreen() {
       if (hapticsEnabled) fitraaNative.vibrate("tick");
       return [...prev, val];
     });
-  };
-
-  const handleToggleInjury = (code: string) => {
-    if (hapticsEnabled) fitraaNative.vibrate("tick");
-    setStatusMsg(null);
-    setErrorMsg(null);
-    setInjuries((prev) => {
-      const exists = prev.includes(code);
-      if (exists) {
-        return prev.filter((x) => x !== code);
-      }
-      setExpandedInjuryCode(code);
-      return [...prev, code];
-    });
-  };
-
-  const handleSaveInjuries = async () => {
-    setSavingInjuries(true);
-    setStatusMsg(null);
-    setErrorMsg(null);
-    try {
-      const updated = await profileApi.updateMe({
-        injuriesLimitations: injuries,
-      });
-      setUser(updated);
-      await invalidateCachePrefix("athlete_intel");
-      if (hapticsEnabled) fitraaNative.vibrate("workout_done");
-      setStatusMsg(
-        injuries.length === 0
-          ? "Lesões atualizadas: nenhuma limitação ativa."
-          : `${injuries.length} protocolo(s) de fisioterapia ativo(s) salvos na ficha.`
-      );
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Erro ao salvar lesões na ficha."
-      );
-    } finally {
-      setSavingInjuries(false);
-    }
   };
 
   const handleSaveFicha = async () => {
@@ -670,41 +589,22 @@ export default function ProfileScreen() {
             </View>
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <TactilePressable
-              haptic="tick"
-              onPress={() => {
-                setCoachInitialPrompt(undefined);
-                setCoachModalOpen(true);
-              }}
-              style={[
-                styles.iconCircle,
-                {
-                  backgroundColor: colors.accentSoft,
-                  borderColor: `${colors.accent}44`,
-                },
-              ]}
-            >
-              <Sparkles size={17} color={colors.accent} />
-            </TactilePressable>
-
-            <TactilePressable
-              haptic="tick"
-              onPress={() => router.push("/settings")}
-              style={[
-                styles.iconCircle,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <Settings size={18} color={colors.ink} />
-            </TactilePressable>
-          </View>
+          <TactilePressable
+            haptic="tick"
+            onPress={() => router.push("/settings")}
+            style={[
+              styles.iconCircle,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Settings size={18} color={colors.ink} />
+          </TactilePressable>
         </View>
 
-        {/* Segmented Control de 4 Abas */}
+        {/* Segmented Control de 3 Abas: Evolução, Ficha e Convite */}
         <View
           style={[
             styles.segmentWrap,
@@ -715,13 +615,8 @@ export default function ProfileScreen() {
             [
               { key: "PROGRESS", label: "Evolução" },
               { key: "FICHA", label: "Ficha" },
-              {
-                key: "INJURIES",
-                label: "Lesões",
-                badge: injuries.length > 0 ? injuries.length : undefined,
-              },
               { key: "SHARES", label: "Convite" },
-            ] as { key: ProfileSubTab; label: string; badge?: number }[]
+            ] as { key: ProfileSubTab; label: string }[]
           ).map((item) => {
             const active = subTab === item.key;
             return (
@@ -741,35 +636,13 @@ export default function ProfileScreen() {
                 <Text
                   style={{
                     color: active ? colors.onAccent : colors.inkSecondary,
-                    fontSize: 12,
+                    fontSize: 12.5,
                     fontWeight: "800",
                   }}
                   numberOfLines={1}
                 >
                   {item.label}
                 </Text>
-                {item.badge != null ? (
-                  <View
-                    style={[
-                      styles.tabCountBadge,
-                      {
-                        backgroundColor: active
-                          ? "rgba(255,255,255,0.28)"
-                          : `${colors.warning}28`,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        color: active ? colors.onAccent : colors.warning,
-                        fontSize: 10,
-                        fontWeight: "900",
-                      }}
-                    >
-                      {item.badge}
-                    </Text>
-                  </View>
-                ) : null}
               </Pressable>
             );
           })}
@@ -1331,10 +1204,10 @@ export default function ProfileScreen() {
               ) : null}
             </View>
 
-            {/* Atalhos de Equipamentos e Lesões (Base direta da IA) */}
+            {/* Atalhos de Equipamentos e Lesões */}
             <SectionLabel
-              title="Base Clínica e Equipamentos da IA"
-              rightText="Ativo nas rotinas"
+              title="Equipamentos e Cuidados"
+              rightText="Usado nas suas rotinas"
             />
             <View
               style={[
@@ -1373,11 +1246,11 @@ export default function ProfileScreen() {
               <SettingsRow
                 icon={<HeartPulse size={18} color={colors.warning} />}
                 iconBg={`${colors.warning}1E`}
-                title="Lesões e Fisioterapia"
+                title="Lesões e limitações"
                 subtitle={
                   injuries.length === 0
-                    ? "Configure lesões para ativar proteção articular e reabilitação"
-                    : `${injuries.length} protocolo(s) fisioterapêutico(s) ativo(s)`
+                    ? "Marque regiões sensíveis para adaptar seus treinos"
+                    : `${injuries.length} cuidado(s) articular(es) ativo(s)`
                 }
                 badgeText={
                   injuries.length === 0 ? "Livre" : `${injuries.length} ativa(s)`
@@ -1385,7 +1258,7 @@ export default function ProfileScreen() {
                 badgeColor={
                   injuries.length === 0 ? colors.success : colors.warning
                 }
-                onPress={() => setSubTab("INJURIES")}
+                onPress={() => router.push("/injuries")}
               />
             </View>
 
@@ -1993,437 +1866,6 @@ export default function ProfileScreen() {
               </TactilePressable>
             </View>
           </View>
-        ) : subTab === "INJURIES" ? (
-          /* ABA DEDICADA DE LESÕES E FISIOTERAPIA CLÍNICA */
-          <View style={{ gap: 14 }}>
-            {/* Banner Clínico */}
-            <View
-              style={[
-                styles.rehabHero,
-                {
-                  backgroundColor: colors.card,
-                  borderColor:
-                    injuries.length > 0
-                      ? `${colors.warning}70`
-                      : colors.border,
-                },
-              ]}
-            >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 10,
-                }}
-              >
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 8,
-                    flex: 1,
-                  }}
-                >
-                  <View
-                    style={[
-                      styles.rehabIconBox,
-                      {
-                        backgroundColor:
-                          injuries.length > 0
-                            ? `${colors.warning}22`
-                            : `${colors.success}1C`,
-                      },
-                    ]}
-                  >
-                    {injuries.length > 0 ? (
-                      <ShieldAlert size={20} color={colors.warning} />
-                    ) : (
-                      <ShieldCheck size={20} color={colors.success} />
-                    )}
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text
-                      style={{
-                        color: colors.ink,
-                        fontSize: 15.5,
-                        fontWeight: "900",
-                      }}
-                    >
-                      Fisioterapia e Proteção Articular
-                    </Text>
-                    <Text
-                      style={{
-                        color:
-                          injuries.length > 0
-                            ? colors.warning
-                            : colors.success,
-                        fontSize: 12,
-                        fontWeight: "700",
-                      }}
-                    >
-                      {injuries.length === 0
-                        ? "Nenhuma lesão marcada no momento"
-                        : `${injuries.length} protocolo(s) clínico(s) selecionado(s)`}
-                    </Text>
-                  </View>
-                </View>
-
-                <TactilePressable
-                  haptic="tick"
-                  onPress={() => {
-                    setCoachInitialPrompt(
-                      injuries.length > 0
-                        ? "Como a fisioterapia adapta meus treinos para minhas lesões atuais?"
-                        : undefined
-                    );
-                    setCoachModalOpen(true);
-                  }}
-                  style={[
-                    styles.coachMiniBtn,
-                    {
-                      backgroundColor: colors.accentSoft,
-                      borderColor: `${colors.accent}44`,
-                    },
-                  ]}
-                >
-                  <Sparkles size={13} color={colors.accent} />
-                  <Text
-                    style={{
-                      color: colors.accent,
-                      fontSize: 11.5,
-                      fontWeight: "800",
-                    }}
-                  >
-                    Coach IA
-                  </Text>
-                </TactilePressable>
-              </View>
-
-              <Text
-                style={{
-                  color: colors.inkSecondary,
-                  fontSize: 12.5,
-                  lineHeight: 18.5,
-                }}
-              >
-                Marque qualquer dor, sensibilidade ou histórico de lesão abaixo.
-                A IA bloqueia movimentos contraindicados, injeta aquecimento de
-                mobilidade específico e fortalece os músculos que protegem cada
-                articulação (ex.: glúteo, posterior e panturrilha para joelho;
-                mobilidade + sóleo lento para tornozelo).
-              </Text>
-            </View>
-
-            {/* Barra de Salvar quando houver alterações */}
-            {injuriesDirty ? (
-              <TactilePressable
-                haptic="tap"
-                onPress={handleSaveInjuries}
-                disabled={savingInjuries}
-                style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
-              >
-                {savingInjuries ? (
-                  <ActivityIndicator size="small" color={colors.onAccent} />
-                ) : (
-                  <>
-                    <Check size={16} color={colors.onAccent} />
-                    <Text
-                      style={{
-                        color: colors.onAccent,
-                        fontWeight: "800",
-                        fontSize: 14,
-                      }}
-                    >
-                      Salvar alterações ({injuries.length} selecionada(s))
-                    </Text>
-                  </>
-                )}
-              </TactilePressable>
-            ) : null}
-
-            {/* Lista agrupada por região anatômica */}
-            {groupedInjuries.map((group) => (
-              <View key={group.regionLabel} style={{ gap: 8 }}>
-                <SectionLabel
-                  title={group.regionLabel}
-                  rightText={`${group.items.filter((i) => injuries.includes(i.code)).length}/${group.items.length}`}
-                />
-                {group.items.map((proto) => {
-                  const active = injuries.includes(proto.code);
-                  const expanded = active || expandedInjuryCode === proto.code;
-                  return (
-                    <View
-                      key={proto.code}
-                      style={[
-                        styles.injuryCard,
-                        {
-                          backgroundColor: active
-                            ? `${colors.warning}10`
-                            : colors.card,
-                          borderColor: active ? colors.warning : colors.border,
-                        },
-                      ]}
-                    >
-                      <Pressable
-                        onPress={() => handleToggleInjury(proto.code)}
-                        style={styles.injuryHeaderRow}
-                      >
-                        <View
-                          style={[
-                            styles.checkSquare,
-                            {
-                              backgroundColor: active
-                                ? colors.warning
-                                : "transparent",
-                              borderColor: active
-                                ? colors.warning
-                                : colors.border,
-                            },
-                          ]}
-                        >
-                          {active ? (
-                            <Check size={13} color="#09090B" strokeWidth={3} />
-                          ) : null}
-                        </View>
-
-                        <View style={{ flex: 1, gap: 2 }}>
-                          <Text
-                            style={{
-                              color: active ? colors.warning : colors.ink,
-                              fontSize: 14.5,
-                              fontWeight: "800",
-                            }}
-                          >
-                            {proto.name}
-                          </Text>
-                          <Text
-                            style={{
-                              color: colors.inkSecondary,
-                              fontSize: 12,
-                              lineHeight: 16.5,
-                            }}
-                          >
-                            {proto.shortDescription}
-                          </Text>
-                        </View>
-
-                        <Pressable
-                          onPress={() =>
-                            setExpandedInjuryCode((cur) =>
-                              cur === proto.code ? null : proto.code
-                            )
-                          }
-                          hitSlop={10}
-                          style={{ padding: 4 }}
-                        >
-                          {expanded ? (
-                            <ChevronUp size={17} color={colors.inkMuted} />
-                          ) : (
-                            <ChevronDown size={17} color={colors.inkMuted} />
-                          )}
-                        </Pressable>
-                      </Pressable>
-
-                      {expanded ? (
-                        <View
-                          style={[
-                            styles.protocolBox,
-                            {
-                              backgroundColor: colors.canvas,
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={{
-                              color: colors.inkSecondary,
-                              fontSize: 12,
-                              lineHeight: 17.5,
-                            }}
-                          >
-                            {proto.clinicalMechanism}
-                          </Text>
-
-                          <View style={{ gap: 6 }}>
-                            <View
-                              style={{
-                                flexDirection: "row",
-                                alignItems: "flex-start",
-                                gap: 6,
-                              }}
-                            >
-                              <AlertTriangle
-                                size={13}
-                                color={colors.danger}
-                                style={{ marginTop: 2 }}
-                              />
-                              <Text
-                                style={{
-                                  color: colors.ink,
-                                  fontSize: 12,
-                                  lineHeight: 17,
-                                  flex: 1,
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    color: colors.danger,
-                                    fontWeight: "800",
-                                  }}
-                                >
-                                  Evita:{" "}
-                                </Text>
-                                {proto.avoidSummary}
-                              </Text>
-                            </View>
-
-                            <View
-                              style={{
-                                flexDirection: "row",
-                                alignItems: "flex-start",
-                                gap: 6,
-                              }}
-                            >
-                              <ShieldCheck
-                                size={13}
-                                color={colors.success}
-                                style={{ marginTop: 2 }}
-                              />
-                              <Text
-                                style={{
-                                  color: colors.ink,
-                                  fontSize: 12,
-                                  lineHeight: 17,
-                                  flex: 1,
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    color: colors.success,
-                                    fontWeight: "800",
-                                  }}
-                                >
-                                  Fisioterapia IA:{" "}
-                                </Text>
-                                {proto.rehabFocusSummary}
-                              </Text>
-                            </View>
-                          </View>
-
-                          <View style={styles.chipWrap}>
-                            {proto.protectiveMuscles.map((m) => (
-                              <View
-                                key={m}
-                                style={[
-                                  styles.muscleTag,
-                                  { backgroundColor: `${colors.success}18` },
-                                ]}
-                              >
-                                <Text
-                                  style={{
-                                    color: colors.success,
-                                    fontSize: 11,
-                                    fontWeight: "700",
-                                  }}
-                                >
-                                  {m}
-                                </Text>
-                              </View>
-                            ))}
-                          </View>
-
-                          <View
-                            style={{
-                              flexDirection: "row",
-                              justifyContent: "space-between",
-                              alignItems: "center",
-                              flexWrap: "wrap",
-                              gap: 6,
-                              paddingTop: 4,
-                              borderTopWidth: StyleSheet.hairlineWidth,
-                              borderTopColor: colors.border,
-                            }}
-                          >
-                            <Text
-                              style={{
-                                color: colors.accent,
-                                fontSize: 11,
-                                fontWeight: "800",
-                              }}
-                            >
-                              Cadência terapêutica: {proto.prescribedTempo}
-                            </Text>
-                            <Text
-                              style={{
-                                color: colors.inkMuted,
-                                fontSize: 11,
-                                flexShrink: 1,
-                              }}
-                            >
-                              {proto.painRule}
-                            </Text>
-                          </View>
-                        </View>
-                      ) : null}
-                    </View>
-                  );
-                })}
-              </View>
-            ))}
-
-            {/* Botões finais da aba Lesões */}
-            <View style={{ gap: 10, marginTop: 4 }}>
-              <TactilePressable
-                haptic="tap"
-                onPress={handleSaveInjuries}
-                disabled={savingInjuries}
-                style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
-              >
-                {savingInjuries ? (
-                  <ActivityIndicator size="small" color={colors.onAccent} />
-                ) : (
-                  <>
-                    <Check size={16} color={colors.onAccent} />
-                    <Text
-                      style={{
-                        color: colors.onAccent,
-                        fontWeight: "800",
-                        fontSize: 14,
-                      }}
-                    >
-                      Salvar lesões na ficha
-                    </Text>
-                  </>
-                )}
-              </TactilePressable>
-
-              {injuries.length > 0 ? (
-                <TactilePressable
-                  haptic="tick"
-                  onPress={() => router.push("/ai-builder")}
-                  style={[
-                    styles.secondaryBtn,
-                    {
-                      backgroundColor: colors.card,
-                      borderColor: colors.accent,
-                    },
-                  ]}
-                >
-                  <Sparkles size={15} color={colors.accent} />
-                  <Text
-                    style={{
-                      color: colors.accent,
-                      fontWeight: "800",
-                      fontSize: 13.5,
-                    }}
-                  >
-                    Gerar rotina adaptada às minhas lesões
-                  </Text>
-                </TactilePressable>
-              ) : null}
-            </View>
-          </View>
         ) : (
           /* COMPARTILHAR PERFIL (QR CODE + CÓDIGO DE AMIZADE) */
           <View style={{ gap: 14 }}>
@@ -2565,13 +2007,6 @@ export default function ProfileScreen() {
           </View>
         )}
       </ScrollView>
-
-      {/* Modal Coach IA */}
-      <AiCoachModal
-        visible={coachModalOpen}
-        onClose={() => setCoachModalOpen(false)}
-        initialPrompt={coachInitialPrompt}
-      />
 
       {/* Modal Histórico do Exercício */}
       <AppSheetModal

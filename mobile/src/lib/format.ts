@@ -233,15 +233,91 @@ export function calculateBmi(
   return { value: Math.round(val * 10) / 10, category };
 }
 
-export function decodeCadence(cadence: string | null | undefined): string | null {
+export function decodeCadence(
+  cadence: string | null | undefined,
+  exerciseNameHint?: string | null
+): string | null {
   if (!cadence) return null;
   const parts = cadence.trim().split("-").map((p) => p.trim()).filter(Boolean);
   if (parts.length < 3) return cadence.trim() || null;
   const [ecc, bot, con, top] = parts;
-  const chunks = [`DESCIDA ${ecc}s`];
+  const n = (exerciseNameHint || "").toLowerCase();
+
+  let eccLabel = "RETORNO";
+  let conLabel = "FORÇA";
+
+  if (n.includes("abduct") || n.includes("abdut")) {
+    eccLabel = "FECHAR";
+    conLabel = "ABRIR";
+  } else if (
+    n.includes("adduct") ||
+    n.includes("adut") ||
+    n.includes("fly") ||
+    n.includes("peck") ||
+    n.includes("pec deck") ||
+    n.includes("voador") ||
+    n.includes("crucifixo") ||
+    n.includes("crossover")
+  ) {
+    eccLabel = "ABRIR";
+    conLabel = "FECHAR";
+  } else if (
+    n.includes("leg curl") ||
+    n.includes("flexora")
+  ) {
+    eccLabel = "ESTENDER";
+    conLabel = "FLEXIONAR";
+  } else if (
+    n.includes("leg extension") ||
+    n.includes("extensora")
+  ) {
+    eccLabel = "VOLTAR";
+    conLabel = "ESTENDER";
+  } else if (
+    n.includes("pulldown") ||
+    n.includes("puxada") ||
+    n.includes("row") ||
+    n.includes("remada") ||
+    n.includes("pull-up") ||
+    n.includes("chin-up") ||
+    n.includes("barra fixa")
+  ) {
+    eccLabel = "ALONGAR";
+    conLabel = "PUXAR";
+  } else if (n.includes("leg press")) {
+    eccLabel = "RECOLHER";
+    conLabel = "EMPURRAR";
+  } else if (n.includes("rotation") || n.includes("rotação") || n.includes("rotacao")) {
+    eccLabel = "RETORNO";
+    conLabel = "GIRO";
+  } else if (
+    n.includes("squat") ||
+    n.includes("agach") ||
+    n.includes("bench") ||
+    n.includes("supino") ||
+    n.includes("press") ||
+    n.includes("desenvolvimento") ||
+    n.includes("curl") ||
+    n.includes("rosca") ||
+    n.includes("calf") ||
+    n.includes("panturrilha") ||
+    n.includes("raise") ||
+    n.includes("elevação") ||
+    n.includes("elevacao") ||
+    n.includes("dip") ||
+    n.includes("mergulho") ||
+    n.includes("push-up") ||
+    n.includes("flexão") ||
+    n.includes("flexao")
+  ) {
+    eccLabel = "DESCIDA";
+    conLabel = "SUBIDA";
+  }
+
+  const chunks = [`${eccLabel} ${ecc}s`];
   if (bot && bot !== "0") chunks.push(`PAUSA ${bot}s`);
-  chunks.push(`SUBIDA ${con.toUpperCase() === "X" ? "EXPLOSIVA" : `${con}s`}`);
-  if (top && top !== "0") chunks.push(`TOPO ${top}s`);
+  chunks.push(`${conLabel} ${con.toUpperCase() === "X" ? "EXPLOSIVA" : `${con}s`}`);
+  if (top && top !== "0") chunks.push(`SEGURA ${top}s`);
   return chunks.join(" · ");
 }
 

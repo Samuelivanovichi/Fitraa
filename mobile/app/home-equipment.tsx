@@ -18,7 +18,7 @@ import {
   Plus,
   RotateCcw,
   Search,
-  Sparkles,
+  SlidersHorizontal,
   XCircle,
 } from "lucide-react-native";
 import { useAuth } from "../src/contexts/AuthContext";
@@ -271,7 +271,7 @@ export default function HomeEquipmentScreen() {
                   },
                 ]}
               >
-                <Sparkles
+                <SlidersHorizontal
                   size={12}
                   color={isExactMatch ? colors.accent : colors.inkMuted}
                 />

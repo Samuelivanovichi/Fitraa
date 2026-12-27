@@ -85,7 +85,7 @@ const GymEquipmentCard = React.memo(function GymEquipmentCard({
           }}
         >
           {isMissing
-            ? "Ausente na minha academia · IA vai substituir"
+            ? "Ausente na minha academia · substituído automaticamente"
             : "Disponível na academia"}
         </Text>
       </View>
@@ -242,8 +242,8 @@ export default function GymEquipmentScreen() {
               Toque nos aparelhos que NÃO tem na sua academia
             </Text>
             <Text style={{ color: colors.inkSecondary, fontSize: 12, lineHeight: 17 }}>
-              A IA salva isso na sua ficha técnica e substitui automaticamente por
-              exercícios equivalentes disponíveis.
+              Salve esses aparelhos na sua ficha para que suas rotinas usem
+              automaticamente alternativas equivalentes disponíveis.
             </Text>
           </View>
         </View>

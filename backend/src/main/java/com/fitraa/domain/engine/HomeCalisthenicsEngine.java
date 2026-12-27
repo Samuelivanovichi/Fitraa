@@ -176,14 +176,14 @@ public final class HomeCalisthenicsEngine {
                 usedHomeIds.add(rehabOpener.getId());
                 String rehabName = pickName(rehabOpener, lang);
                 String rehabReason = switch (lang) {
-                    case EN -> "Physiotherapy mobility & joint prep adapted for home based on your active injury profile.";
-                    case ES -> "Movilidad fisioterapéutica y preparación articular en casa según tus lesiones activas.";
-                    case PT_BR -> "Aquecimento fisioterapêutico e mobilidade em casa baseado na sua ficha de lesões (dor ≤ 3/10).";
+                    case EN -> "Mobility & joint care adapted for home based on your profile (discomfort ≤ 3/10).";
+                    case ES -> "Movilidad y cuidado articular en casa según tu perfil (molestia ≤ 3/10).";
+                    case PT_BR -> "Aquecimento e mobilidade em casa adaptado às suas articulações (sem dor acima de 3/10).";
                 };
                 boolean isHold = normalize(rehabOpener.getNameEn()).contains("stretch") || normalize(rehabOpener.getNameEn()).contains("plank");
                 previews.add(new SwappedExercisePreview(
                         rehabOpener.getId(),
-                        tr(lang, "Aquecimento Fisioterapêutico", "Physiotherapy Warm-Up", "Calentamiento Fisioterapéutico"),
+                        tr(lang, "Aquecimento e Mobilidade", "Warm-Up & Mobility", "Calentamiento y Movilidad"),
                         rehabOpener.getId(),
                         rehabName,
                         rehabOpener.getTargetMuscle(),

@@ -401,7 +401,11 @@ export function AdaptiveTimerModal({
 
   const snapshot = getTimerSnapshot(timerState, nowMs);
   const phaseCue = getTechniquePhaseCue(timerState, "pt-BR");
-  const cadenceText = phaseCue.cadenceGuide || decodeCadence(item?.cadence);
+  const cadenceText =
+    decodeCadence(
+      item?.cadence,
+      item?.exercise?.nameEn || item?.exercise?.namePt
+    ) || phaseCue.cadenceGuide;
   const hasIntra = supportsIntraRestMode(timerState.config.setMode);
   const blockUnit = getBlockUnitLabel(
     timerState.config.setMode,

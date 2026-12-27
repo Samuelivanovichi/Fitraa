@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   PanResponder,
   Pressable,
   RefreshControl,
@@ -22,7 +23,9 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Dumbbell,
   Flame,
+  GripVertical,
   HeartPulse,
   Home,
   Play,
@@ -32,7 +35,6 @@ import {
   Share2,
   SkipForward,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Trophy,
 } from "lucide-react-native";
@@ -41,7 +43,6 @@ import { useTheme } from "../../src/contexts/ThemeContext";
 import { FitraaMark } from "../../src/components/FitraaMark";
 import { ExerciseGif } from "../../src/components/ExerciseGif";
 import { AppSheetModal, ConfirmDialog } from "../../src/components/AppModal";
-import { AiCoachModal } from "../../src/components/AiCoachModal";
 import { TactilePressable } from "../../src/components/MobilePrimitives";
 import { WorkoutShareCardModal } from "../../src/components/WorkoutShareCardModal";
 import { AdaptiveTimerModal } from "../../src/components/AdaptiveTimerModal";
@@ -91,52 +92,103 @@ import type {
 
 const SPLITS_DETAILS_CACHE_KEY = "splits_details_all";
 
+function isNonLoadedExercise(item: WorkoutItemView): boolean {
+  const notesLow = (item.notes || "").toLowerCase();
+  if (notesLow.startsWith("aquecimento")) return true;
+  if (/\d+\s*s$/i.test((item.repsTarget || "").trim())) return true;
+  const eq = (item.exercise?.equipment || "").toLowerCase();
+  const name = (item.exercise?.nameEn || "").toLowerCase();
+  return (
+    eq === "body weight" ||
+    eq === "band" ||
+    eq === "resistance band" ||
+    eq === "roller" ||
+    eq === "stability ball" ||
+    eq === "bosu ball" ||
+    name.includes("plank") ||
+    name.includes("stretch") ||
+    name.includes("circles") ||
+    name.includes("pose")
+  );
+}
+
 interface WorkoutExerciseCardProps {
   item: WorkoutItemView;
+  index: number;
   loggedCount: number;
   displayWeight: number | null | undefined;
   unitLabel: string;
   canStart: boolean;
+  canReorder: boolean;
+  isDragging: boolean;
   colors: ThemePalette;
   onOpenDetail: (item: WorkoutItemView) => void;
   onStartTimer: (item: WorkoutItemView) => void;
+  onLongPressDrag: (index: number, itemId: string, pageY: number) => void;
+  onPressOutDrag: () => void;
 }
 
 const WorkoutExerciseCard = React.memo(function WorkoutExerciseCard({
   item,
+  index,
   loggedCount,
   displayWeight,
   unitLabel,
   canStart,
+  canReorder,
+  isDragging,
   colors,
   onOpenDetail,
   onStartTimer,
+  onLongPressDrag,
+  onPressOutDrag,
 }: WorkoutExerciseCardProps) {
   const done = loggedCount >= item.setsCount;
   const ex = item.exercise;
-  const isPhysioWarmup = item.notes
-    ?.toLowerCase()
-    .startsWith("aquecimento fisioterap");
-  const isRampWarmup =
-    !isPhysioWarmup && item.notes?.toLowerCase().startsWith("aquecimento");
+  const notesLow = (item.notes || "").toLowerCase();
+  const isJointCareWarmup =
+    notesLow.startsWith("aquecimento fisioterap") ||
+    notesLow.includes("proteger a articulação") ||
+    notesLow.includes("perfil articular");
+  const isWarmup = !isJointCareWarmup && notesLow.startsWith("aquecimento");
+  const shownWeight = isNonLoadedExercise(item) ? null : displayWeight;
 
   return (
     <View
       style={[
         styles.exCard,
         {
-          backgroundColor: colors.card,
-          borderColor: isPhysioWarmup ? `${colors.success}55` : colors.border,
-          borderLeftWidth: done || isPhysioWarmup ? 3.5 : 1,
-          borderLeftColor: done
-            ? colors.success
-            : isPhysioWarmup
-              ? colors.success
+          backgroundColor: isDragging ? colors.surfaceAlt : colors.card,
+          borderColor: isDragging
+            ? colors.accent
+            : isJointCareWarmup
+              ? `${colors.success}55`
               : colors.border,
+          borderWidth: isDragging ? 1.8 : 1,
+          borderLeftWidth: isDragging ? 3.5 : done || isJointCareWarmup ? 3.5 : 1,
+          borderLeftColor: isDragging
+            ? colors.accent
+            : done
+              ? colors.success
+              : isJointCareWarmup
+                ? colors.success
+                : colors.border,
         },
       ]}
     >
-      <Pressable onPress={() => onOpenDetail(item)} style={styles.exLeftPress}>
+      <Pressable
+        onPress={() => {
+          if (!isDragging) onOpenDetail(item);
+        }}
+        onLongPress={(e) => {
+          if (canReorder) {
+            onLongPressDrag(index, item.id, e.nativeEvent.pageY);
+          }
+        }}
+        onPressOut={onPressOutDrag}
+        delayLongPress={260}
+        style={styles.exLeftPress}
+      >
         <ExerciseGif
           externalId={ex?.externalId}
           mediaUrl={ex?.mediaUrl}
@@ -144,7 +196,7 @@ const WorkoutExerciseCard = React.memo(function WorkoutExerciseCard({
         />
 
         <View style={{ flex: 1, gap: 3 }}>
-          {isPhysioWarmup ? (
+          {isJointCareWarmup ? (
             <View
               style={[
                 styles.physioTag,
@@ -159,17 +211,17 @@ const WorkoutExerciseCard = React.memo(function WorkoutExerciseCard({
                   fontWeight: "900",
                 }}
               >
-                FISIOTERAPIA · MOBILIDADE
+                MOBILIDADE · CUIDADO ARTICULAR
               </Text>
             </View>
-          ) : isRampWarmup ? (
+          ) : isWarmup ? (
             <View
               style={[
                 styles.physioTag,
                 { backgroundColor: colors.accentSoft },
               ]}
             >
-              <Sparkles size={10} color={colors.accent} />
+              <Flame size={10} color={colors.accent} />
               <Text
                 style={{
                   color: colors.accent,
@@ -199,7 +251,7 @@ const WorkoutExerciseCard = React.memo(function WorkoutExerciseCard({
             <Text style={{ color: colors.inkMuted, fontWeight: "600" }}>
               {" "}
               · {formatSeconds(item.restSeconds)}
-              {displayWeight ? ` · ${displayWeight}${unitLabel}` : ""}
+              {shownWeight ? ` · ${shownWeight}${unitLabel}` : ""}
             </Text>
           </Text>
           <View
@@ -264,24 +316,27 @@ const WorkoutExerciseCard = React.memo(function WorkoutExerciseCard({
       </Pressable>
 
       <View style={styles.exRightCol}>
-        <View
-          style={[
-            styles.countBadge,
-            {
-              backgroundColor: done ? `${colors.success}22` : colors.surfaceAlt,
-              borderColor: done ? `${colors.success}55` : colors.border,
-            },
-          ]}
-        >
-          <Text
-            style={{
-              color: done ? colors.success : colors.inkSecondary,
-              fontSize: 11,
-              fontWeight: "800",
-            }}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+          {isDragging ? <GripVertical size={15} color={colors.accent} /> : null}
+          <View
+            style={[
+              styles.countBadge,
+              {
+                backgroundColor: done ? `${colors.success}22` : colors.surfaceAlt,
+                borderColor: done ? `${colors.success}55` : colors.border,
+              },
+            ]}
           >
-            {loggedCount}/{item.setsCount}
-          </Text>
+            <Text
+              style={{
+                color: done ? colors.success : colors.inkSecondary,
+                fontSize: 11,
+                fontWeight: "800",
+              }}
+            >
+              {loggedCount}/{item.setsCount}
+            </Text>
+          </View>
         </View>
 
         {canStart ? (
@@ -346,9 +401,28 @@ export default function TodayScreen() {
   // Full Adaptive Guided Timer Modal
   const [timerItem, setTimerItem] = useState<WorkoutItemView | null>(null);
 
-  // Training Tools Modal (Plate Calc, 1RM, Rest Stopwatch) & Coach IA Modal
+  // Training Tools Modal (Plate Calc, 1RM, Rest Stopwatch)
   const [toolsOpen, setToolsOpen] = useState(false);
-  const [coachModalOpen, setCoachModalOpen] = useState(false);
+
+  // Drag-and-drop exercise reorder state (hold card + slide up/down)
+  const [orderedItems, setOrderedItems] = useState<WorkoutItemView[]>([]);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const dragIndexRef = useRef<number | null>(null);
+  const dragAnchorYRef = useRef(0);
+  const didMoveDuringDragRef = useRef(false);
+  const didOrderChangeRef = useRef(false);
+  const cardHeightsRef = useRef<Record<string, number>>({});
+  const orderedItemsRef = useRef<WorkoutItemView[]>([]);
+  orderedItemsRef.current = orderedItems;
+  const dragTranslateY = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (dragIndexRef.current !== null) return;
+    const sorted = (workout?.items ?? [])
+      .slice()
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+    setOrderedItems(sorted);
+  }, [workout]);
 
   // Home Calisthenics modal
   const [homeModalOpen, setHomeModalOpen] = useState(false);
@@ -904,6 +978,114 @@ export default function TodayScreen() {
     workout?.sessionMode === "HOME_CALISTHENICS" ||
     workout?.sessionMode === "CUSTOM_AI_DAY";
 
+  const handleStartDrag = useCallback(
+    (index: number, itemId: string, pageY: number) => {
+      if (orderedItemsRef.current.length < 2) return;
+      if (hapticsEnabled) fitraaNative.vibrate("tap");
+      dragIndexRef.current = index;
+      dragAnchorYRef.current = pageY;
+      didMoveDuringDragRef.current = false;
+      didOrderChangeRef.current = false;
+      dragTranslateY.setValue(0);
+      setDraggingId(itemId);
+    },
+    [hapticsEnabled, dragTranslateY]
+  );
+
+  const handleDragMove = useCallback(
+    (pageY: number) => {
+      const curIdx = dragIndexRef.current;
+      if (curIdx === null) return;
+      didMoveDuringDragRef.current = true;
+      const list = orderedItemsRef.current;
+      let dy = pageY - dragAnchorYRef.current;
+      const gap = 10;
+
+      if (dy > 0 && curIdx < list.length - 1) {
+        const nextItem = list[curIdx + 1];
+        const threshold = ((cardHeightsRef.current[nextItem.id] ?? 104) + gap) * 0.55;
+        if (dy > threshold) {
+          const stepH = (cardHeightsRef.current[nextItem.id] ?? 104) + gap;
+          const nextList = [...list];
+          [nextList[curIdx], nextList[curIdx + 1]] = [nextList[curIdx + 1], nextList[curIdx]];
+          orderedItemsRef.current = nextList;
+          dragIndexRef.current = curIdx + 1;
+          dragAnchorYRef.current += stepH;
+          dy -= stepH;
+          didOrderChangeRef.current = true;
+          setOrderedItems(nextList);
+          if (hapticsEnabled) fitraaNative.vibrate("tick");
+        }
+      } else if (dy < 0 && curIdx > 0) {
+        const prevItem = list[curIdx - 1];
+        const threshold = ((cardHeightsRef.current[prevItem.id] ?? 104) + gap) * 0.55;
+        if (dy < -threshold) {
+          const stepH = (cardHeightsRef.current[prevItem.id] ?? 104) + gap;
+          const nextList = [...list];
+          [nextList[curIdx], nextList[curIdx - 1]] = [nextList[curIdx - 1], nextList[curIdx]];
+          orderedItemsRef.current = nextList;
+          dragIndexRef.current = curIdx - 1;
+          dragAnchorYRef.current -= stepH;
+          dy += stepH;
+          didOrderChangeRef.current = true;
+          setOrderedItems(nextList);
+          if (hapticsEnabled) fitraaNative.vibrate("tick");
+        }
+      }
+
+      dragTranslateY.setValue(dy);
+    },
+    [hapticsEnabled, dragTranslateY]
+  );
+
+  const handleFinishDrag = useCallback(() => {
+    if (dragIndexRef.current === null) return;
+    const changed = didOrderChangeRef.current;
+    const finalItems = orderedItemsRef.current.map((it, idx) => ({
+      ...it,
+      orderIndex: idx,
+    }));
+    dragIndexRef.current = null;
+    didMoveDuringDragRef.current = false;
+    didOrderChangeRef.current = false;
+    setDraggingId(null);
+    Animated.spring(dragTranslateY, {
+      toValue: 0,
+      speed: 36,
+      bounciness: 2,
+      useNativeDriver: true,
+    }).start();
+
+    if (!changed || !workout) return;
+
+    const updatedWorkout: DailyWorkoutView = {
+      ...workout,
+      items: finalItems,
+    };
+    setWorkout(updatedWorkout);
+    void Promise.all([
+      setCached(cacheKey, updatedWorkout),
+      saveLocalDailyWorkout(updatedWorkout),
+    ]);
+
+    if (
+      workout.workoutSplitId &&
+      workout.splitDayId &&
+      !isCustomOrHomeMode
+    ) {
+      const ids = finalItems.map((i) => i.id);
+      void splitsApi
+        .reorderItems(workout.workoutSplitId, workout.splitDayId, ids)
+        .catch(() => undefined);
+    }
+  }, [workout, cacheKey, isCustomOrHomeMode, dragTranslateY]);
+
+  const handleCardPressOut = useCallback(() => {
+    if (dragIndexRef.current !== null && !didMoveDuringDragRef.current) {
+      handleFinishDrag();
+    }
+  }, [handleFinishDrag]);
+
   return (
     <SafeAreaView
       edges={["top"]}
@@ -921,19 +1103,6 @@ export default function TodayScreen() {
               </Text>
             </View>
           ) : null}
-          <TactilePressable
-            haptic="tick"
-            onPress={() => setCoachModalOpen(true)}
-            style={[
-              styles.iconCircle,
-              {
-                backgroundColor: colors.accentSoft,
-                borderColor: `${colors.accent}44`,
-              },
-            ]}
-          >
-            <Sparkles size={16} color={colors.accent} />
-          </TactilePressable>
           <TactilePressable
             haptic="tick"
             onPress={() => setToolsOpen(true)}
@@ -958,6 +1127,7 @@ export default function TodayScreen() {
       </View>
 
       <ScrollView
+        scrollEnabled={draggingId === null}
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -1108,7 +1278,7 @@ export default function TodayScreen() {
                     { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
                   ]}
                 >
-                  <Sparkles size={15} color={colors.ink} />
+                  <SlidersHorizontal size={15} color={colors.ink} />
                   <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "700" }}>
                     Criar rotina personalizada
                   </Text>
@@ -1261,37 +1431,67 @@ export default function TodayScreen() {
               <Text style={[styles.eyebrow, { color: colors.ink }]}>
                 Exercícios
               </Text>
-              <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
-                Toque para abrir ou iniciar
+              <Text style={{ color: draggingId ? colors.accent : colors.inkMuted, fontSize: 11, fontWeight: draggingId ? "800" : "500" }}>
+                {draggingId
+                  ? "Deslize para cima ou para baixo"
+                  : "Toque p/ detalhes · Segure p/ reordenar"}
               </Text>
             </View>
 
-            {/* Cards memoizados (60fps + destaque de fisioterapia/aquecimento) */}
-            <View style={{ gap: 10 }}>
-              {workout.items
-                .slice()
-                .sort((a, b) => a.orderIndex - b.orderIndex)
-                .map((item) => {
-                  const logs = setsForItem(item);
-                  const rec = coachByExerciseId.get(item.exerciseId);
-                  const displayWeight =
-                    logs[logs.length - 1]?.weightUsed ??
-                    rec?.recommendedWeight ??
-                    item.targetWeight;
-                  return (
+            {/* Cards memoizados com toque (detalhes) e segurar+arrastar (reordenar) */}
+            <View
+              style={{ gap: 10 }}
+              onMoveShouldSetResponderCapture={() => dragIndexRef.current !== null}
+              onResponderMove={(e) => handleDragMove(e.nativeEvent.pageY)}
+              onResponderRelease={handleFinishDrag}
+              onResponderTerminate={handleFinishDrag}
+            >
+              {orderedItems.map((item, idx) => {
+                const logs = setsForItem(item);
+                const rec = coachByExerciseId.get(item.exerciseId);
+                const displayWeight =
+                  logs[logs.length - 1]?.weightUsed ??
+                  rec?.recommendedWeight ??
+                  item.targetWeight;
+                const isDragging = draggingId === item.id;
+
+                return (
+                  <Animated.View
+                    key={item.id}
+                    onLayout={(e) => {
+                      cardHeightsRef.current[item.id] = e.nativeEvent.layout.height;
+                    }}
+                    style={
+                      isDragging
+                        ? {
+                            zIndex: 50,
+                            elevation: 10,
+                            transform: [
+                              { translateY: dragTranslateY },
+                              { scale: 1.025 },
+                            ],
+                          }
+                        : undefined
+                    }
+                  >
                     <WorkoutExerciseCard
-                      key={item.id}
                       item={item}
+                      index={idx}
                       loggedCount={logs.length}
                       displayWeight={displayWeight}
                       unitLabel={unitLabel}
                       canStart={isToday && workout.status !== "COMPLETED"}
+                      canReorder={orderedItems.length > 1}
+                      isDragging={isDragging}
                       colors={colors}
                       onOpenDetail={openDetailModal}
                       onStartTimer={setTimerItem}
+                      onLongPressDrag={handleStartDrag}
+                      onPressOutDrag={handleCardPressOut}
                     />
-                  );
-                })}
+                  </Animated.View>
+                );
+              })}
             </View>
 
             {/* Concluir / Pular Treino */}
@@ -1390,40 +1590,82 @@ export default function TodayScreen() {
               />
             </View>
 
+            {detailItem.exercise?.purposePt ? (
+              <View
+                style={[
+                  styles.coachDetailCard,
+                  { backgroundColor: colors.canvas, borderColor: colors.border },
+                ]}
+              >
+                <Text style={{ color: colors.accent, fontSize: 11.5, fontWeight: "800" }}>
+                  PARA QUE SERVE
+                </Text>
+                <Text style={{ color: colors.ink, fontSize: 13, lineHeight: 19, marginTop: 3 }}>
+                  {detailItem.exercise.purposePt}
+                </Text>
+                {detailItem.exercise.explanationPt &&
+                detailItem.exercise.explanationPt !== detailItem.exercise.purposePt ? (
+                  <Text
+                    style={{
+                      color: colors.inkSecondary,
+                      fontSize: 12.5,
+                      lineHeight: 18.5,
+                      marginTop: 6,
+                    }}
+                  >
+                    {detailItem.exercise.explanationPt}
+                  </Text>
+                ) : null}
+              </View>
+            ) : detailItem.exercise?.explanationPt ? (
+              <View
+                style={[
+                  styles.coachDetailCard,
+                  { backgroundColor: colors.canvas, borderColor: colors.border },
+                ]}
+              >
+                <Text style={{ color: colors.accent, fontSize: 11.5, fontWeight: "800" }}>
+                  SOBRE O EXERCÍCIO
+                </Text>
+                <Text style={{ color: colors.inkSecondary, fontSize: 12.5, lineHeight: 18.5, marginTop: 3 }}>
+                  {detailItem.exercise.explanationPt}
+                </Text>
+              </View>
+            ) : null}
+
             {detailItem.notes ? (
               <View
                 style={[
                   styles.coachDetailCard,
                   {
-                    backgroundColor: detailItem.notes
-                      .toLowerCase()
-                      .startsWith("aquecimento fisioterap")
-                      ? `${colors.success}14`
-                      : colors.surfaceAlt,
-                    borderColor: detailItem.notes
-                      .toLowerCase()
-                      .startsWith("aquecimento fisioterap")
-                      ? `${colors.success}55`
-                      : colors.border,
+                    backgroundColor:
+                      detailItem.notes.toLowerCase().startsWith("aquecimento fisioterap") ||
+                      detailItem.notes.toLowerCase().includes("proteger a articulação")
+                        ? `${colors.success}14`
+                        : colors.surfaceAlt,
+                    borderColor:
+                      detailItem.notes.toLowerCase().startsWith("aquecimento fisioterap") ||
+                      detailItem.notes.toLowerCase().includes("proteger a articulação")
+                        ? `${colors.success}55`
+                        : colors.border,
                   },
                 ]}
               >
                 <Text
                   style={{
-                    color: detailItem.notes
-                      .toLowerCase()
-                      .startsWith("aquecimento fisioterap")
-                      ? colors.success
-                      : colors.accent,
+                    color:
+                      detailItem.notes.toLowerCase().startsWith("aquecimento fisioterap") ||
+                      detailItem.notes.toLowerCase().includes("proteger a articulação")
+                        ? colors.success
+                        : colors.accent,
                     fontSize: 11.5,
                     fontWeight: "800",
                   }}
                 >
-                  {detailItem.notes
-                    .toLowerCase()
-                    .startsWith("aquecimento fisioterap")
-                    ? "ORIENTAÇÃO FISIOTERAPÊUTICA DA IA"
-                    : "ORIENTAÇÃO DA IA"}
+                  {detailItem.notes.toLowerCase().startsWith("aquecimento fisioterap") ||
+                  detailItem.notes.toLowerCase().includes("proteger a articulação")
+                    ? "CUIDADO ARTICULAR E MOBILIDADE"
+                    : "ORIENTAÇÃO DO EXERCÍCIO"}
                 </Text>
                 <Text
                   style={{
@@ -1438,7 +1680,7 @@ export default function TodayScreen() {
               </View>
             ) : null}
 
-            {detailRec ? (
+            {detailRec && !isNonLoadedExercise(detailItem) ? (
               <View
                 style={[
                   styles.coachDetailCard,
@@ -1473,7 +1715,10 @@ export default function TodayScreen() {
               {detailItem.cadence ? (
                 <View style={[styles.techPill, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
                   <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "700" }}>
-                    {decodeCadence(detailItem.cadence)}
+                    {decodeCadence(
+                      detailItem.cadence,
+                      detailItem.exercise?.nameEn || detailItem.exercise?.namePt
+                    )}
                   </Text>
                 </View>
               ) : null}
@@ -1662,13 +1907,9 @@ export default function TodayScreen() {
         />
       ) : null}
 
-      {/* Ferramentas de Treino e Coach IA (montados sob demanda) */}
+      {/* Ferramentas de Treino (montado sob demanda) */}
       {toolsOpen ? (
         <TrainingToolsModal visible={toolsOpen} onClose={() => setToolsOpen(false)} />
-      ) : null}
-
-      {coachModalOpen ? (
-        <AiCoachModal visible={coachModalOpen} onClose={() => setCoachModalOpen(false)} />
       ) : null}
 
       {/* Modal Treino em Casa (Baseado nos equipamentos de casa configurados) */}
@@ -1807,7 +2048,7 @@ export default function TodayScreen() {
             ]}
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <Sparkles size={18} color={colors.accent} />
+              <Dumbbell size={18} color={colors.accent} />
               <View style={{ flex: 1 }}>
                 <Text style={{ color: colors.ink, fontWeight: "800", fontSize: 14 }}>
                   Treino personalizado

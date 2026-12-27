@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -16,6 +17,8 @@ import {
   Building2,
   Check,
   Download,
+  FileText,
+  HeartPulse,
   Home,
   KeyRound,
   LogOut,
@@ -34,6 +37,7 @@ import { AppUpdateModal } from "../src/components/AppUpdateModal";
 import { SectionLabel, SettingsRow } from "../src/components/MobilePrimitives";
 import { authApi, profileApi, supportApi } from "../src/lib/endpoints";
 import {
+  normalizeInjuryCodes,
   summarizeGymMissingShort,
   summarizeHomeGearShort,
 } from "../src/lib/clinicalCatalogs";
@@ -104,6 +108,8 @@ export default function SettingsScreen() {
 
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [manualUpdate, setManualUpdate] = useState<AppUpdateInfo | null>(null);
+  const [legalModalOpen, setLegalModalOpen] = useState(false);
+  const [exportingData, setExportingData] = useState(false);
 
   useEffect(() => {
     void supportApi.listMyTickets().then(setTickets).catch(() => undefined);
@@ -112,6 +118,30 @@ export default function SettingsScreen() {
 
   const missingGymCount = user?.missingGymEquipment?.length ?? 0;
   const homeGearCount = user?.homeEquipment?.length ?? 0;
+  const activeInjuriesCount = normalizeInjuryCodes(user?.injuriesLimitations).length;
+
+  const handleExportLgpdData = async () => {
+    setExportingData(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const payload = await profileApi.exportData();
+      const json = JSON.stringify(payload, null, 2);
+      await Share.share({
+        title: "Meus dados Fitraa (LGPD)",
+        message: json,
+      });
+      setNotice("Cópia dos seus dados gerada conforme a LGPD.");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível exportar seus dados agora."
+      );
+    } finally {
+      setExportingData(false);
+    }
+  };
 
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
@@ -263,9 +293,9 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
-        {/* NOVA SEÇÃO: MEUS EQUIPAMENTOS (Ficha Técnica de Academia e Casa) */}
+        {/* EQUIPAMENTOS E CUIDADOS (Base da Ficha) */}
         <SectionLabel
-          title="Meus Equipamentos (Ficha Técnica IA)"
+          title="Equipamentos e Cuidados"
           rightText="Usado nas rotinas"
         />
         <View
@@ -304,6 +334,24 @@ export default function SettingsScreen() {
             }
             badgeColor={colors.accent}
             onPress={() => router.push("/home-equipment")}
+            showDivider
+          />
+          <SettingsRow
+            icon={<HeartPulse size={19} color={colors.warning} />}
+            iconBg={`${colors.warning}1E`}
+            title="Lesões e limitações"
+            subtitle={
+              activeInjuriesCount === 0
+                ? "Marque regiões sensíveis para adaptar seus treinos"
+                : `${activeInjuriesCount} cuidado(s) articular(es) ativo(s)`
+            }
+            badgeText={
+              activeInjuriesCount === 0
+                ? "Livre"
+                : `${activeInjuriesCount} ativa(s)`
+            }
+            badgeColor={activeInjuriesCount === 0 ? colors.success : colors.warning}
+            onPress={() => router.push("/injuries")}
           />
         </View>
 
@@ -791,6 +839,28 @@ export default function SettingsScreen() {
             />
           ) : null}
           <SettingsRow
+            icon={<FileText size={18} color={colors.ink} />}
+            title="Termos, LGPD e Aviso de Saúde"
+            subtitle="Privacidade, direitos autorais e responsabilidade"
+            onPress={() => setLegalModalOpen(true)}
+            showDivider
+          />
+          <SettingsRow
+            icon={
+              exportingData ? (
+                <ActivityIndicator size="small" color={colors.accent} />
+              ) : (
+                <Download size={18} color={colors.ink} />
+              )
+            }
+            title="Exportar meus dados (LGPD)"
+            subtitle="Baixe uma cópia completa dos seus registros"
+            onPress={() => {
+              if (!exportingData) void handleExportLgpdData();
+            }}
+            showDivider
+          />
+          <SettingsRow
             icon={<LogOut size={18} color={colors.ink} />}
             title="Sair de todos os dispositivos"
             subtitle="Encerra sessões ativas em outros aparelhos"
@@ -949,6 +1019,59 @@ export default function SettingsScreen() {
               </Text>
             )}
           </Pressable>
+        </View>
+      </AppSheetModal>
+
+      <AppSheetModal
+        visible={legalModalOpen}
+        onClose={() => setLegalModalOpen(false)}
+        title="Termos, LGPD e Aviso de Saúde"
+        subtitle="Lei nº 13.709/2018 · Transparência Fitraa"
+      >
+        <View style={{ gap: 13 }}>
+          <View style={{ gap: 4 }}>
+            <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
+              1. Aviso de Saúde e Responsabilidade
+            </Text>
+            <Text style={{ color: colors.inkSecondary, fontSize: 12.5, lineHeight: 18.5 }}>
+              O Fitraa é uma ferramenta digital de organização e acompanhamento
+              educacional de treinos físicos. As sugestões de exercícios, cargas
+              e adaptações para regiões sensíveis NÃO constituem diagnóstico
+              médico, tratamento fisioterapêutico ou prescrição individualizada
+              de saúde, e não substituem avaliação presencial de médico,
+              fisioterapeuta ou profissional de educação física habilitado.
+              Interrompa imediatamente qualquer exercício se sentir dor aguda,
+              tontura ou falta de ar.
+            </Text>
+          </View>
+
+          <View style={{ gap: 4 }}>
+            <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
+              2. Privacidade e LGPD (Lei nº 13.709/2018)
+            </Text>
+            <Text style={{ color: colors.inkSecondary, fontSize: 12.5, lineHeight: 18.5 }}>
+              Seus dados corporais, limitações articulares e equipamentos são
+              usados exclusivamente para estruturar seus treinos e sua evolução
+              pessoal. Seu e-mail, dados de saúde e lesões nunca são exibidos a
+              outros usuários nem compartilhados com terceiros. Você pode
+              exportar seus dados ou excluir permanentemente sua conta a qualquer
+              momento nesta tela.
+            </Text>
+          </View>
+
+          <View style={{ gap: 4 }}>
+            <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
+              3. Propriedade Intelectual e Direitos Autorais
+            </Text>
+            <Text style={{ color: colors.inkSecondary, fontSize: 12.5, lineHeight: 18.5 }}>
+              A marca, identidade visual, emblema e código do Fitraa são
+              originais e próprios. Fotos publicadas por usuários na aba Amigos
+              pertencem aos respectivos autores, são visíveis apenas para amigos
+              confirmados e podem ser excluídas a qualquer instante pelo autor.
+              Para solicitações legais ou de privacidade, contate
+              fitraa.suporte.oficial@gmail.com.
+            </Text>
+          </View>
         </View>
       </AppSheetModal>
 

@@ -448,11 +448,12 @@ public final class InjuryGuardrailEngine {
         if (areas.contains(InjuryArea.KNEES)
                 && (subPattern.equals("SQUAT_PATTERN") || subPattern.equals("LEG_PRESS_PATTERN")
                 || subPattern.equals("LUNGE_UNILATERAL") || subPattern.equals("GLUTE_BRIDGE")
-                || subPattern.equals("HIP_HINGE") || subPattern.equals("CALF_RAISE"))) {
+                || subPattern.equals("HIP_ABDUCTION") || subPattern.equals("HIP_HINGE")
+                || subPattern.equals("LEG_CURL") || subPattern.equals("CALF_RAISE"))) {
             return tr(lang,
-                    " Fisioterapia do joelho: fortalece a cadeia protetora (glúteo/posterior/panturrilha); controle a descida sem dor acima de 3/10.",
-                    " Knee physio: strengthens protective chain (glutes/hamstrings/calves); control descent keeping discomfort ≤ 3/10.",
-                    " Fisioterapia de rodilla: fortalece cadena protectora; controla la bajada con molestia ≤ 3/10.");
+                    " Cuidado com o joelho: fortalece a musculatura protetora (glúteo, posterior e panturrilha); mantenha o movimento controlado sem dor acima de 3/10.",
+                    " Knee care: strengthens the protective chain (glutes, hamstrings, calves); stay controlled with discomfort ≤ 3/10.",
+                    " Cuidado de rodilla: fortalece la cadena protectora; mantén control con molestia ≤ 3/10.");
         }
         if (areas.contains(InjuryArea.LOWER_BACK)
                 && (subPattern.equals("HIP_HINGE") || subPattern.equals("HORIZONTAL_ROW") || subPattern.equals("SQUAT_PATTERN"))) {
@@ -483,11 +484,12 @@ public final class InjuryGuardrailEngine {
                     " Cuidado cervical: relaja el trapecio y mantén la mirada neutra.");
         }
         if (areas.contains(InjuryArea.ANKLES_FEET)
-                && (subPattern.equals("CALF_RAISE") || subPattern.equals("SQUAT_PATTERN") || subPattern.equals("LEG_PRESS_PATTERN") || subPattern.equals("GLUTE_BRIDGE"))) {
+                && (subPattern.equals("CALF_RAISE") || subPattern.equals("SQUAT_PATTERN") || subPattern.equals("LEG_PRESS_PATTERN")
+                || subPattern.equals("GLUTE_BRIDGE") || subPattern.equals("HIP_ABDUCTION"))) {
             return tr(lang,
-                    " Fisioterapia do tornozelo: movimento lento e sem impacto (3-1-2-0), fortalecendo sóleo e estabilidade do quadril.",
-                    " Ankle physio: slow zero-impact tempo (3-1-2-0), strengthening soleus and hip stability.",
-                    " Fisioterapia de tobillo: ritmo lento sin impacto (3-1-2-0), fortaleciendo sóleo y cadera.");
+                    " Cuidado com o tornozelo: movimento lento e sem impacto, fortalecendo panturrilha e estabilidade do quadril.",
+                    " Ankle care: slow zero-impact movement strengthening calves and hip stability.",
+                    " Cuidado de tobillo: ritmo lento sin impacto, fortaleciendo pantorrilla y cadera.");
         }
         return "";
     }

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Fitraa",
     "slug": "fitraa",
-    "version": "2.6.0",
+    "version": "2.7.0",
     "orientation": "portrait",
     "scheme": "fitraa",
     "userInterfaceStyle": "automatic",
@@ -23,7 +23,7 @@
     },
     "android": {
       "package": "com.fitraa.app",
-      "versionCode": 12,
+      "versionCode": 13,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#131319"

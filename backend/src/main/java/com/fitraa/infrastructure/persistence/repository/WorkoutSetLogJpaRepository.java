@@ -1,6 +1,7 @@
 package com.fitraa.infrastructure.persistence.repository;
 
 import com.fitraa.infrastructure.persistence.entity.WorkoutSetLogJpaEntity;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -19,6 +20,15 @@ public interface WorkoutSetLogJpaRepository extends JpaRepository<WorkoutSetLogJ
             ORDER BY tl.scheduledDate ASC, s.completedAt ASC, s.setNumber ASC
             """)
     List<WorkoutSetLogJpaEntity> findAllByUserIdOrdered(@Param("userId") UUID userId);
+
+    @Query("""
+            SELECT s
+            FROM WorkoutSetLogJpaEntity s
+            JOIN TrainingLogJpaEntity tl ON tl.id = s.trainingLogId
+            WHERE tl.userId IN :userIds
+            ORDER BY tl.scheduledDate ASC, s.completedAt ASC, s.setNumber ASC
+            """)
+    List<WorkoutSetLogJpaEntity> findAllByUserIdInOrdered(@Param("userIds") Collection<UUID> userIds);
 
     @Query("""
             SELECT s

@@ -2,6 +2,7 @@ package com.fitraa.infrastructure.persistence.repository;
 
 import com.fitraa.infrastructure.persistence.entity.TrainingLogJpaEntity;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,6 +14,12 @@ public interface TrainingLogJpaRepository extends JpaRepository<TrainingLogJpaEn
 
     List<TrainingLogJpaEntity> findByUserIdAndScheduledDateBetweenOrderByScheduledDateAsc(
             UUID userId,
+            LocalDate startDate,
+            LocalDate endDate
+    );
+
+    List<TrainingLogJpaEntity> findByUserIdInAndScheduledDateBetweenOrderByScheduledDateAsc(
+            Collection<UUID> userIds,
             LocalDate startDate,
             LocalDate endDate
     );

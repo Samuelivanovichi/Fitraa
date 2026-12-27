@@ -2,6 +2,7 @@ package com.fitraa.domain.repository;
 
 import com.fitraa.domain.model.TrainingLog;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,6 +22,8 @@ public interface TrainingLogRepository {
     Optional<TrainingLog> findByUserIdAndScheduledDate(UUID userId, LocalDate date);
 
     List<TrainingLog> findByUserIdAndDateRange(UUID userId, LocalDate startDate, LocalDate endDate);
+
+    List<TrainingLog> findByUserIdInAndDateRange(Collection<UUID> userIds, LocalDate startDate, LocalDate endDate);
 
     List<TrainingLog> findAllByUserIdOrderByScheduledDateAsc(UUID userId);
 

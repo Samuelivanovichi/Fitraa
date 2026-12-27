@@ -798,12 +798,20 @@ public class DailyWorkoutService {
     }
 
     private DailyWorkoutView assembleDailyWorkout(TrainingLog log) {
-        WorkoutSplit split = log.getWorkoutSplitId() != null
-                ? splitRepository.findById(log.getWorkoutSplitId()).orElse(null)
-                : null;
-        SplitDay splitDay = log.getSplitDayId() != null
-                ? splitDayRepository.findById(log.getSplitDayId()).orElse(null)
-                : null;
+        return assembleDailyWorkout(log, null, null);
+    }
+
+    private DailyWorkoutView assembleDailyWorkout(TrainingLog log, WorkoutSplit preloadedSplit, SplitDay preloadedDay) {
+        WorkoutSplit split = (preloadedSplit != null && preloadedSplit.getId().equals(log.getWorkoutSplitId()))
+                ? preloadedSplit
+                : (log.getWorkoutSplitId() != null
+                        ? splitRepository.findById(log.getWorkoutSplitId()).orElse(null)
+                        : null);
+        SplitDay splitDay = (preloadedDay != null && preloadedDay.getId().equals(log.getSplitDayId()))
+                ? preloadedDay
+                : (log.getSplitDayId() != null
+                        ? splitDayRepository.findById(log.getSplitDayId()).orElse(null)
+                        : null);
 
         TrainingSessionMode sessionMode = log.getSessionMode() != null ? log.getSessionMode() : TrainingSessionMode.STANDARD;
         List<WorkoutItemView> itemViews = resolveItemsForLog(log);
@@ -817,11 +825,12 @@ public class DailyWorkoutService {
         boolean isCustomActive = sessionMode != TrainingSessionMode.STANDARD && !itemViews.isEmpty();
         boolean restDay = !isCustomActive && (splitDay == null || splitDay.isRestDay() || log.getStatus() == TrainingLogStatus.REST);
 
-        Integer durationMinutes = computeDurationMinutes(log, setLogs);
+        User cachedUser = userRepository.findById(log.getUserId()).orElse(null);
+        Integer durationMinutes = computeDurationMinutes(log, setLogs, cachedUser);
         List<TrainingLog> allUserLogs = trainingLogRepository.findAllByUserIdOrderByScheduledDateAsc(log.getUserId());
         StreakResult streak = UserProgressService.calculateStreaks(allUserLogs, LocalDate.now());
         List<WorkoutItemLogSummaryView> itemSummaries = buildItemSummaries(itemViews, setLogs);
-        CoachBundle coachBundle = buildCoachBundle(log.getUserId(), allUserLogs, itemViews);
+        CoachBundle coachBundle = buildCoachBundle(log.getUserId(), cachedUser, allUserLogs, itemViews);
 
         Optional<BrazilianHoliday> holidayOpt = BrazilianHolidayCalendar.findHoliday(log.getScheduledDate());
         boolean isHoliday = holidayOpt.isPresent() || (log.getHolidayName() != null && !log.getHolidayName().isBlank());
@@ -925,13 +934,14 @@ public class DailyWorkoutService {
 
     private CoachBundle buildCoachBundle(
             UUID userId,
+            User preloadedUser,
             List<TrainingLog> allUserLogs,
             List<WorkoutItemView> itemViews
     ) {
         if (itemViews.isEmpty()) {
             return new CoachBundle(null, List.of());
         }
-        User user = userRepository.findById(userId).orElse(null);
+        User user = preloadedUser != null ? preloadedUser : userRepository.findById(userId).orElse(null);
         AppLanguage lang = user != null ? user.getAppLanguage() : AppLanguage.PT_BR;
         LocalDate today = LocalDate.now();
 
@@ -988,7 +998,7 @@ public class DailyWorkoutService {
     ) {
     }
 
-    private Integer computeDurationMinutes(TrainingLog log, List<WorkoutSetLogView> setLogs) {
+    private Integer computeDurationMinutes(TrainingLog log, List<WorkoutSetLogView> setLogs, User preloadedUser) {
         Integer fromLog = UserProgressService.resolveDurationMinutes(log);
         if (fromLog != null) {
             return fromLog;
@@ -1004,7 +1014,7 @@ public class DailyWorkoutService {
                 return Math.max(1, (int) Math.round(totalSeconds / 60.0));
             }
         }
-        User user = userRepository.findById(log.getUserId()).orElse(null);
+        User user = preloadedUser != null ? preloadedUser : userRepository.findById(log.getUserId()).orElse(null);
         return (user != null && user.getSessionDurationMinutes() != null)
                 ? user.getSessionDurationMinutes()
                 : null;

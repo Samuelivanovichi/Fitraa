@@ -1,6 +1,7 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  InteractionManager,
   PanResponder,
   Pressable,
   RefreshControl,
@@ -49,6 +50,11 @@ import {
   isCacheFresh,
   setCached,
 } from "../../src/lib/sqliteCache";
+import {
+  markLocalWindowDirty,
+  subscribeLocalSync,
+  syncFourMonthBundle,
+} from "../../src/lib/localWorkoutStore";
 import { fitraaNative } from "../../src/lib/nativeBridge";
 import type {
   AnnualCalendarView,
@@ -120,7 +126,7 @@ export default function CalendarScreen() {
       if (syncSp) setSplits(syncSp);
       if (syncCal || syncSp) {
         setLoading(false);
-        if (!force && isCacheFresh(calKey, 60000) && isCacheFresh(spKey, 60000)) {
+        if (!force && isCacheFresh(calKey, 180_000) && isCacheFresh(spKey, 180_000)) {
           setRefreshing(false);
           return;
         }
@@ -131,12 +137,17 @@ export default function CalendarScreen() {
         ]);
         if (cCal) setCalendar(cCal);
         if (cSp) setSplits(cSp);
-        if (cCal || cSp) setLoading(false);
-        else if (!silent) setLoading(true);
+        if (cCal || cSp) {
+          setLoading(false);
+          if (!force && isCacheFresh(calKey, 180_000) && isCacheFresh(spKey, 180_000)) {
+            setRefreshing(false);
+            return;
+          }
+        } else if (!silent) setLoading(true);
       }
 
       try {
-        const needIntel = force || !isCacheFresh("athlete_intel", 180000);
+        const needIntel = force || !isCacheFresh("athlete_intel", 600_000);
         const [freshCal, freshSplits, freshIntel] = await Promise.all([
           calendarApi.getYear(year),
           splitsApi.list(),
@@ -170,9 +181,23 @@ export default function CalendarScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadData(true);
+      const task = InteractionManager.runAfterInteractions(() => {
+        void loadData(true);
+      });
+      return () => task.cancel();
     }, [loadData])
   );
+
+  // Atualiza imediatamente quando o sync em lote de ±2 meses termina em segundo plano
+  useEffect(() => {
+    return subscribeLocalSync(() => {
+      const cCal = getCachedSync<AnnualCalendarView>(`calendar_${year}`);
+      const cSp = getCachedSync<WorkoutSplitSummaryView[]>("splits_list");
+      if (cCal) setCalendar(cCal);
+      if (cSp) setSplits(cSp);
+      if (cCal || cSp) setLoading(false);
+    });
+  }, [year]);
 
   const currentMonthView = useMemo(
     () => calendar?.months.find((m) => m.month === month) ?? null,
@@ -193,15 +218,15 @@ export default function CalendarScreen() {
         daysPerWeek: newSplitDays,
         activate: true,
       });
-      // Gera calendário em paralelo/silencioso para não travar a abertura do editor
-      void calendarApi.generate(year, created.id).catch(() => undefined);
       setSheetView("NONE");
       setNewSplitName("");
+      markLocalWindowDirty();
       await Promise.all([
         invalidateCachePrefix("workout_day_"),
         invalidateCachePrefix("calendar_"),
         invalidateCachePrefix("splits_"),
       ]);
+      void syncFourMonthBundle(true);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
       router.push({
         pathname: "/routine-editor",
@@ -228,6 +253,7 @@ export default function CalendarScreen() {
         activate: true,
         calendarYear: year,
       });
+      markLocalWindowDirty();
       await Promise.all([
         invalidateCachePrefix("workout_day_"),
         invalidateCachePrefix("calendar_"),
@@ -235,6 +261,7 @@ export default function CalendarScreen() {
       ]);
       setSheetView("NONE");
       setImportCode("");
+      void syncFourMonthBundle(true);
       await loadData(true, true);
       if (hapticsEnabled) fitraaNative.vibrate("workout_done");
       setStatusMsg("Rotina importada e ativada.");
@@ -262,10 +289,12 @@ export default function CalendarScreen() {
     try {
       // Backend já ativa a rotina e sincroniza o calendário anual em uma única chamada
       await splitsApi.activate(splitId);
+      markLocalWindowDirty();
       await Promise.all([
         invalidateCachePrefix("workout_day_"),
         invalidateCachePrefix("calendar_"),
       ]);
+      void syncFourMonthBundle(true);
       void loadData(true, true);
     } catch (err) {
       setSplits(prevSplits);
@@ -300,11 +329,13 @@ export default function CalendarScreen() {
     try {
       // Backend já exclui, ativa a próxima rotina e atualiza o calendário em 1 único roundtrip
       await splitsApi.delete(target.id);
+      markLocalWindowDirty();
       await Promise.all([
         invalidateCachePrefix("workout_day_"),
         invalidateCachePrefix("calendar_"),
         invalidateCachePrefix("splits_details_"),
       ]);
+      void syncFourMonthBundle(true);
       void loadData(true, true);
     } catch (err) {
       setSplits(prevSplits);

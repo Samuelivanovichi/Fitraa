@@ -18,6 +18,7 @@ import java.sql.Types;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -205,6 +206,17 @@ public class TrainingLogRepositoryAdapter implements TrainingLogRepository {
     @Override
     public List<TrainingLog> findByUserIdAndDateRange(UUID userId, LocalDate startDate, LocalDate endDate) {
         return jpaRepository.findByUserIdAndScheduledDateBetweenOrderByScheduledDateAsc(userId, startDate, endDate)
+                .stream()
+                .map(this::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<TrainingLog> findByUserIdInAndDateRange(Collection<UUID> userIds, LocalDate startDate, LocalDate endDate) {
+        if (userIds == null || userIds.isEmpty()) {
+            return List.of();
+        }
+        return jpaRepository.findByUserIdInAndScheduledDateBetweenOrderByScheduledDateAsc(userIds, startDate, endDate)
                 .stream()
                 .map(this::toDomain)
                 .toList();

@@ -24,6 +24,11 @@ import { useTheme } from "../src/contexts/ThemeContext";
 import { ExerciseGif } from "../src/components/ExerciseGif";
 import { exercisesApi, splitsApi } from "../src/lib/endpoints";
 import {
+  getLocalSplitDetail,
+  markLocalWindowDirty,
+  syncFourMonthBundle,
+} from "../src/lib/localWorkoutStore";
+import {
   searchLocalCatalog,
   syncLocalCatalogIfNeeded,
 } from "../src/lib/localCatalog";
@@ -133,6 +138,7 @@ export default function RoutineEditorScreen() {
     setError(null);
     const cacheKey = `split_detail_${splitId}`;
     const syncHit = getCachedSync<WorkoutSplitDetailView>(cacheKey);
+    let hadLocal = Boolean(syncHit);
     if (syncHit) {
       setSplit(syncHit);
       const firstT = syncHit.days.find((d) => !d.restDay) ?? syncHit.days[0];
@@ -141,8 +147,11 @@ export default function RoutineEditorScreen() {
       syncDraftForDay(syncHit, initDow);
       setLoading(false);
     } else {
-      const diskHit = await getCached<WorkoutSplitDetailView>(cacheKey);
+      const diskHit =
+        (await getLocalSplitDetail(splitId)) ??
+        (await getCached<WorkoutSplitDetailView>(cacheKey));
       if (diskHit) {
+        hadLocal = true;
         setSplit(diskHit);
         const firstT = diskHit.days.find((d) => !d.restDay) ?? diskHit.days[0];
         const initDow = firstT?.dayOfWeek ?? 1;
@@ -155,14 +164,14 @@ export default function RoutineEditorScreen() {
       const detail = await splitsApi.getById(splitId);
       setSplit(detail);
       await setCached(cacheKey, detail);
-      if (!syncHit) {
+      if (!hadLocal) {
         const firstTraining = detail.days.find((d) => !d.restDay) ?? detail.days[0];
         const initialDow = firstTraining?.dayOfWeek ?? 1;
         setSelectedDow(initialDow);
         syncDraftForDay(detail, initialDow);
       }
     } catch (err) {
-      if (!syncHit) {
+      if (!hadLocal) {
         setError(err instanceof Error ? err.message : "Erro ao carregar rotina.");
       }
     } finally {
@@ -263,11 +272,13 @@ export default function RoutineEditorScreen() {
   };
 
   const invalidateWorkoutCaches = async () => {
+    markLocalWindowDirty();
     await Promise.all([
       invalidateCachePrefix("workout_day_"),
       invalidateCachePrefix("calendar_"),
       invalidateCachePrefix("splits_"),
     ]);
+    void syncFourMonthBundle(true);
   };
 
   const handleSaveDayMeta = async (overrideRest?: boolean) => {

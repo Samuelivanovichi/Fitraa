@@ -5,6 +5,7 @@ import com.fitraa.domain.model.WorkoutSetLog;
 import com.fitraa.domain.repository.WorkoutSetLogRepository;
 import com.fitraa.infrastructure.persistence.entity.WorkoutSetLogJpaEntity;
 import com.fitraa.infrastructure.persistence.repository.WorkoutSetLogJpaRepository;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -40,6 +41,17 @@ public class WorkoutSetLogRepositoryAdapter implements WorkoutSetLogRepository {
     @Override
     public List<WorkoutSetLog> findAllByUserIdOrdered(UUID userId) {
         return jpaRepository.findAllByUserIdOrdered(userId)
+                .stream()
+                .map(this::toDomain)
+                .toList();
+    }
+
+    @Override
+    public List<WorkoutSetLog> findAllByUserIdInOrdered(Collection<UUID> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return List.of();
+        }
+        return jpaRepository.findAllByUserIdInOrdered(userIds)
                 .stream()
                 .map(this::toDomain)
                 .toList();

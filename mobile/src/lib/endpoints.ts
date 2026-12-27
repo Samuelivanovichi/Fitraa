@@ -32,6 +32,7 @@ import type {
   LocalAiPlanPreviewView,
   LocalAiPreviewRequest,
   LoginRequest,
+  MobileBootstrapSyncView,
   ProgressOverviewResponse,
   QuestionnaireMode,
   QuestionnaireQuestion,
@@ -651,6 +652,25 @@ export const socialApi = {
   deletePost(postId: string): Promise<void> {
     return apiRequest<void>(`/api/v1/social/posts/${postId}`, {
       method: "DELETE",
+    });
+  },
+};
+
+export const syncApi = {
+  bootstrap(params?: {
+    year?: number;
+    pastDays?: number;
+    futureDays?: number;
+    zone?: string;
+  }): Promise<MobileBootstrapSyncView> {
+    return apiRequest<MobileBootstrapSyncView>("/api/v1/sync/bootstrap", {
+      query: {
+        year: params?.year,
+        pastDays: params?.pastDays ?? 62,
+        futureDays: params?.futureDays ?? 62,
+        zone: params?.zone ?? "America/Sao_Paulo",
+      },
+      timeoutMs: 45000,
     });
   },
 };

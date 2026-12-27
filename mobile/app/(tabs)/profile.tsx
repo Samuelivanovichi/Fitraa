@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  InteractionManager,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -179,7 +180,7 @@ export default function ProfileScreen() {
       if (syncSocial?.myFriendCode) {
         setFriendCode(syncSocial.myFriendCode);
       }
-      if (syncProg && !force && isCacheFresh(progKey, 60000)) {
+      if (syncProg && !force && isCacheFresh(progKey, 180_000)) {
         setRefreshing(false);
         return;
       }
@@ -198,10 +199,14 @@ export default function ProfileScreen() {
         if (cachedSocial?.myFriendCode) {
           setFriendCode(cachedSocial.myFriendCode);
         }
+        if (cachedProg && !force && isCacheFresh(progKey, 180_000)) {
+          setRefreshing(false);
+          return;
+        }
       }
 
       try {
-        const needCoach = force || !isCacheFresh("progress_coach", 180000);
+        const needCoach = force || !isCacheFresh("progress_coach", 300_000);
         const needSocial = force || !friendCode;
         const [freshProg, freshCoach, freshSocial] = await Promise.all([
           progressApi.getOverview({ year: selYear, month: selMonth }),
@@ -233,7 +238,10 @@ export default function ProfileScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadData(true);
+      const task = InteractionManager.runAfterInteractions(() => {
+        void loadData(true);
+      });
+      return () => task.cancel();
     }, [loadData])
   );
 

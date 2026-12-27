@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
   Dimensions,
@@ -36,6 +36,7 @@ export function AppSheetModal({
   centered = false,
 }: AppSheetModalProps) {
   const { colors, hapticsEnabled } = useTheme();
+  const [mounted, setMounted] = useState(visible);
   const translateY = useRef(new Animated.Value(centered ? 0 : SCREEN_HEIGHT)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
@@ -45,40 +46,43 @@ export function AppSheetModal({
 
   useEffect(() => {
     if (visible) {
+      setMounted(true);
       if (centered) {
         translateY.setValue(18);
         backdropOpacity.setValue(0);
         Animated.parallel([
           Animated.timing(backdropOpacity, {
             toValue: 1,
-            duration: 170,
+            duration: 150,
             useNativeDriver: true,
           }),
           Animated.spring(translateY, {
             toValue: 0,
-            speed: 22,
+            speed: 24,
             bounciness: 3,
             useNativeDriver: true,
           }),
         ]).start();
       } else {
-        translateY.setValue(340);
+        translateY.setValue(320);
         backdropOpacity.setValue(0);
         Animated.parallel([
           Animated.timing(backdropOpacity, {
             toValue: 1,
-            duration: 180,
+            duration: 160,
             useNativeDriver: true,
           }),
           Animated.spring(translateY, {
             toValue: 0,
             damping: 26,
-            stiffness: 280,
-            mass: 0.85,
+            stiffness: 290,
+            mass: 0.8,
             useNativeDriver: true,
           }),
         ]).start();
       }
+    } else {
+      setMounted(false);
     }
   }, [visible, centered, translateY, backdropOpacity]);
 
@@ -166,6 +170,10 @@ export function AppSheetModal({
       }),
     [centered, translateY, backdropOpacity]
   );
+
+  if (!mounted && !visible) {
+    return null;
+  }
 
   return (
     <Modal

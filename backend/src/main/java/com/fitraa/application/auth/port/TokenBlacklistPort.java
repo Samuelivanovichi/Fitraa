@@ -17,4 +17,8 @@ public interface TokenBlacklistPort {
     void markUserTokensRevokedBefore(UUID userId, Instant revokedAt, Duration ttl);
 
     boolean isIssuedBeforeUserRevocation(UUID userId, Instant tokenIssuedAt);
+
+    default boolean isAccessTokenRevoked(String jti, UUID userId, Instant tokenIssuedAt) {
+        return isAccessTokenBlacklisted(jti) || isIssuedBeforeUserRevocation(userId, tokenIssuedAt);
+    }
 }

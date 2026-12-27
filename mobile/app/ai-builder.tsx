@@ -34,6 +34,10 @@ import {
   formatWeekdayShort,
 } from "../src/lib/format";
 import { invalidateCachePrefix } from "../src/lib/sqliteCache";
+import {
+  markLocalWindowDirty,
+  syncFourMonthBundle,
+} from "../src/lib/localWorkoutStore";
 import { fitraaNative } from "../src/lib/nativeBridge";
 import type {
   LocalAiPlanPreviewView,
@@ -208,12 +212,14 @@ export default function PersonalizedRoutineScreen() {
         syncProfile,
       });
 
+      markLocalWindowDirty();
       await Promise.all([
         invalidateCachePrefix("workout_day_"),
         invalidateCachePrefix("calendar_"),
         invalidateCachePrefix("splits_"),
         refreshProfile(),
       ]);
+      void syncFourMonthBundle(true);
       if (hapticsEnabled) fitraaNative.vibrate("workout_done");
       router.replace("/(tabs)/today");
     } catch (err) {

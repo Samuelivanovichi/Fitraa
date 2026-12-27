@@ -1327,3 +1327,42 @@ export interface SocialOverviewView {
   leaderboard: LeaderboardEntryView[];
   exerciseDuels: ExerciseDuelView[];
 }
+
+export interface CompactDailyLogSync {
+  logId: string | null;
+  date: string;
+  dayOfWeek: number;
+  status: TrainingLogStatus;
+  workoutSplitId: string | null;
+  splitName: string | null;
+  splitDayId: string | null;
+  splitDayName: string;
+  restDay: boolean;
+  startedAt: string | null;
+  completedAt: string | null;
+  durationSeconds: number | null;
+  durationMinutes: number | null;
+  notes: string | null;
+  sessionMode: TrainingSessionMode;
+  holiday: boolean;
+  holidayName: string | null;
+  rescheduled: boolean;
+  rescheduledNote: string | null;
+  customItems: WorkoutItemView[];
+  completedSets: WorkoutSetLogView[];
+}
+
+export interface MobileBootstrapSyncView {
+  syncedAt: string;
+  today: string;
+  windowStart: string;
+  windowEnd: string;
+  currentStreakDays: number;
+  streakAtRisk: boolean;
+  splits: WorkoutSplitSummaryView[];
+  splitDetails: WorkoutSplitDetailView[];
+  calendar: AnnualCalendarView;
+  dailyLogs: CompactDailyLogSync[];
+  coachSummary: SystemicCoachOverview | null;
+  coachRecommendations: ExerciseCoachRecommendation[];
+}

@@ -4,6 +4,7 @@ import com.fitraa.application.auth.port.TokenBlacklistPort;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -14,7 +15,20 @@ public class RedisTokenBlacklistAdapter implements TokenBlacklistPort {
     private static final String REFRESH_BLACKLIST_PREFIX = "fitraa:auth:blacklist:rt:";
     private static final String USER_REVOKED_BEFORE_PREFIX = "fitraa:auth:revoked-before:";
 
+    // Cache curto em memória (30s) evita 2 roundtrips ao Upstash Redis em cada requisição HTTP.
+    // Qualquer logout / logout-all / alteração de senha invalida imediatamente este cache local.
+    private static final long LOCAL_CACHE_TTL_MS = 30_000L;
+    private static final int MAX_LOCAL_ENTRIES = 4_000;
+
     private final StringRedisTemplate redisTemplate;
+    private final ConcurrentHashMap<String, CachedBool> jtiBlacklistCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, CachedLong> userRevokedCache = new ConcurrentHashMap<>();
+
+    private record CachedBool(boolean value, long expiresAtMs) {
+    }
+
+    private record CachedLong(long revokedBeforeMs, long expiresAtMs) {
+    }
 
     public RedisTokenBlacklistAdapter(StringRedisTemplate redisTemplate) {
         this.redisTemplate = redisTemplate;
@@ -25,6 +39,7 @@ public class RedisTokenBlacklistAdapter implements TokenBlacklistPort {
         if (jti == null || jti.isBlank() || expiresAt == null) {
             return;
         }
+        jtiBlacklistCache.put(jti, new CachedBool(true, expiresAt.toEpochMilli()));
         Duration ttl = Duration.between(Instant.now(), expiresAt);
         if (!ttl.isNegative() && !ttl.isZero()) {
             redisTemplate.opsForValue().set(ACCESS_BLACKLIST_PREFIX + jti, "1", ttl);
@@ -36,7 +51,17 @@ public class RedisTokenBlacklistAdapter implements TokenBlacklistPort {
         if (jti == null || jti.isBlank()) {
             return true;
         }
-        return Boolean.TRUE.equals(redisTemplate.hasKey(ACCESS_BLACKLIST_PREFIX + jti));
+        long now = System.currentTimeMillis();
+        CachedBool cached = jtiBlacklistCache.get(jti);
+        if (cached != null && now < cached.expiresAtMs()) {
+            return cached.value();
+        }
+        boolean blacklisted = Boolean.TRUE.equals(redisTemplate.hasKey(ACCESS_BLACKLIST_PREFIX + jti));
+        if (jtiBlacklistCache.size() >= MAX_LOCAL_ENTRIES) {
+            jtiBlacklistCache.clear();
+        }
+        jtiBlacklistCache.put(jti, new CachedBool(blacklisted, now + LOCAL_CACHE_TTL_MS));
+        return blacklisted;
     }
 
     @Override
@@ -63,9 +88,11 @@ public class RedisTokenBlacklistAdapter implements TokenBlacklistPort {
         if (userId == null || revokedAt == null || ttl == null || ttl.isNegative() || ttl.isZero()) {
             return;
         }
+        long revokedMs = revokedAt.toEpochMilli();
+        userRevokedCache.put(userId, new CachedLong(revokedMs, System.currentTimeMillis() + ttl.toMillis()));
         redisTemplate.opsForValue().set(
                 USER_REVOKED_BEFORE_PREFIX + userId,
-                String.valueOf(revokedAt.toEpochMilli()),
+                String.valueOf(revokedMs),
                 ttl
         );
     }
@@ -75,15 +102,25 @@ public class RedisTokenBlacklistAdapter implements TokenBlacklistPort {
         if (userId == null || tokenIssuedAt == null) {
             return true;
         }
+        long now = System.currentTimeMillis();
+        CachedLong cached = userRevokedCache.get(userId);
+        if (cached != null && now < cached.expiresAtMs()) {
+            return cached.revokedBeforeMs() > 0 && tokenIssuedAt.toEpochMilli() < cached.revokedBeforeMs();
+        }
+
         String raw = redisTemplate.opsForValue().get(USER_REVOKED_BEFORE_PREFIX + userId);
-        if (raw == null || raw.isBlank()) {
-            return false;
+        long revokedBeforeMs = 0L;
+        if (raw != null && !raw.isBlank()) {
+            try {
+                revokedBeforeMs = Long.parseLong(raw);
+            } catch (NumberFormatException ignored) {
+                revokedBeforeMs = 0L;
+            }
         }
-        try {
-            long revokedBeforeMs = Long.parseLong(raw);
-            return tokenIssuedAt.toEpochMilli() < revokedBeforeMs;
-        } catch (NumberFormatException ex) {
-            return false;
+        if (userRevokedCache.size() >= MAX_LOCAL_ENTRIES) {
+            userRevokedCache.clear();
         }
+        userRevokedCache.put(userId, new CachedLong(revokedBeforeMs, now + LOCAL_CACHE_TTL_MS));
+        return revokedBeforeMs > 0 && tokenIssuedAt.toEpochMilli() < revokedBeforeMs;
     }
 }

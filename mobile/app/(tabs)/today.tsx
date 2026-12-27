@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  InteractionManager,
   PanResponder,
   Pressable,
   RefreshControl,
@@ -65,6 +66,15 @@ import {
   isCacheFresh,
   setCached,
 } from "../../src/lib/sqliteCache";
+import {
+  getAllLocalSplitDetails,
+  getLocalDailyWorkout,
+  getLocalDailyWorkoutSync,
+  isDateInSyncedWindow,
+  saveLocalDailyWorkout,
+  subscribeLocalSync,
+  syncFourMonthBundle,
+} from "../../src/lib/localWorkoutStore";
 import { fitraaNative } from "../../src/lib/nativeBridge";
 import type {
   DailyWorkoutView,
@@ -92,10 +102,15 @@ export default function TodayScreen() {
   const isToday = selectedDate === todayIso;
   const cacheKey = `workout_day_${selectedDate}`;
 
-  const [workout, setWorkout] = useState<DailyWorkoutView | null>(() =>
-    getCachedSync<DailyWorkoutView>(cacheKey)
+  const [workout, setWorkout] = useState<DailyWorkoutView | null>(
+    () =>
+      getLocalDailyWorkoutSync(selectedDate) ??
+      getCachedSync<DailyWorkoutView>(cacheKey)
   );
-  const [loading, setLoading] = useState(() => !getCachedSync(cacheKey));
+  const [loading, setLoading] = useState(
+    () =>
+      !getLocalDailyWorkoutSync(selectedDate) && !getCachedSync(cacheKey)
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -201,20 +216,25 @@ export default function TodayScreen() {
       const seq = ++reqSeq.current;
       if (!opts?.silent) setError(null);
 
-      // 1. Instant 0ms synchronous RAM hit
-      const syncHit = getCachedSync<DailyWorkoutView>(cacheKey);
-      if (syncHit) {
-        setWorkout(syncHit);
+      // 1. Instant 0ms RAM hit (da janela de ±2 meses ou kv_cache)
+      const ramHit =
+        getLocalDailyWorkoutSync(selectedDate) ??
+        getCachedSync<DailyWorkoutView>(cacheKey);
+      let hasLocal = Boolean(ramHit);
+      let resolvedLocal: DailyWorkoutView | null = ramHit;
+
+      if (ramHit) {
+        setWorkout(ramHit);
         setLoading(false);
-        if (!opts?.force && isCacheFresh(cacheKey, 45000)) {
-          setRefreshing(false);
-          return;
-        }
       } else {
-        // 2. Fast local SQLite hit
-        const diskHit = await getCached<DailyWorkoutView>(cacheKey);
+        // 2. Leitura direta do SQLite em disco (~2–4ms, zero rede)
+        const diskHit =
+          (await getLocalDailyWorkout(selectedDate)) ??
+          (await getCached<DailyWorkoutView>(cacheKey));
         if (seq !== reqSeq.current) return;
         if (diskHit) {
+          hasLocal = true;
+          resolvedLocal = diskHit;
           setWorkout(diskHit);
           setLoading(false);
         } else if (!opts?.silent) {
@@ -223,7 +243,28 @@ export default function TodayScreen() {
         }
       }
 
-      // 3. Background network refresh
+      // 3. Se a data está dentro da janela local de ±2 meses (~125 dias):
+      //    - Dias passados/futuros da janela respondem 100% local sem tocar na rede!
+      //    - Hoje só vai à rede se pull-to-refresh, sem logId ou cache > 2 min.
+      if (!opts?.force && hasLocal) {
+        const inLocalWindow = await isDateInSyncedWindow(selectedDate);
+        if (seq !== reqSeq.current) return;
+        if (inLocalWindow) {
+          if (!isToday) {
+            setRefreshing(false);
+            return;
+          }
+          if (resolvedLocal?.logId && isCacheFresh(cacheKey, 120_000)) {
+            setRefreshing(false);
+            return;
+          }
+        } else if (isCacheFresh(cacheKey, 120_000)) {
+          setRefreshing(false);
+          return;
+        }
+      }
+
+      // 4. Atualização de rede (para hoje vencido, pull-to-refresh ou datas fora dos ±2 meses)
       try {
         const fresh =
           selectedDate === todayIso
@@ -231,11 +272,16 @@ export default function TodayScreen() {
             : await workoutsApi.getByDate(selectedDate);
         if (seq !== reqSeq.current) return;
         setWorkout(fresh);
-        await setCached(cacheKey, fresh);
-        prefetchAdjacentDays(selectedDate);
+        await Promise.all([
+          setCached(cacheKey, fresh),
+          saveLocalDailyWorkout(fresh),
+        ]);
+        if (selectedDate === todayIso) {
+          void syncFourMonthBundle(false);
+        }
       } catch (err) {
         if (seq !== reqSeq.current) return;
-        if (!syncHit && !workout) {
+        if (!hasLocal) {
           setError(
             err instanceof Error ? err.message : "Erro ao carregar treino."
           );
@@ -247,7 +293,7 @@ export default function TodayScreen() {
         }
       }
     },
-    [cacheKey, selectedDate, todayIso, prefetchAdjacentDays]
+    [cacheKey, selectedDate, todayIso, isToday]
   );
 
   const switchDate = useCallback(
@@ -257,7 +303,9 @@ export default function TodayScreen() {
       setTimerItem(null);
       setError(null);
       setSelectedDate(nextIso);
-      const instant = getCachedSync<DailyWorkoutView>(`workout_day_${nextIso}`);
+      const instant =
+        getLocalDailyWorkoutSync(nextIso) ??
+        getCachedSync<DailyWorkoutView>(`workout_day_${nextIso}`);
       if (instant) {
         setWorkout(instant);
         setLoading(false);
@@ -289,9 +337,24 @@ export default function TodayScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadDay({ silent: true });
+      const task = InteractionManager.runAfterInteractions(() => {
+        void loadDay({ silent: true });
+      });
+      return () => task.cancel();
     }, [loadDay])
   );
+
+  // Quando o sync em lote de ±2 meses termina em segundo plano, atualiza a tela imediatamente
+  useEffect(() => {
+    return subscribeLocalSync(() => {
+      void getLocalDailyWorkout(selectedDate).then((freshLocal) => {
+        if (freshLocal) {
+          setWorkout(freshLocal);
+          setLoading(false);
+        }
+      });
+    });
+  }, [selectedDate]);
 
   const setsForItem = useCallback(
     (item: WorkoutItemView) =>
@@ -324,6 +387,7 @@ export default function TodayScreen() {
           completedSets: [...prev.completedSets, setLog],
         };
         void setCached(cacheKey, next);
+        void saveLocalDailyWorkout(next);
         return next;
       });
     },
@@ -339,6 +403,7 @@ export default function TodayScreen() {
           completedSets: prev.completedSets.filter((s) => s.id !== setLogId),
         };
         void setCached(cacheKey, next);
+        void saveLocalDailyWorkout(next);
         return next;
       });
     },
@@ -418,7 +483,10 @@ export default function TodayScreen() {
     try {
       const updated = await workoutsApi.activateHomeMode(workout.logId);
       setWorkout(updated);
-      await setCached(cacheKey, updated);
+      await Promise.all([
+        setCached(cacheKey, updated),
+        saveLocalDailyWorkout(updated),
+      ]);
       setHomeModalOpen(false);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
     } catch (err) {
@@ -437,7 +505,10 @@ export default function TodayScreen() {
     try {
       const updated = await workoutsApi.revertHomeMode(workout.logId);
       setWorkout(updated);
-      await setCached(cacheKey, updated);
+      await Promise.all([
+        setCached(cacheKey, updated),
+        saveLocalDailyWorkout(updated),
+      ]);
       await invalidateCachePrefix("calendar_");
       if (hapticsEnabled) fitraaNative.vibrate("tap");
     } catch (err) {
@@ -457,14 +528,22 @@ export default function TodayScreen() {
     setApplyingAction(null);
     setSwapModalOpen(true);
 
+    // Lê direto das rotinas baixadas no SQLite (~2ms)
+    const localDetails = await getAllLocalSplitDetails();
+    const validLocal = localDetails.filter((d) =>
+      d.days.some((day) => !day.restDay && day.items.length > 0)
+    );
     const cachedDisk =
-      allSplits.length > 0
-        ? allSplits
-        : await getCached<WorkoutSplitDetailView[]>(SPLITS_DETAILS_CACHE_KEY);
+      validLocal.length > 0
+        ? validLocal
+        : allSplits.length > 0
+          ? allSplits
+          : await getCached<WorkoutSplitDetailView[]>(SPLITS_DETAILS_CACHE_KEY);
+
     if (cachedDisk && cachedDisk.length > 0) {
       setAllSplits(cachedDisk);
       setLoadingSplits(false);
-      if (isCacheFresh(SPLITS_DETAILS_CACHE_KEY, 600000)) {
+      if (validLocal.length > 0 || isCacheFresh(SPLITS_DETAILS_CACHE_KEY, 600000)) {
         return;
       }
     } else {
@@ -487,7 +566,10 @@ export default function TodayScreen() {
     try {
       const updated = await workoutsApi.applyExistingDay(selectedDate, splitDayId);
       setWorkout(updated);
-      await setCached(cacheKey, updated);
+      await Promise.all([
+        setCached(cacheKey, updated),
+        saveLocalDailyWorkout(updated),
+      ]);
       await invalidateCachePrefix("calendar_");
       setSwapModalOpen(false);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
@@ -507,7 +589,10 @@ export default function TodayScreen() {
     try {
       const updated = await workoutsApi.createCustomDaily(selectedDate, customHomeOnly);
       setWorkout(updated);
-      await setCached(cacheKey, updated);
+      await Promise.all([
+        setCached(cacheKey, updated),
+        saveLocalDailyWorkout(updated),
+      ]);
       await invalidateCachePrefix("calendar_");
       setSwapModalOpen(false);
       if (hapticsEnabled) fitraaNative.vibrate("workout_done");
@@ -529,10 +614,14 @@ export default function TodayScreen() {
         durationSeconds: Math.max(600, (workout.completedSets.length || 4) * 150),
       });
       setWorkout(updated);
-      await setCached(cacheKey, updated);
+      await Promise.all([
+        setCached(cacheKey, updated),
+        saveLocalDailyWorkout(updated),
+      ]);
       await invalidateCachePrefix("calendar_");
       await invalidateCachePrefix("progress_");
       await invalidateCachePrefix("social_");
+      void syncFourMonthBundle(true);
       if (hapticsEnabled) fitraaNative.vibrate("workout_done");
       fitraaNative.playCue("workout_done", soundEnabled);
       setCelebrationOpen(true);
@@ -550,7 +639,10 @@ export default function TodayScreen() {
     try {
       const updated = await workoutsApi.skip(workout.logId);
       setWorkout(updated);
-      await setCached(cacheKey, updated);
+      await Promise.all([
+        setCached(cacheKey, updated),
+        saveLocalDailyWorkout(updated),
+      ]);
       await invalidateCachePrefix("calendar_");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao pular treino.");
@@ -1422,21 +1514,25 @@ export default function TodayScreen() {
         ) : null}
       </AppSheetModal>
 
-      {/* Cronômetro Adaptativo Guiado */}
-      <AdaptiveTimerModal
-        visible={Boolean(timerItem)}
-        logId={workout?.logId ?? null}
-        item={timerItem}
-        loggedSets={timerItem ? setsForItem(timerItem) : []}
-        weightUnit={weightUnit}
-        splitDayName={workout?.splitDayName}
-        onClose={() => setTimerItem(null)}
-        onSetRecorded={handleSetRecorded}
-        onSetDeleted={handleSetDeleted}
-      />
+      {/* Cronômetro Adaptativo Guiado (montado sob demanda para zero custo em repouso) */}
+      {timerItem ? (
+        <AdaptiveTimerModal
+          visible={Boolean(timerItem)}
+          logId={workout?.logId ?? null}
+          item={timerItem}
+          loggedSets={setsForItem(timerItem)}
+          weightUnit={weightUnit}
+          splitDayName={workout?.splitDayName}
+          onClose={() => setTimerItem(null)}
+          onSetRecorded={handleSetRecorded}
+          onSetDeleted={handleSetDeleted}
+        />
+      ) : null}
 
-      {/* Ferramentas de Treino */}
-      <TrainingToolsModal visible={toolsOpen} onClose={() => setToolsOpen(false)} />
+      {/* Ferramentas de Treino (montado sob demanda) */}
+      {toolsOpen ? (
+        <TrainingToolsModal visible={toolsOpen} onClose={() => setToolsOpen(false)} />
+      ) : null}
 
       {/* Modal Treino em Casa (Peso corporal) */}
       <AppSheetModal
@@ -1699,7 +1795,7 @@ export default function TodayScreen() {
         onCancel={() => setSkipConfirmOpen(false)}
       />
 
-      {workout ? (
+      {workout && shareOpen ? (
         <WorkoutShareCardModal
           visible={shareOpen}
           onClose={() => setShareOpen(false)}

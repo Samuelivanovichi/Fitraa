@@ -3,6 +3,7 @@ import * as SecureStore from "expo-secure-store";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { AuthResponse, ProblemDetail, UserProfile } from "./types";
 import { clearAllCache, setCacheOwner } from "./sqliteCache";
+import { clearLocalWorkoutMemory } from "./localWorkoutStore";
 
 const extra = (Constants.expoConfig?.extra ?? {}) as {
   apiUrl?: string;
@@ -149,6 +150,7 @@ export async function applySession(
     setCacheOwner(null);
   }
   if (session === null) {
+    clearLocalWorkoutMemory();
     await Promise.all([
       saveSecure(REFRESH_TOKEN_STORE_KEY, null),
       saveSecure(ACCESS_TOKEN_STORE_KEY, null),

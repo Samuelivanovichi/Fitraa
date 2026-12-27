@@ -170,8 +170,26 @@ public class SocialService {
         Map<UUID, List<WorkoutSetLog>> setsByUser = new HashMap<>();
         Map<UUID, Map<UUID, LocalDate>> logDateByUserAndLogId = new HashMap<>();
 
+        // Batch-load training logs & sets for ALL circle members in 2 single SQL queries (eliminates 2*N N+1 queries!)
+        List<TrainingLog> circleLogs = trainingLogRepository.findByUserIdInAndDateRange(circleIds, since120, today);
+        Map<UUID, List<TrainingLog>> logsByUser = new HashMap<>();
+        Map<UUID, UUID> ownerByLogId = new HashMap<>(circleLogs.size() * 2);
+        for (TrainingLog log : circleLogs) {
+            logsByUser.computeIfAbsent(log.getUserId(), k -> new ArrayList<>()).add(log);
+            ownerByLogId.put(log.getId(), log.getUserId());
+        }
+
+        List<WorkoutSetLog> circleSets = workoutSetLogRepository.findAllByUserIdInOrdered(circleIds);
+        Map<UUID, List<WorkoutSetLog>> setsGroupedByUser = new HashMap<>();
+        for (WorkoutSetLog s : circleSets) {
+            UUID owner = ownerByLogId.get(s.getTrainingLogId());
+            if (owner != null) {
+                setsGroupedByUser.computeIfAbsent(owner, k -> new ArrayList<>()).add(s);
+            }
+        }
+
         for (UUID uid : circleIds) {
-            List<TrainingLog> logs = trainingLogRepository.findByUserIdAndDateRange(uid, since120, today);
+            List<TrainingLog> logs = logsByUser.getOrDefault(uid, List.of());
             StreakResult streak = UserProgressService.calculateStreaks(logs, today);
             boolean trainedToday = false;
             LocalDate lastTrained = null;
@@ -193,7 +211,7 @@ public class SocialService {
                 }
             }
 
-            List<WorkoutSetLog> allSets = workoutSetLogRepository.findAllByUserIdOrdered(uid);
+            List<WorkoutSetLog> allSets = setsGroupedByUser.getOrDefault(uid, List.of());
             setsByUser.put(uid, allSets);
             logDateByUserAndLogId.put(uid, logDates);
 

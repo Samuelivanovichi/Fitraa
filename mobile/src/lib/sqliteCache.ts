@@ -1,9 +1,9 @@
 import * as SQLite from "expo-sqlite";
 
-const DB_NAME = "fitraa_cache_v2.db";
-// Mantém no máximo 16 objetos quentes em RAM (LRU) para rodar liso em celulares com pouca memória,
-// enquanto toda a base pré-carregada fica salva no armazenamento interno (SQLite WAL).
-const MAX_MEM_ENTRIES = 16;
+const DB_NAME = "fitraa_cache_v3.db";
+// Mantém no máximo 24 objetos quentes em RAM (LRU) para rodar liso em celulares com pouca memória,
+// enquanto toda a janela de 4 meses (±2 meses), rotinas e 1.324 exercícios ficam em disco (SQLite WAL).
+const MAX_MEM_ENTRIES = 24;
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbOpeningPromise: Promise<SQLite.SQLiteDatabase | null> | null = null;
@@ -51,6 +51,30 @@ export async function getSharedDb(): Promise<SQLite.SQLiteDatabase | null> {
           );
           CREATE INDEX IF NOT EXISTS idx_kv_owner ON kv_cache(owner_id);
 
+          CREATE TABLE IF NOT EXISTS local_daily_logs (
+            owner_id TEXT NOT NULL,
+            scheduled_date TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (owner_id, scheduled_date)
+          );
+          CREATE INDEX IF NOT EXISTS idx_daily_owner_date ON local_daily_logs(owner_id, scheduled_date);
+
+          CREATE TABLE IF NOT EXISTS local_split_details (
+            owner_id TEXT NOT NULL,
+            split_id TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (owner_id, split_id)
+          );
+
+          CREATE TABLE IF NOT EXISTS local_sync_meta (
+            owner_id TEXT NOT NULL,
+            meta_key TEXT NOT NULL,
+            meta_value TEXT NOT NULL,
+            PRIMARY KEY (owner_id, meta_key)
+          );
+
           CREATE TABLE IF NOT EXISTS exercises_catalog (
             id TEXT PRIMARY KEY NOT NULL,
             name_pt TEXT NOT NULL,
@@ -83,6 +107,10 @@ export async function getSharedDb(): Promise<SQLite.SQLiteDatabase | null> {
   return dbOpeningPromise;
 }
 
+export function getCacheOwner(): string {
+  return currentOwner;
+}
+
 export function setCacheOwner(userId: string | null) {
   const next = userId || "anon";
   if (next !== currentOwner) {
@@ -98,7 +126,12 @@ export async function clearAllCache() {
   const db = await getSharedDb();
   if (!db) return;
   try {
-    await db.execAsync("DELETE FROM kv_cache;");
+    await db.execAsync(`
+      DELETE FROM kv_cache;
+      DELETE FROM local_daily_logs;
+      DELETE FROM local_split_details;
+      DELETE FROM local_sync_meta;
+    `);
   } catch {
     /* ignore */
   }
@@ -112,13 +145,12 @@ export function getCachedSync<T>(key: string): T | null {
   const sk = scopedKey(key);
   const hit = memCache.get(sk);
   if (!hit) return null;
-  // Move para o fim da fila LRU
   memCache.delete(sk);
   memCache.set(sk, hit);
   return hit.data as T;
 }
 
-export function isCacheFresh(key: string, maxAgeMs = 45000): boolean {
+export function isCacheFresh(key: string, maxAgeMs = 90000): boolean {
   const ts = fetchedAtMap.get(scopedKey(key));
   return ts != null && Date.now() - ts < maxAgeMs;
 }
@@ -129,7 +161,7 @@ export function markCacheFresh(key: string) {
 
 export async function getCached<T>(
   key: string,
-  maxAgeMs = 1000 * 60 * 60 * 24 * 14
+  maxAgeMs = 1000 * 60 * 60 * 24 * 30
 ): Promise<T | null> {
   const sk = scopedKey(key);
   const mem = memCache.get(sk);

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  InteractionManager,
   Modal,
   Pressable,
   RefreshControl,
@@ -134,7 +135,7 @@ export default function FriendsScreen() {
     if (syncHit) {
       setOverview(syncHit);
       setLoading(false);
-      if (!force && isCacheFresh("social_overview", 45000)) {
+      if (!force && isCacheFresh("social_overview", 180_000)) {
         setRefreshing(false);
         return;
       }
@@ -143,6 +144,10 @@ export default function FriendsScreen() {
       if (cached) {
         setOverview(cached);
         setLoading(false);
+        if (!force && isCacheFresh("social_overview", 180_000)) {
+          setRefreshing(false);
+          return;
+        }
       } else if (!silent) {
         setLoading(true);
       }
@@ -165,7 +170,10 @@ export default function FriendsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadOverview(true);
+      const task = InteractionManager.runAfterInteractions(() => {
+        void loadOverview(true);
+      });
+      return () => task.cancel();
     }, [loadOverview])
   );
 

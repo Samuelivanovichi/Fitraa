@@ -304,6 +304,7 @@ export default function RoutineEditorScreen() {
       invalidateCachePrefix("workout_day_"),
       invalidateCachePrefix("calendar_"),
       invalidateCachePrefix("splits_"),
+      invalidateCachePrefix("split_detail_"),
     ]);
     void syncFourMonthBundle(true);
   };
@@ -325,6 +326,7 @@ export default function RoutineEditorScreen() {
       setSplit(updated);
       syncDraftForDay(updated, selectedDow);
       await invalidateWorkoutCaches();
+      await setCached(`split_detail_${split.id}`, updated);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
       setNotice(nextRest ? "Dia marcado como descanso." : "Dia de treino atualizado.");
     } catch (err) {
@@ -393,6 +395,7 @@ export default function RoutineEditorScreen() {
       setSelectedExercise(null);
       setMode("DAYS");
       await invalidateWorkoutCaches();
+      await setCached(`split_detail_${split.id}`, updated);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
       setNotice(editingItem ? "Exercício atualizado." : "Exercício adicionado ao dia.");
     } catch (err) {
@@ -411,6 +414,7 @@ export default function RoutineEditorScreen() {
       const updated = await splitsApi.getById(split.id);
       setSplit(updated);
       await invalidateWorkoutCaches();
+      await setCached(`split_detail_${split.id}`, updated);
       if (hapticsEnabled) fitraaNative.vibrate("tick");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao remover exercício.");

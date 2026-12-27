@@ -1616,12 +1616,67 @@ export default function TodayScreen() {
               ))}
             </View>
 
-            {/* Registro rápido de série */}
+            {/* Séries registradas hoje */}
+            {setsForItem(detailItem).length > 0 ? (
+              <View style={{ gap: 6 }}>
+                <Text style={[styles.micro, { color: colors.inkSecondary }]}>
+                  Séries feitas hoje
+                </Text>
+                {setsForItem(detailItem).map((s) => (
+                  <View
+                    key={s.id}
+                    style={[
+                      styles.loggedRow,
+                      { backgroundColor: colors.canvas, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "700" }}>
+                      Série {s.setNumber}: {s.weightUsed ?? 0} {unitLabel} ×{" "}
+                      {s.repsCompleted ?? 0}
+                    </Text>
+                    {isToday && workout?.status !== "COMPLETED" ? (
+                      <Pressable
+                        onPress={() => {
+                          if (!workout?.logId) return;
+                          // Remoção otimista imediata (0ms)
+                          handleSetDeleted(s.id);
+                          if (hapticsEnabled) fitraaNative.vibrate("tick");
+                          void workoutsApi
+                            .deleteSetLog(workout.logId, s.id)
+                            .catch(() => void loadDay({ silent: true, force: true }));
+                        }}
+                      >
+                        <Trash2 size={15} color={colors.danger} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            {/* Passo a passo */}
+            {(detailItem.exercise?.instructionsPt?.length ?? 0) > 0 ? (
+              <View style={{ gap: 5 }}>
+                <Text style={[styles.micro, { color: colors.inkSecondary }]}>
+                  Como executar
+                </Text>
+                {detailItem.exercise!.instructionsPt.map((step, idx) => (
+                  <Text
+                    key={idx}
+                    style={{ color: colors.inkSecondary, fontSize: 13, lineHeight: 19 }}
+                  >
+                    {idx + 1}. {step}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
+
+            {/* Registro rápido de série (posicionado logo acima dos botões para abrir no campo de visão) */}
             {quickLogOpen && isToday && workout?.status !== "COMPLETED" ? (
               <View
                 style={[
                   styles.quickBox,
-                  { backgroundColor: colors.canvas, borderColor: colors.border },
+                  { backgroundColor: colors.canvas, borderColor: colors.accent },
                 ]}
               >
                 <View style={{ flexDirection: "row", gap: 8 }}>
@@ -1682,61 +1737,6 @@ export default function TodayScreen() {
                     </>
                   )}
                 </Pressable>
-              </View>
-            ) : null}
-
-            {/* Séries registradas hoje */}
-            {setsForItem(detailItem).length > 0 ? (
-              <View style={{ gap: 6 }}>
-                <Text style={[styles.micro, { color: colors.inkSecondary }]}>
-                  Séries feitas hoje
-                </Text>
-                {setsForItem(detailItem).map((s) => (
-                  <View
-                    key={s.id}
-                    style={[
-                      styles.loggedRow,
-                      { backgroundColor: colors.canvas, borderColor: colors.border },
-                    ]}
-                  >
-                    <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "700" }}>
-                      Série {s.setNumber}: {s.weightUsed ?? 0} {unitLabel} ×{" "}
-                      {s.repsCompleted ?? 0}
-                    </Text>
-                    {isToday && workout?.status !== "COMPLETED" ? (
-                      <Pressable
-                        onPress={() => {
-                          if (!workout?.logId) return;
-                          // Remoção otimista imediata (0ms)
-                          handleSetDeleted(s.id);
-                          if (hapticsEnabled) fitraaNative.vibrate("tick");
-                          void workoutsApi
-                            .deleteSetLog(workout.logId, s.id)
-                            .catch(() => void loadDay({ silent: true, force: true }));
-                        }}
-                      >
-                        <Trash2 size={15} color={colors.danger} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-                ))}
-              </View>
-            ) : null}
-
-            {/* Passo a passo */}
-            {(detailItem.exercise?.instructionsPt?.length ?? 0) > 0 ? (
-              <View style={{ gap: 5 }}>
-                <Text style={[styles.micro, { color: colors.inkSecondary }]}>
-                  Como executar
-                </Text>
-                {detailItem.exercise!.instructionsPt.map((step, idx) => (
-                  <Text
-                    key={idx}
-                    style={{ color: colors.inkSecondary, fontSize: 13, lineHeight: 19 }}
-                  >
-                    {idx + 1}. {step}
-                  </Text>
-                ))}
               </View>
             ) : null}
 

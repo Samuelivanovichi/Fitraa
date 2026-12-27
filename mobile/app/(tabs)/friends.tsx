@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Image } from "expo-image";
 import * as Clipboard from "expo-clipboard";
@@ -87,6 +87,7 @@ export default function FriendsScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
 
   const [tab, setTab] = useState<SocialTab>("FEED");
   const [overview, setOverview] = useState<SocialOverviewView | null>(() =>
@@ -102,7 +103,7 @@ export default function FriendsScreen() {
   // Leitor de QR Code para adicionar amigos
   const [camPerm, requestCamPerm] = useCameraPermissions();
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
-  const [qrScanned, setQrScanned] = useState(false);
+  const qrScannedRef = useRef(false);
 
   // Story full-screen viewer
   const [storyIndex, setStoryIndex] = useState<number | null>(null);
@@ -294,13 +295,13 @@ export default function FriendsScreen() {
       setErrorMsg("Permita acesso à câmera para escanear o QR Code.");
       return;
     }
-    setQrScanned(false);
+    qrScannedRef.current = false;
     setQrScannerOpen(true);
   };
 
   const handleQrBarcodeScanned = async (rawData: string) => {
-    if (qrScanned) return;
-    setQrScanned(true);
+    if (qrScannedRef.current) return;
+    qrScannedRef.current = true;
     setQrScannerOpen(false);
     const cleaned = rawData.trim().replace(/^FITRAA:/i, "").trim().toUpperCase();
     if (!cleaned || cleaned.length < 4) {
@@ -1338,7 +1339,15 @@ export default function FriendsScreen() {
         onRequestClose={() => setStoryIndex(null)}
       >
         {activeStory ? (
-          <SafeAreaView style={styles.storyModalSafe}>
+          <View
+            style={[
+              styles.storyModalSafe,
+              {
+                paddingTop: Math.max(insets.top, 26),
+                paddingBottom: Math.max(insets.bottom, 14),
+              },
+            ]}
+          >
             {/* Progress bars */}
             <View style={styles.storyBars}>
               {stories.map((st, idx) => (
@@ -1448,7 +1457,7 @@ export default function FriendsScreen() {
                 })}
               </View>
             </View>
-          </SafeAreaView>
+          </View>
         ) : null}
       </Modal>
 
@@ -1702,7 +1711,14 @@ export default function FriendsScreen() {
         statusBarTranslucent
         onRequestClose={() => setQrScannerOpen(false)}
       >
-        <SafeAreaView style={{ flex: 1, backgroundColor: "#000000" }}>
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "#000000",
+            paddingTop: Math.max(insets.top, 26),
+            paddingBottom: Math.max(insets.bottom, 16),
+          }}
+        >
           <View
             style={{
               flexDirection: "row",
@@ -1724,7 +1740,11 @@ export default function FriendsScreen() {
               style={StyleSheet.absoluteFill}
               facing="back"
               barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-              onBarcodeScanned={({ data }) => void handleQrBarcodeScanned(data)}
+              onBarcodeScanned={
+                qrScannerOpen
+                  ? ({ data }) => void handleQrBarcodeScanned(data)
+                  : undefined
+              }
             />
           </View>
           <Text
@@ -1733,12 +1753,12 @@ export default function FriendsScreen() {
               fontSize: 13,
               textAlign: "center",
               paddingHorizontal: 24,
-              paddingBottom: 28,
+              paddingBottom: 16,
             }}
           >
             Aponte a câmera para o QR Code na aba Perfil → Convite do seu amigo.
           </Text>
-        </SafeAreaView>
+        </View>
       </Modal>
     </SafeAreaView>
   );

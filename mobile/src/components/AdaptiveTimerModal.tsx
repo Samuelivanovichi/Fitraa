@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,7 +11,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import {
   AlertTriangle,
@@ -103,6 +105,7 @@ export function AdaptiveTimerModal({
     keepScreenAwake,
     prepareSeconds,
   } = useTheme();
+  const insets = useSafeAreaInsets();
 
   const unitLabel = weightUnit.toLowerCase();
 
@@ -442,13 +445,13 @@ export function AdaptiveTimerModal({
     timerState.phase === "PREPARE"
       ? "PREPARE-SE"
       : timerState.phase === "WORK"
-        ? `SERIE ${timerState.currentSet} DE ${timerState.config.setsCount}`
+        ? `SÉRIE ${timerState.currentSet} DE ${timerState.config.setsCount}`
         : timerState.phase === "INTRA_REST"
-          ? `PAUSA INTRA-SERIE (${blockUnit} ${timerState.currentCluster}/${timerState.config.clustersPerSet})`
+          ? `PAUSA INTRA-SÉRIE (${blockUnit} ${timerState.currentCluster}/${timerState.config.clustersPerSet})`
           : timerState.phase === "REST"
-            ? `DESCANSO · PROXIMA SERIE ${Math.min(timerState.config.setsCount, timerState.currentSet + 1)}`
+            ? `DESCANSO · PRÓXIMA SÉRIE ${Math.min(timerState.config.setsCount, timerState.currentSet + 1)}`
             : timerState.phase === "COMPLETED"
-              ? "EXERCICIO CONCLUIDO"
+              ? "EXERCÍCIO CONCLUÍDO"
               : "PRONTO PARA INICIAR";
 
   const phaseColor =
@@ -469,7 +472,16 @@ export function AdaptiveTimerModal({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <SafeAreaView style={[styles.safe, { backgroundColor: colors.canvas }]}>
+      <View
+        style={[
+          styles.safe,
+          {
+            backgroundColor: colors.canvas,
+            paddingTop: Math.max(insets.top, 24),
+            paddingBottom: Math.max(insets.bottom, 12),
+          },
+        ]}
+      >
         {/* Top Bar */}
         <View style={[styles.topBar, { borderBottomColor: colors.border }]}>
           <View style={{ flex: 1 }}>
@@ -531,8 +543,15 @@ export function AdaptiveTimerModal({
           </View>
         </View>
 
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
         <ScrollView
-          contentContainerStyle={styles.scroll}
+          contentContainerStyle={[
+            styles.scroll,
+            { paddingBottom: Math.max(40, insets.bottom + 24) },
+          ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
@@ -642,11 +661,11 @@ export function AdaptiveTimerModal({
               ]}
             >
               <Text style={[styles.eyebrow, { color: colors.accent }]}>
-                AJUSTAR TEMPOS E SERIES
+                AJUSTAR TEMPOS E SÉRIES
               </Text>
               <View style={styles.configGrid}>
                 <View style={styles.configField}>
-                  <Text style={[styles.micro, { color: colors.inkMuted }]}>SERIES</Text>
+                  <Text style={[styles.micro, { color: colors.inkMuted }]}>SÉRIES</Text>
                   <TextInput
                     value={setsDraft}
                     onChangeText={setSetsDraft}
@@ -658,7 +677,7 @@ export function AdaptiveTimerModal({
                   />
                 </View>
                 <View style={styles.configField}>
-                  <Text style={[styles.micro, { color: colors.inkMuted }]}>EXECUCAO (S)</Text>
+                  <Text style={[styles.micro, { color: colors.inkMuted }]}>EXECUÇÃO (S)</Text>
                   <TextInput
                     value={workDraft}
                     onChangeText={setWorkDraft}
@@ -777,7 +796,7 @@ export function AdaptiveTimerModal({
 
             {cadenceText ? (
               <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "800", marginTop: 6 }}>
-                CADENCIA: {cadenceText}
+                CADÊNCIA: {cadenceText}
               </Text>
             ) : null}
 
@@ -1000,7 +1019,7 @@ export function AdaptiveTimerModal({
             >
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                 <Text style={[styles.eyebrow, { color: colors.accent }]}>
-                  REGISTRAR SERIE {pendingCapture.setNumber}
+                  REGISTRAR SÉRIE {pendingCapture.setNumber}
                 </Text>
                 <Pressable onPress={() => setPendingCapture(null)}>
                   <X size={16} color={colors.inkMuted} />
@@ -1042,7 +1061,7 @@ export function AdaptiveTimerModal({
 
                 <View style={{ flex: 1, gap: 6 }}>
                   <Text style={[styles.micro, { color: colors.inkMuted }]}>
-                    REPETICOES
+                    REPETIÇÕES
                   </Text>
                   <View style={styles.inlineStepper}>
                     <Pressable
@@ -1078,7 +1097,7 @@ export function AdaptiveTimerModal({
               {/* RPE Selector */}
               <View style={{ gap: 6 }}>
                 <Text style={[styles.micro, { color: colors.inkMuted }]}>
-                  ESFORCO (RPE)
+                  ESFORÇO (RPE)
                 </Text>
                 <View style={{ flexDirection: "row", gap: 6 }}>
                   {RPE_OPTIONS.map((r) => {
@@ -1204,7 +1223,7 @@ export function AdaptiveTimerModal({
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Flame size={15} color={colors.accent} />
                 <Text style={[styles.eyebrow, { color: colors.accent }]}>
-                  COACH DE PROGRESSAO
+                  PROGRESSÃO DE CARGA
                 </Text>
               </View>
               <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
@@ -1215,7 +1234,7 @@ export function AdaptiveTimerModal({
               </Text>
               {history.personalRecordWeight ? (
                 <Text style={{ color: colors.inkMuted, fontSize: 11, marginTop: 2 }}>
-                  Recorde pessoal: {history.personalRecordWeight} {unitLabel} · Ultima:{" "}
+                  Recorde pessoal: {history.personalRecordWeight} {unitLabel} · Última:{" "}
                   {history.lastWeight ?? 0} {unitLabel} x {history.lastReps ?? 0}
                 </Text>
               ) : null}
@@ -1234,7 +1253,7 @@ export function AdaptiveTimerModal({
                 style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}
               >
                 <Text style={[styles.eyebrow, { color: colors.inkSecondary }]}>
-                  SERIES DE AQUECIMENTO ({warmupSets.length})
+                  SÉRIES DE AQUECIMENTO ({warmupSets.length})
                 </Text>
                 <Text style={{ color: colors.accent, fontSize: 12, fontWeight: "800" }}>
                   {showWarmup ? "Ocultar" : "Ver"}
@@ -1289,7 +1308,7 @@ export function AdaptiveTimerModal({
               ]}
             >
               <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
-                SERIES REGISTRADAS NESTA SESSAO
+                SÉRIES REGISTRADAS NESTA SESSÃO
               </Text>
               {loggedSets.map((s) => (
                 <View
@@ -1315,7 +1334,8 @@ export function AdaptiveTimerModal({
             </View>
           ) : null}
         </ScrollView>
-      </SafeAreaView>
+        </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }

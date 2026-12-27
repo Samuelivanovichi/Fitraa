@@ -145,6 +145,9 @@ public final class ExerciseInstructionCatalog {
             return BY_EXACT_EN.get("barbell bent over row");
         }
         if (name.contains("seated row")) {
+            if (name.contains("lever") || name.contains("machine")) {
+                return BY_EXACT_EN.get("lever seated row");
+            }
             return BY_EXACT_EN.get("cable seated row");
         }
         if (name.contains("lateral raise")) {
@@ -399,6 +402,16 @@ public final class ExerciseInstructionCatalog {
                         "Estenda os braços lentamente acompanhando o retorno com controle até alongar as escápulas à frente, expirando ao puxar."
                 ),
                 "Remada Baixa na Polia promove espessura no meio das costas (romboides, trapézio médio e grande dorsal) com tensão constante."
+        ));
+
+        m.put("lever seated row", new CuratedGuide(
+                List.of(
+                        "Ajuste a altura do banco e do apoio peitoral para manter o tórax firme contra a almofada e a coluna totalmente neutra.",
+                        "Segure os pegadores da máquina e puxe conduzindo os cotovelos para trás, fechando as escápulas com controle sem desencostar o peito.",
+                        "Sustente 1 segundo no ponto de contração máxima no meio das costas evitando encolher os ombros em direção às orelhas.",
+                        "Retorne os braços lentamente controlando o peso até o alongamento completo das escápulas, expirando ao puxar."
+                ),
+                "Remada Sentada na Máquina desenvolve a espessura da região central das costas (romboides, trapézio médio e grande dorsal) com alto suporte lombar."
         ));
 
         m.put("lever t bar row", new CuratedGuide(

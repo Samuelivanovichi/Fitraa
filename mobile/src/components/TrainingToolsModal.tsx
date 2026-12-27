@@ -112,7 +112,7 @@ export function TrainingToolsModal({ visible, onClose }: TrainingToolsModalProps
       {tool === "PLATES" ? (
         <View style={{ gap: 12 }}>
           <Text style={[styles.micro, { color: colors.inkMuted }]}>
-            CARGA TOTAL NA BARRA (MAX. {MAX_BARBELL_TOTAL_KG} KG)
+            CARGA TOTAL NA BARRA (MÁX. {MAX_BARBELL_TOTAL_KG} KG)
           </Text>
           <TextInput
             value={totalKg}
@@ -207,7 +207,7 @@ export function TrainingToolsModal({ visible, onClose }: TrainingToolsModalProps
               />
             </View>
             <View style={{ flex: 1, gap: 4 }}>
-              <Text style={[styles.micro, { color: colors.inkMuted }]}>REPETICOES</Text>
+              <Text style={[styles.micro, { color: colors.inkMuted }]}>REPETIÇÕES</Text>
               <TextInput
                 value={rmReps}
                 onChangeText={setRmReps}
@@ -232,7 +232,7 @@ export function TrainingToolsModal({ visible, onClose }: TrainingToolsModalProps
               {estimated1Rm} kg
             </Text>
             <Text style={{ color: colors.inkSecondary, fontSize: 12, marginTop: 6 }}>
-              85% (forca): {Math.round(estimated1Rm * 0.85)} kg · 75% (hipertrofia):{" "}
+              85% (força): {Math.round(estimated1Rm * 0.85)} kg · 75% (hipertrofia):{" "}
               {Math.round(estimated1Rm * 0.75)} kg
             </Text>
           </View>

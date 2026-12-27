@@ -1,20 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
-  Dimensions,
+  Keyboard,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { X } from "lucide-react-native";
 import { useTheme } from "../contexts/ThemeContext";
 import { fitraaNative } from "../lib/nativeBridge";
 
-const SCREEN_HEIGHT = Dimensions.get("window").height;
 const DISMISS_OFFSET = 90;
 const DISMISS_VELOCITY = 0.65;
 
@@ -36,13 +38,47 @@ export function AppSheetModal({
   centered = false,
 }: AppSheetModalProps) {
   const { colors, hapticsEnabled } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [mounted, setMounted] = useState(visible);
-  const translateY = useRef(new Animated.Value(centered ? 0 : SCREEN_HEIGHT)).current;
+  const [headerHeight, setHeaderHeight] = useState(76);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const fullWindowHeightRef = useRef(windowHeight);
+  if (keyboardHeight === 0 && windowHeight > 0) {
+    fullWindowHeightRef.current = windowHeight;
+  }
+  const scrollRef = useRef<ScrollView | null>(null);
+  const translateY = useRef(new Animated.Value(centered ? 0 : 420)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
   const hapticsRef = useRef(hapticsEnabled);
   onCloseRef.current = onClose;
   hapticsRef.current = hapticsEnabled;
+
+  useEffect(() => {
+    if (!visible) {
+      setKeyboardHeight(0);
+      return;
+    }
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(Math.max(0, e.endCoordinates?.height ?? 0));
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [visible]);
+
+  useEffect(() => {
+    if (visible) {
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [visible, title]);
 
   useEffect(() => {
     if (visible) {
@@ -175,6 +211,28 @@ export function AppSheetModal({
     return null;
   }
 
+  // Exact pixel sizing using live window dimensions + safe-area insets + keyboard
+  // Prevents Android Yoga bug where a ScrollView inside a percentage-maxHeight
+  // container fails to subtract the header height and clips the bottom content.
+  const safeTop = Math.max(insets.top, 28);
+  const safeBottom = Math.max(insets.bottom, 22);
+  const windowResizedForKeyboard =
+    keyboardHeight > 0 && fullWindowHeightRef.current - windowHeight > 40;
+  const keyboardPad =
+    keyboardHeight > 0 && !windowResizedForKeyboard ? keyboardHeight + 8 : 0;
+  const visibleHeight =
+    keyboardHeight > 0
+      ? Math.min(windowHeight, fullWindowHeightRef.current - keyboardHeight)
+      : windowHeight;
+  const usableHeight = Math.max(
+    240,
+    visibleHeight - safeTop - (centered ? safeBottom : 12)
+  );
+  const maxCardHeight = centered
+    ? Math.max(240, Math.floor(usableHeight * 0.9))
+    : Math.max(260, Math.floor(usableHeight * 0.92));
+  const maxScrollHeight = Math.max(140, maxCardHeight - headerHeight - 4);
+
   return (
     <Modal
       visible={visible}
@@ -187,6 +245,12 @@ export function AppSheetModal({
         style={[
           styles.root,
           centered ? styles.centeredBackdrop : styles.sheetBackdrop,
+          {
+            paddingTop: safeTop,
+            paddingBottom: centered
+              ? Math.max(safeBottom, keyboardPad)
+              : keyboardPad,
+          },
         ]}
       >
         <Animated.View
@@ -203,13 +267,22 @@ export function AppSheetModal({
           style={[
             centered ? styles.centerCard : styles.sheetCard,
             {
+              maxHeight: maxCardHeight,
               backgroundColor: colors.surface,
               borderColor: colors.border,
               transform: [{ translateY }],
             },
           ]}
         >
-          <View {...(!centered ? panResponder.panHandlers : {})}>
+          <View
+            onLayout={(e) => {
+              const h = Math.ceil(e.nativeEvent.layout.height);
+              if (h > 0 && Math.abs(h - headerHeight) > 1) {
+                setHeaderHeight(h);
+              }
+            }}
+            {...(!centered ? panResponder.panHandlers : {})}
+          >
             {!centered ? (
               <View style={styles.handleHitArea}>
                 <View style={[styles.handle, { backgroundColor: colors.inkMuted }]} />
@@ -247,8 +320,19 @@ export function AppSheetModal({
           </View>
 
           <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.body}
+            ref={scrollRef}
+            style={{ flexGrow: 0, flexShrink: 1, maxHeight: maxScrollHeight }}
+            contentContainerStyle={[
+              styles.body,
+              {
+                paddingBottom: centered
+                  ? 26
+                  : Math.max(28, safeBottom + 10),
+              },
+            ]}
+            showsVerticalScrollIndicator
+            nestedScrollEnabled
+            overScrollMode="always"
             keyboardShouldPersistTaps="handled"
           >
             {children}
@@ -345,16 +429,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
   },
   sheetCard: {
-    maxHeight: "88%",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: 1,
     borderLeftWidth: 1,
     borderRightWidth: 1,
-    paddingBottom: 22,
+    overflow: "hidden",
   },
   centerCard: {
-    maxHeight: "84%",
     borderRadius: 22,
     borderWidth: 1,
     overflow: "hidden",

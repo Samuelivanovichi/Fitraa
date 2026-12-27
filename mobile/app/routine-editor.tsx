@@ -3,19 +3,20 @@ import {
   ActivityIndicator,
   FlatList,
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { ScrollView } from "react-native-gesture-handler";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   ArrowLeft,
   Check,
   Edit3,
+  GripVertical,
   Plus,
   Search,
   Trash2,
@@ -23,6 +24,11 @@ import {
 } from "lucide-react-native";
 import { useTheme } from "../src/contexts/ThemeContext";
 import { ExerciseGif } from "../src/components/ExerciseGif";
+import { ExerciseInfoModal } from "../src/components/ExerciseInfoModal";
+import {
+  DraggableCardSurface,
+  ReorderableExerciseList,
+} from "../src/components/ReorderableExerciseList";
 import { exercisesApi, splitsApi } from "../src/lib/endpoints";
 import {
   getLocalSplitDetail,
@@ -115,6 +121,8 @@ export default function RoutineEditorScreen() {
   // Formulário de item
   const [selectedExercise, setSelectedExercise] = useState<ExerciseSummary | null>(null);
   const [editingItem, setEditingItem] = useState<WorkoutItemView | null>(null);
+  const [infoItem, setInfoItem] = useState<WorkoutItemView | null>(null);
+  const [isDraggingOrder, setIsDraggingOrder] = useState(false);
   const [setsDraft, setSetsDraft] = useState("3");
   const [repsDraft, setRepsDraft] = useState("8-12");
   const [restDraft, setRestDraft] = useState("90");
@@ -264,6 +272,24 @@ export default function RoutineEditorScreen() {
     return split.days.find((d) => d.dayOfWeek === selectedDow) ?? null;
   }, [split, selectedDow]);
 
+  const sortedActiveDayItems = useMemo(() => {
+    if (!activeDay?.items?.length) return [];
+    return activeDay.items
+      .slice()
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+  }, [activeDay]);
+
+  const openEditItem = useCallback((it: WorkoutItemView) => {
+    setEditingItem(it);
+    setSelectedExercise(null);
+    setSetsDraft(String(it.setsCount));
+    setRepsDraft(it.repsTarget);
+    setRestDraft(String(it.restSeconds));
+    setTechDraft(it.trainingTechnique);
+    setCadenceDraft(it.cadence || "");
+    setMode("ITEM_FORM");
+  }, []);
+
   const selectDow = (dow: number) => {
     if (hapticsEnabled) fitraaNative.vibrate("tick");
     setSelectedDow(dow);
@@ -392,6 +418,39 @@ export default function RoutineEditorScreen() {
       setBusy(false);
     }
   };
+
+  const handleReorderDayItems = useCallback(
+    async (reordered: WorkoutItemView[]) => {
+      if (!split || !activeDay) return;
+      const prevSplit = split;
+      const nextItems = reordered.map((it, idx) => ({ ...it, orderIndex: idx }));
+      const optimistic: WorkoutSplitDetailView = {
+        ...split,
+        days: split.days.map((d) =>
+          d.id === activeDay.id ? { ...d, items: nextItems } : d
+        ),
+      };
+      setSplit(optimistic);
+      await setCached(`split_detail_${split.id}`, optimistic);
+      try {
+        await splitsApi.reorderItems(
+          split.id,
+          activeDay.id,
+          nextItems.map((i) => i.id)
+        );
+        await invalidateWorkoutCaches();
+      } catch (err) {
+        setSplit(prevSplit);
+        await setCached(`split_detail_${split.id}`, prevSplit);
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Não foi possível salvar a nova ordem dos exercícios."
+        );
+      }
+    },
+    [split, activeDay]
+  );
 
   const handleHeaderBack = () => {
     if (mode === "ITEM_FORM") {
@@ -625,6 +684,7 @@ export default function RoutineEditorScreen() {
         />
       ) : (
         <ScrollView
+          scrollEnabled={!isDraggingOrder}
           contentContainerStyle={styles.scroll}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -785,11 +845,35 @@ export default function RoutineEditorScreen() {
                     </Text>
                   </Pressable>
 
-                  <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
-                    EXERCÍCIOS DO DIA ({activeDay?.items?.length ?? 0})
-                  </Text>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
+                      EXERCÍCIOS DO DIA ({sortedActiveDayItems.length})
+                    </Text>
+                    {sortedActiveDayItems.length > 0 ? (
+                      <Text
+                        style={{
+                          color: isDraggingOrder ? colors.accent : colors.inkMuted,
+                          fontSize: 11,
+                          fontWeight: isDraggingOrder ? "800" : "500",
+                        }}
+                      >
+                        {isDraggingOrder
+                          ? "Deslize para cima ou para baixo"
+                          : sortedActiveDayItems.length > 1
+                            ? "Toque p/ detalhes · Segure p/ reordenar"
+                            : "Toque p/ detalhes"}
+                      </Text>
+                    ) : null}
+                  </View>
 
-                  {(activeDay?.items?.length ?? 0) === 0 ? (
+                  {sortedActiveDayItems.length === 0 ? (
                     <View
                       style={[
                         styles.card,
@@ -801,43 +885,57 @@ export default function RoutineEditorScreen() {
                       </Text>
                     </View>
                   ) : (
-                    activeDay!.items
-                      .slice()
-                      .sort((a, b) => a.orderIndex - b.orderIndex)
-                      .map((it) => (
+                    <ReorderableExerciseList
+                      items={sortedActiveDayItems}
+                      keyExtractor={(it) => it.id}
+                      enabled={!busy}
+                      gap={10}
+                      onDragStateChange={setIsDraggingOrder}
+                      onTapItem={(it) => {
+                        if (hapticsEnabled) fitraaNative.vibrate("tick");
+                        setInfoItem(it);
+                      }}
+                      onReorderCommit={(next) => void handleReorderDayItems(next)}
+                      renderRow={({ item: it, isDragging, cardGesture }) => (
                         <View
-                          key={it.id}
                           style={[
                             styles.exRow,
-                            { backgroundColor: colors.card, borderColor: colors.border },
+                            {
+                              backgroundColor: isDragging ? colors.surfaceAlt : colors.card,
+                              borderColor: isDragging ? colors.accent : colors.border,
+                              borderWidth: isDragging ? 1.8 : 1,
+                            },
                           ]}
                         >
-                          <ExerciseGif
-                            externalId={it.exercise?.externalId}
-                            mediaUrl={it.exercise?.mediaUrl}
-                            size={52}
-                          />
-                          <View style={{ flex: 1 }}>
-                            <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
-                              {it.exercise?.namePt || "Exercício"}
-                            </Text>
-                            <Text style={{ color: colors.inkMuted, fontSize: 11.5, marginTop: 2 }}>
-                              {it.setsCount} × {it.repsTarget} ·{" "}
-                              {formatTechniqueShort(it.trainingTechnique)} ·{" "}
-                              {formatSeconds(it.restSeconds)}
-                            </Text>
-                          </View>
+                          <DraggableCardSurface
+                            gesture={cardGesture}
+                            style={styles.exMainTap}
+                          >
+                            {sortedActiveDayItems.length > 1 ? (
+                              <GripVertical
+                                size={15}
+                                color={isDragging ? colors.accent : colors.inkMuted}
+                                style={{ opacity: isDragging ? 1 : 0.45 }}
+                              />
+                            ) : null}
+                            <ExerciseGif
+                              externalId={it.exercise?.externalId}
+                              mediaUrl={it.exercise?.mediaUrl}
+                              size={52}
+                            />
+                            <View style={{ flex: 1 }}>
+                              <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
+                                {it.exercise?.namePt || "Exercício"}
+                              </Text>
+                              <Text style={{ color: colors.inkMuted, fontSize: 11.5, marginTop: 2 }}>
+                                {it.setsCount} × {it.repsTarget} ·{" "}
+                                {formatTechniqueShort(it.trainingTechnique)} ·{" "}
+                                {formatSeconds(it.restSeconds)}
+                              </Text>
+                            </View>
+                          </DraggableCardSurface>
                           <Pressable
-                            onPress={() => {
-                              setEditingItem(it);
-                              setSelectedExercise(null);
-                              setSetsDraft(String(it.setsCount));
-                              setRepsDraft(it.repsTarget);
-                              setRestDraft(String(it.restSeconds));
-                              setTechDraft(it.trainingTechnique);
-                              setCadenceDraft(it.cadence || "");
-                              setMode("ITEM_FORM");
-                            }}
+                            onPress={() => openEditItem(it)}
                             hitSlop={10}
                             style={[styles.miniIcon, { backgroundColor: colors.surfaceAlt }]}
                           >
@@ -852,7 +950,8 @@ export default function RoutineEditorScreen() {
                             <Trash2 size={15} color={colors.danger} />
                           </Pressable>
                         </View>
-                      ))
+                      )}
+                    />
                   )}
                 </View>
               ) : null}
@@ -984,6 +1083,20 @@ export default function RoutineEditorScreen() {
           )}
         </ScrollView>
       )}
+
+      <ExerciseInfoModal
+        item={infoItem}
+        onClose={() => setInfoItem(null)}
+        onEditPress={
+          infoItem
+            ? () => {
+                const target = infoItem;
+                setInfoItem(null);
+                openEditItem(target);
+              }
+            : undefined
+        }
+      />
     </SafeAreaView>
   );
 }
@@ -1083,10 +1196,16 @@ const styles = StyleSheet.create({
   exRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 8,
     borderRadius: 15,
     borderWidth: 1,
     padding: 10,
+  },
+  exMainTap: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
   },
   miniIcon: {
     width: 34,

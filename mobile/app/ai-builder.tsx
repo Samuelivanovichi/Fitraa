@@ -2,13 +2,13 @@ import React, { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { ScrollView } from "react-native-gesture-handler";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import {
@@ -20,6 +20,7 @@ import {
   ClipboardCheck,
   Clock,
   Flame,
+  GripVertical,
   HeartPulse,
   Home,
   ShieldCheck,
@@ -30,6 +31,14 @@ import {
 import { useAuth } from "../src/contexts/AuthContext";
 import { useTheme } from "../src/contexts/ThemeContext";
 import { ExerciseGif } from "../src/components/ExerciseGif";
+import {
+  ExerciseInfoModal,
+  type ExerciseInfoTarget,
+} from "../src/components/ExerciseInfoModal";
+import {
+  DraggableCardSurface,
+  ReorderableExerciseList,
+} from "../src/components/ReorderableExerciseList";
 import {
   SectionLabel,
   SettingsRow,
@@ -64,6 +73,14 @@ import type {
 
 type Phase = "SELECT_MODE" | "QUESTIONNAIRE" | "PREVIEW";
 
+type EditablePreviewItem = LocalAiPreviewDayView["items"][number] & {
+  _uid: string;
+};
+
+type EditablePreviewDay = Omit<LocalAiPreviewDayView, "items"> & {
+  items: EditablePreviewItem[];
+};
+
 export default function PersonalizedRoutineScreen() {
   const router = useRouter();
   const { user, refreshProfile } = useAuth();
@@ -80,8 +97,11 @@ export default function PersonalizedRoutineScreen() {
   // Prévia editável
   const [preview, setPreview] = useState<LocalAiPlanPreviewView | null>(null);
   const [planName, setPlanName] = useState("");
-  const [editableDays, setEditableDays] = useState<LocalAiPreviewDayView[]>([]);
+  const [editableDays, setEditableDays] = useState<EditablePreviewDay[]>([]);
   const [selectedDay, setSelectedDay] = useState<number>(1);
+  const [isDraggingOrder, setIsDraggingOrder] = useState(false);
+  const [infoPreviewItem, setInfoPreviewItem] =
+    useState<ExerciseInfoTarget | null>(null);
 
   const [loadingQs, setLoadingQs] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -155,7 +175,15 @@ export default function PersonalizedRoutineScreen() {
       });
       setPreview(result);
       setPlanName(result.name);
-      setEditableDays(result.days);
+      setEditableDays(
+        result.days.map((d) => ({
+          ...d,
+          items: d.items.map((it, idx) => ({
+            ...it,
+            _uid: `${d.dayOfWeek}-${it.exerciseId}-${idx}`,
+          })),
+        }))
+      );
       const firstTraining = result.days.find((d) => !d.restDay);
       setSelectedDay(firstTraining?.dayOfWeek ?? 1);
       setPhase("PREVIEW");
@@ -233,12 +261,28 @@ export default function PersonalizedRoutineScreen() {
     }
   };
 
-  const handleRemovePreviewItem = (dayOfWeek: number, idx: number) => {
+  const handleRemovePreviewItem = (dayOfWeek: number, uid: string) => {
     if (hapticsEnabled) fitraaNative.vibrate("tick");
     setEditableDays((prev) =>
       prev.map((d) =>
         d.dayOfWeek === dayOfWeek
-          ? { ...d, items: d.items.filter((_, i) => i !== idx) }
+          ? { ...d, items: d.items.filter((it) => it._uid !== uid) }
+          : d
+      )
+    );
+  };
+
+  const handleReorderPreviewItems = (
+    dayOfWeek: number,
+    nextItems: EditablePreviewItem[]
+  ) => {
+    setEditableDays((prev) =>
+      prev.map((d) =>
+        d.dayOfWeek === dayOfWeek
+          ? {
+              ...d,
+              items: nextItems.map((it, idx) => ({ ...it, orderIndex: idx })),
+            }
           : d
       )
     );
@@ -352,6 +396,7 @@ export default function PersonalizedRoutineScreen() {
       </View>
 
       <ScrollView
+        scrollEnabled={!isDraggingOrder}
         contentContainerStyle={[
           styles.scroll,
           phase === "QUESTIONNAIRE" && { paddingBottom: 112 },
@@ -1035,130 +1080,183 @@ export default function PersonalizedRoutineScreen() {
                   </Text>
                 ) : (
                   <View style={{ gap: 9 }}>
-                    {activePreviewDay.items.map((it, idx) => {
-                      const isPhysioWarmup =
-                        it.notes?.toLowerCase().includes("proteger a articulação") ||
-                        it.notes?.toLowerCase().startsWith("aquecimento fisioterap");
-                      const isWarmup =
-                        !isPhysioWarmup &&
-                        it.notes?.toLowerCase().startsWith("aquecimento");
-                      return (
-                        <View
-                          key={`${it.exerciseId}-${idx}`}
-                          style={[
-                            styles.previewExRow,
-                            {
-                              backgroundColor: colors.canvas,
-                              borderColor: isPhysioWarmup
-                                ? `${colors.success}66`
-                                : colors.border,
-                            },
-                          ]}
-                        >
-                          <ExerciseGif
-                            externalId={it.exercise?.externalId}
-                            mediaUrl={it.exercise?.mediaUrl}
-                            size={46}
-                          />
-                          <View style={{ flex: 1, gap: 2 }}>
-                            {isPhysioWarmup ? (
-                              <View
-                                style={[
-                                  styles.itemTag,
-                                  { backgroundColor: `${colors.success}20` },
-                                ]}
-                              >
-                                <HeartPulse size={10} color={colors.success} />
-                                <Text
-                                  style={{
-                                    color: colors.success,
-                                    fontSize: 9.5,
-                                    fontWeight: "900",
-                                  }}
-                                >
-                                  MOBILIDADE · CUIDADO ARTICULAR
-                                </Text>
-                              </View>
-                            ) : isWarmup ? (
-                              <View
-                                style={[
-                                  styles.itemTag,
-                                  { backgroundColor: colors.accentSoft },
-                                ]}
-                              >
-                                <Flame size={10} color={colors.accent} />
-                                <Text
-                                  style={{
-                                    color: colors.accent,
-                                    fontSize: 9.5,
-                                    fontWeight: "900",
-                                  }}
-                                >
-                                  AQUECIMENTO
-                                </Text>
-                              </View>
-                            ) : null}
-
-                            <Text
-                              style={{
-                                color: colors.ink,
-                                fontSize: 13.5,
-                                fontWeight: "800",
-                              }}
-                            >
-                              {it.exercise?.namePt || "Exercício"}
-                            </Text>
-                            <Text
-                              style={{
-                                color: colors.inkMuted,
-                                fontSize: 11,
-                              }}
-                            >
-                              {it.setsCount} × {it.repsTarget} ·{" "}
-                              {formatSeconds(it.restSeconds)} ·{" "}
-                              {formatTechniqueShort(it.trainingTechnique)}
-                              {it.cadence ? ` · ${it.cadence}` : ""}
-                            </Text>
-                            {it.exercise?.targetMuscle ? (
-                              <Text
-                                style={{
-                                  color: colors.inkMuted,
-                                  fontSize: 10.5,
-                                }}
-                              >
-                                {formatTargetMuscle(it.exercise.targetMuscle)}
-                              </Text>
-                            ) : null}
-                            {it.notes ? (
-                              <Text
-                                style={{
-                                  color: isPhysioWarmup
-                                    ? colors.success
-                                    : colors.inkSecondary,
-                                  fontSize: 11,
-                                  lineHeight: 15.5,
-                                  marginTop: 2,
-                                }}
-                                numberOfLines={3}
-                              >
-                                {it.notes}
-                              </Text>
-                            ) : null}
-                          </View>
-                          <Pressable
-                            onPress={() =>
-                              handleRemovePreviewItem(
-                                activePreviewDay.dayOfWeek,
-                                idx
-                              )
-                            }
-                            hitSlop={10}
+                    {activePreviewDay.items.length > 0 ? (
+                      <Text
+                        style={{
+                          color: isDraggingOrder ? colors.accent : colors.inkMuted,
+                          fontSize: 11,
+                          fontWeight: isDraggingOrder ? "800" : "500",
+                        }}
+                      >
+                        {isDraggingOrder
+                          ? "Deslize para cima ou para baixo"
+                          : activePreviewDay.items.length > 1
+                            ? "Toque p/ detalhes · Segure p/ reordenar"
+                            : "Toque em um exercício para ver detalhes"}
+                      </Text>
+                    ) : null}
+                    <ReorderableExerciseList
+                      items={activePreviewDay.items}
+                      keyExtractor={(it) => it._uid}
+                      gap={9}
+                      onDragStateChange={setIsDraggingOrder}
+                      onTapItem={(it) => {
+                        if (hapticsEnabled) fitraaNative.vibrate("tick");
+                        setInfoPreviewItem(it);
+                      }}
+                      onReorderCommit={(next) =>
+                        handleReorderPreviewItems(activePreviewDay.dayOfWeek, next)
+                      }
+                      renderRow={({ item: it, isDragging, cardGesture }) => {
+                        const isPhysioWarmup =
+                          it.notes
+                            ?.toLowerCase()
+                            .includes("proteger a articulação") ||
+                          it.notes
+                            ?.toLowerCase()
+                            .startsWith("aquecimento fisioterap");
+                        const isWarmup =
+                          !isPhysioWarmup &&
+                          it.notes?.toLowerCase().startsWith("aquecimento");
+                        return (
+                          <View
+                            style={[
+                              styles.previewExRow,
+                              {
+                                backgroundColor: isDragging
+                                  ? colors.surfaceAlt
+                                  : colors.canvas,
+                                borderColor: isDragging
+                                  ? colors.accent
+                                  : isPhysioWarmup
+                                    ? `${colors.success}66`
+                                    : colors.border,
+                                borderWidth: isDragging ? 1.8 : 1,
+                              },
+                            ]}
                           >
-                            <Trash2 size={15} color={colors.danger} />
-                          </Pressable>
-                        </View>
-                      );
-                    })}
+                            <DraggableCardSurface
+                              gesture={cardGesture}
+                              style={styles.previewMainTap}
+                            >
+                              {activePreviewDay.items.length > 1 ? (
+                                <GripVertical
+                                  size={14}
+                                  color={
+                                    isDragging ? colors.accent : colors.inkMuted
+                                  }
+                                  style={{
+                                    opacity: isDragging ? 1 : 0.45,
+                                    marginTop: 14,
+                                  }}
+                                />
+                              ) : null}
+                              <ExerciseGif
+                                externalId={it.exercise?.externalId}
+                                mediaUrl={it.exercise?.mediaUrl}
+                                size={46}
+                              />
+                              <View style={{ flex: 1, gap: 2 }}>
+                                {isPhysioWarmup ? (
+                                  <View
+                                    style={[
+                                      styles.itemTag,
+                                      { backgroundColor: `${colors.success}20` },
+                                    ]}
+                                  >
+                                    <HeartPulse size={10} color={colors.success} />
+                                    <Text
+                                      style={{
+                                        color: colors.success,
+                                        fontSize: 9.5,
+                                        fontWeight: "900",
+                                      }}
+                                    >
+                                      MOBILIDADE · CUIDADO ARTICULAR
+                                    </Text>
+                                  </View>
+                                ) : isWarmup ? (
+                                  <View
+                                    style={[
+                                      styles.itemTag,
+                                      { backgroundColor: colors.accentSoft },
+                                    ]}
+                                  >
+                                    <Flame size={10} color={colors.accent} />
+                                    <Text
+                                      style={{
+                                        color: colors.accent,
+                                        fontSize: 9.5,
+                                        fontWeight: "900",
+                                      }}
+                                    >
+                                      AQUECIMENTO
+                                    </Text>
+                                  </View>
+                                ) : null}
+
+                                <Text
+                                  style={{
+                                    color: colors.ink,
+                                    fontSize: 13.5,
+                                    fontWeight: "800",
+                                  }}
+                                >
+                                  {it.exercise?.namePt || "Exercício"}
+                                </Text>
+                                <Text
+                                  style={{
+                                    color: colors.inkMuted,
+                                    fontSize: 11,
+                                  }}
+                                >
+                                  {it.setsCount} × {it.repsTarget} ·{" "}
+                                  {formatSeconds(it.restSeconds)} ·{" "}
+                                  {formatTechniqueShort(it.trainingTechnique)}
+                                  {it.cadence ? ` · ${it.cadence}` : ""}
+                                </Text>
+                                {it.exercise?.targetMuscle ? (
+                                  <Text
+                                    style={{
+                                      color: colors.inkMuted,
+                                      fontSize: 10.5,
+                                    }}
+                                  >
+                                    {formatTargetMuscle(it.exercise.targetMuscle)}
+                                  </Text>
+                                ) : null}
+                                {it.notes ? (
+                                  <Text
+                                    style={{
+                                      color: isPhysioWarmup
+                                        ? colors.success
+                                        : colors.inkSecondary,
+                                      fontSize: 11,
+                                      lineHeight: 15.5,
+                                      marginTop: 2,
+                                    }}
+                                    numberOfLines={3}
+                                  >
+                                    {it.notes}
+                                  </Text>
+                                ) : null}
+                              </View>
+                            </DraggableCardSurface>
+                            <Pressable
+                              onPress={() =>
+                                handleRemovePreviewItem(
+                                  activePreviewDay.dayOfWeek,
+                                  it._uid
+                                )
+                              }
+                              hitSlop={10}
+                            >
+                              <Trash2 size={15} color={colors.danger} />
+                            </Pressable>
+                          </View>
+                        );
+                      }}
+                    />
                   </View>
                 )}
               </View>
@@ -1316,6 +1414,10 @@ export default function PersonalizedRoutineScreen() {
           </TactilePressable>
         </View>
       ) : null}
+      <ExerciseInfoModal
+        item={infoPreviewItem}
+        onClose={() => setInfoPreviewItem(null)}
+      />
     </SafeAreaView>
   );
 }
@@ -1456,10 +1558,16 @@ const styles = StyleSheet.create({
   previewExRow: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 10,
+    gap: 8,
     borderRadius: 15,
     borderWidth: 1,
     padding: 10,
+  },
+  previewMainTap: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 9,
   },
   itemTag: {
     alignSelf: "flex-start",

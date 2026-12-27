@@ -66,7 +66,7 @@ jobs:
           APP_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           TAG="v${APP_VERSION}"
-          NOTES="Fitraa ${APP_VERSION}: reordene exercícios segurando e arrastando, toque para ver explicação completa e para que cada exercício serve, legendas corrigidas para a biomecânica real de cada aparelho, Lesões em tela dedicada, textos 100% humanizados, LGPD e segurança reforçadas, e melhorias na aba Amigos."
+          NOTES="Fitraa ${APP_VERSION}: exercícios agora clicáveis (abre explicação completa, para que serve e como executar) e seguráveis com gesto nativo para reordenar deslizando para cima ou para baixo na tela de Treino, no Editor de Rotinas e na Prévia do Plano."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" FITRAA.apk --clobber
           else

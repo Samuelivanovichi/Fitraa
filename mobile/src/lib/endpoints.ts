@@ -36,12 +36,15 @@ import type {
   LocalAiPreviewRequest,
   LoginRequest,
   MobileBootstrapSyncView,
+  ModerationTicketView,
+  PostCommentView,
   ProgressOverviewResponse,
   QuestionnaireMode,
   QuestionnaireQuestion,
   ReactionEmoji,
   RecordSetLogRequest,
   RegisterRequest,
+  ReportReasonCategory,
   SecurityAuditEventView,
   SharedWorkoutDetailView,
   SharedWorkoutSummaryView,
@@ -230,6 +233,7 @@ export const exercisesApi = {
       targetMuscle: string;
       equipment: string;
       mediaUrl: string | null;
+      searchAliases?: string | null;
     }[]
   > {
     return apiRequest("/api/v1/exercises/catalog-compact", {
@@ -689,6 +693,46 @@ export const socialApi = {
     return apiRequest<void>(`/api/v1/social/posts/${postId}`, {
       method: "DELETE",
     });
+  },
+
+  listComments(postId: string): Promise<PostCommentView[]> {
+    return apiRequest<PostCommentView[]>(
+      `/api/v1/social/posts/${postId}/comments`
+    );
+  },
+
+  addComment(postId: string, content: string): Promise<PostCommentView> {
+    return apiRequest<PostCommentView>(
+      `/api/v1/social/posts/${postId}/comments`,
+      {
+        method: "POST",
+        body: { content },
+      }
+    );
+  },
+
+  deleteComment(postId: string, commentId: string): Promise<void> {
+    return apiRequest<void>(
+      `/api/v1/social/posts/${postId}/comments/${commentId}`,
+      { method: "DELETE" }
+    );
+  },
+
+  reportPost(
+    postId: string,
+    payload: {
+      reasonCategory: ReportReasonCategory;
+      ticketContent: string;
+      hideForReporter?: boolean;
+    }
+  ): Promise<ModerationTicketView> {
+    return apiRequest<ModerationTicketView>(
+      `/api/v1/social/posts/${postId}/report`,
+      {
+        method: "POST",
+        body: payload,
+      }
+    );
   },
 };
 

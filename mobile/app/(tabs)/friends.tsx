@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -6,6 +6,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -23,8 +24,11 @@ import {
   Check,
   Copy,
   Dumbbell,
+  Flag,
   Flame,
+  Heart,
   Image as ImageIcon,
+  MessageCircle,
   Plus,
   QrCode,
   Search,
@@ -36,6 +40,7 @@ import {
   UserPlus,
   Users,
   X,
+  Zap,
 } from "lucide-react-native";
 import { useAuth } from "../../src/contexts/AuthContext";
 import { useTheme } from "../../src/contexts/ThemeContext";
@@ -65,13 +70,24 @@ import type {
   FriendProfileView,
   FriendSummaryView,
   JointWorkoutMode,
+  PostCommentView,
   ReactionEmoji,
+  ReportReasonCategory,
   SocialOverviewView,
   UserSearchResultView,
   WorkoutPostView,
 } from "../../src/lib/types";
 
 type SocialTab = "FEED" | "FRIENDS" | "DUELS";
+
+interface StoryProfileGroup {
+  userId: string;
+  authorName: string;
+  authorAvatarUrl: string | null;
+  isMine: boolean;
+  latestCreatedAt: string;
+  stories: WorkoutPostView[];
+}
 
 const REACTIONS: {
   key: ReactionEmoji;
@@ -81,7 +97,27 @@ const REACTIONS: {
   { key: "FIRE", label: "Forte", Icon: Flame },
   { key: "MUSCLE", label: "Pesado", Icon: Dumbbell },
   { key: "CLAP", label: "Boa", Icon: Award },
+  { key: "HEART", label: "Curti", Icon: Heart },
+  { key: "TROPHY", label: "Monstro", Icon: Trophy },
+  { key: "SHOCK", label: "Sinistro", Icon: Zap },
 ];
+
+const REPORT_REASONS: { key: ReportReasonCategory; label: string }[] = [
+  { key: "SEXUAL_CONTENT", label: "Conteúdo sexual / nudez" },
+  { key: "VIOLENCE_AGGRESSION", label: "Violência ou agressão" },
+  { key: "HARASSMENT_HATE", label: "Assédio ou discurso de ódio" },
+  { key: "OBSCENE_TEXT", label: "Texto obsceno / ofensivo" },
+  { key: "SPAM_SCAM", label: "Spam ou golpe" },
+  { key: "OTHER", label: "Outro motivo" },
+];
+
+function formatFeedRemainingDays(expiresAt: string | null | undefined): string | null {
+  if (!expiresAt) return null;
+  const diffMs = new Date(expiresAt).getTime() - Date.now();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
+  const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+  return days === 1 ? "expira em 1 dia" : `expira em ${days}d`;
+}
 
 export default function FriendsScreen() {
   const router = useRouter();
@@ -105,8 +141,28 @@ export default function FriendsScreen() {
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const qrScannedRef = useRef(false);
 
-  // Story full-screen viewer
-  const [storyIndex, setStoryIndex] = useState<number | null>(null);
+  // Instagram-style Story viewer (separated by profile!)
+  const [storyCursor, setStoryCursor] = useState<{
+    groupIdx: number;
+    slideIdx: number;
+  } | null>(null);
+  const resumeStoryCursorRef = useRef<{ groupIdx: number; slideIdx: number } | null>(null);
+
+  // Comments modal (works for both Stories and Feed posts)
+  const [commentPost, setCommentPost] = useState<WorkoutPostView | null>(null);
+  const [comments, setComments] = useState<PostCommentView[]>([]);
+  const [loadingComments, setLoadingComments] = useState(false);
+  const [commentDraft, setCommentDraft] = useState("");
+  const [sendingComment, setSendingComment] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
+
+  // Report ticket modal (Story or Feed post -> support ticket with image + caption + text)
+  const [reportTarget, setReportTarget] = useState<WorkoutPostView | null>(null);
+  const [reportReason, setReportReason] = useState<ReportReasonCategory>("SEXUAL_CONTENT");
+  const [reportText, setReportText] = useState("");
+  const [reportHide, setReportHide] = useState(true);
+  const [sendingReport, setSendingReport] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
 
   // Quick Gallery Feed post composer
   const [galleryPreviewUri, setGalleryPreviewUri] = useState<string | null>(null);
@@ -331,7 +387,7 @@ export default function FriendsScreen() {
     const prevOverview = overview;
     // Remoção otimista imediata (0ms)
     setDeletePostTarget(null);
-    setStoryIndex(null);
+    setStoryCursor(null);
     setErrorMsg(null);
     if (overview) {
       const next = {
@@ -494,10 +550,229 @@ export default function FriendsScreen() {
     }
   };
 
+  const openCommentsForPost = async (
+    post: WorkoutPostView,
+    fromStoryCursor?: { groupIdx: number; slideIdx: number } | null
+  ) => {
+    if (fromStoryCursor) {
+      resumeStoryCursorRef.current = fromStoryCursor;
+      setStoryCursor(null);
+    } else {
+      resumeStoryCursorRef.current = null;
+    }
+    setCommentError(null);
+    setCommentDraft("");
+    setComments([]);
+    setCommentPost(post);
+    setLoadingComments(true);
+    try {
+      const list = await socialApi.listComments(post.id);
+      setComments(list);
+    } catch (err) {
+      setCommentError(
+        err instanceof Error ? err.message : "Não foi possível carregar comentários."
+      );
+    } finally {
+      setLoadingComments(false);
+    }
+  };
+
+  const closeCommentsModal = () => {
+    setCommentPost(null);
+    setCommentError(null);
+    const resume = resumeStoryCursorRef.current;
+    resumeStoryCursorRef.current = null;
+    if (resume) {
+      setTimeout(() => setStoryCursor(resume), 80);
+    }
+  };
+
+  const handleSendComment = async () => {
+    if (!commentPost || sendingComment) return;
+    const trimmed = commentDraft.trim();
+    if (!trimmed) return;
+    setSendingComment(true);
+    setCommentError(null);
+    try {
+      const created = await socialApi.addComment(commentPost.id, trimmed);
+      setComments((prev) => [...prev, created]);
+      setCommentDraft("");
+      setOverview((prev) => {
+        if (!prev) return prev;
+        const bump = (p: WorkoutPostView) =>
+          p.id === commentPost.id
+            ? { ...p, commentCount: (p.commentCount ?? 0) + 1 }
+            : p;
+        return {
+          ...prev,
+          stories: prev.stories.map(bump),
+          feedPosts: prev.feedPosts.map(bump),
+        };
+      });
+      fitraaNative.vibrate("tap");
+    } catch (err) {
+      setCommentError(
+        err instanceof Error ? err.message : "Não foi possível publicar o comentário."
+      );
+    } finally {
+      setSendingComment(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!commentPost) return;
+    const prevList = comments;
+    setComments((list) => list.filter((c) => c.id !== commentId));
+    setOverview((prev) => {
+      if (!prev) return prev;
+      const dec = (p: WorkoutPostView) =>
+        p.id === commentPost.id
+          ? { ...p, commentCount: Math.max(0, (p.commentCount ?? 1) - 1) }
+          : p;
+      return {
+        ...prev,
+        stories: prev.stories.map(dec),
+        feedPosts: prev.feedPosts.map(dec),
+      };
+    });
+    fitraaNative.vibrate("tick");
+    try {
+      await socialApi.deleteComment(commentPost.id, commentId);
+    } catch {
+      setComments(prevList);
+    }
+  };
+
+  const openReportForPost = (post: WorkoutPostView, fromStory = false) => {
+    if (fromStory) {
+      setStoryCursor(null);
+    }
+    setReportReason("SEXUAL_CONTENT");
+    setReportText("");
+    setReportHide(true);
+    setReportError(null);
+    setTimeout(() => setReportTarget(post), fromStory ? 80 : 0);
+  };
+
+  const handleSubmitReport = async () => {
+    if (!reportTarget || sendingReport) return;
+    const trimmed = reportText.trim();
+    if (trimmed.length < 8) {
+      setReportError("Descreva o ocorrido com pelo menos 8 caracteres.");
+      return;
+    }
+    setSendingReport(true);
+    setReportError(null);
+    try {
+      const ticket = await socialApi.reportPost(reportTarget.id, {
+        reasonCategory: reportReason,
+        ticketContent: trimmed,
+        hideForReporter: reportHide,
+      });
+      const reportedId = reportTarget.id;
+      setReportTarget(null);
+      if (ticket.hiddenForReporter) {
+        setOverview((prev) => {
+          if (!prev) return prev;
+          const next = {
+            ...prev,
+            stories: prev.stories.filter((p) => p.id !== reportedId),
+            feedPosts: prev.feedPosts.filter((p) => p.id !== reportedId),
+          };
+          void setCached("social_overview", next);
+          return next;
+        });
+      }
+      fitraaNative.vibrate("workout_done");
+      setStatusMsg(
+        `Denúncia enviada (Ticket #${ticket.protocol}). O suporte recebeu a imagem, o texto e seu relato para análise.`
+      );
+    } catch (err) {
+      setReportError(
+        err instanceof Error ? err.message : "Não foi possível enviar a denúncia."
+      );
+    } finally {
+      setSendingReport(false);
+    }
+  };
+
   const stories = overview?.stories ?? [];
   const feedPosts = overview?.feedPosts ?? [];
+
+  // Group stories by userId (Instagram-style: 1 avatar ring per profile, chronological slides inside each profile)
+  const storyGroups = useMemo<StoryProfileGroup[]>(() => {
+    const byUser = new Map<string, StoryProfileGroup>();
+    for (const st of stories) {
+      const existing = byUser.get(st.userId);
+      if (!existing) {
+        byUser.set(st.userId, {
+          userId: st.userId,
+          authorName: st.authorName,
+          authorAvatarUrl: st.authorAvatarUrl,
+          isMine: st.isMine,
+          latestCreatedAt: st.createdAt,
+          stories: [st],
+        });
+      } else {
+        existing.stories.push(st);
+        if (st.createdAt > existing.latestCreatedAt) {
+          existing.latestCreatedAt = st.createdAt;
+        }
+      }
+    }
+    const groups = Array.from(byUser.values()).map((g) => ({
+      ...g,
+      stories: g.stories
+        .slice()
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    }));
+    groups.sort((a, b) => {
+      if (a.isMine !== b.isMine) return a.isMine ? -1 : 1;
+      return b.latestCreatedAt.localeCompare(a.latestCreatedAt);
+    });
+    return groups;
+  }, [stories]);
+
+  const activeStoryGroup =
+    storyCursor !== null ? storyGroups[storyCursor.groupIdx] ?? null : null;
   const activeStory =
-    storyIndex !== null && stories[storyIndex] ? stories[storyIndex] : null;
+    activeStoryGroup && storyCursor !== null
+      ? activeStoryGroup.stories[storyCursor.slideIdx] ?? null
+      : null;
+
+  const handleStoryPrev = () => {
+    if (!storyCursor) return;
+    if (storyCursor.slideIdx > 0) {
+      setStoryCursor({
+        groupIdx: storyCursor.groupIdx,
+        slideIdx: storyCursor.slideIdx - 1,
+      });
+    } else if (storyCursor.groupIdx > 0) {
+      const prevGroup = storyGroups[storyCursor.groupIdx - 1];
+      setStoryCursor({
+        groupIdx: storyCursor.groupIdx - 1,
+        slideIdx: Math.max(0, prevGroup.stories.length - 1),
+      });
+    }
+  };
+
+  const handleStoryNext = () => {
+    if (!storyCursor || !activeStoryGroup) return;
+    if (storyCursor.slideIdx + 1 < activeStoryGroup.stories.length) {
+      setStoryCursor({
+        groupIdx: storyCursor.groupIdx,
+        slideIdx: storyCursor.slideIdx + 1,
+      });
+    } else if (storyCursor.groupIdx + 1 < storyGroups.length) {
+      setStoryCursor({
+        groupIdx: storyCursor.groupIdx + 1,
+        slideIdx: 0,
+      });
+    } else {
+      setStoryCursor(null);
+    }
+  };
+
   const incomingCount =
     (overview?.incomingRequests?.length ?? 0) +
     (overview?.jointInvites?.filter((i) => i.incoming && i.status === "PENDING")
@@ -666,23 +941,46 @@ export default function FriendsScreen() {
                 </Text>
               </Pressable>
 
-              {stories.map((st, idx) => (
+              {storyGroups.map((group, gIdx) => (
                 <Pressable
-                  key={st.id}
-                  onPress={() => setStoryIndex(idx)}
+                  key={group.userId}
+                  onPress={() => setStoryCursor({ groupIdx: gIdx, slideIdx: 0 })}
                   style={styles.storyItem}
                 >
-                  <AvatarView
-                    name={st.authorName}
-                    avatarUrl={st.authorAvatarUrl}
-                    size={62}
-                    ringColor={colors.accent}
-                  />
+                  <View style={styles.addStoryWrap}>
+                    <AvatarView
+                      name={group.authorName}
+                      avatarUrl={group.authorAvatarUrl}
+                      size={62}
+                      ringColor={colors.accent}
+                    />
+                    {group.stories.length > 1 ? (
+                      <View
+                        style={[
+                          styles.storyCountBadge,
+                          {
+                            backgroundColor: colors.accent,
+                            borderColor: colors.canvas,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: colors.onAccent,
+                            fontSize: 10,
+                            fontWeight: "900",
+                          }}
+                        >
+                          {group.stories.length}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
                   <Text
                     style={[styles.storyName, { color: colors.inkSecondary }]}
                     numberOfLines={1}
                   >
-                    {st.isMine ? "Seu story" : st.authorName.split(" ")[0]}
+                    {group.isMine ? "Seu story" : group.authorName.split(" ")[0]}
                   </Text>
                 </Pressable>
               ))}
@@ -806,6 +1104,8 @@ export default function FriendsScreen() {
             ) : (
               feedPosts.map((post) => {
                 const imgUrl = resolveMediaUrl(post.mediaUrl);
+                const expLabel = formatFeedRemainingDays(post.expiresAt);
+                const commentCount = post.commentCount ?? 0;
                 return (
                   <View
                     key={post.id}
@@ -826,12 +1126,16 @@ export default function FriendsScreen() {
                           avatarUrl={post.authorAvatarUrl}
                           size={40}
                         />
-                        <View>
+                        <View style={{ flex: 1 }}>
                           <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
                             {post.authorName}
                           </Text>
-                          <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
+                          <Text
+                            style={{ color: colors.inkMuted, fontSize: 11 }}
+                            numberOfLines={1}
+                          >
                             {formatRelativeTime(post.createdAt)}
+                            {expLabel ? ` · ${expLabel}` : ""}
                             {post.workoutTitle ? ` · ${post.workoutTitle}` : ""}
                           </Text>
                         </View>
@@ -856,7 +1160,14 @@ export default function FriendsScreen() {
                           >
                             <Trash2 size={16} color={colors.inkMuted} />
                           </Pressable>
-                        ) : null}
+                        ) : (
+                          <Pressable
+                            onPress={() => openReportForPost(post, false)}
+                            hitSlop={10}
+                          >
+                            <Flag size={16} color={colors.inkMuted} />
+                          </Pressable>
+                        )}
                       </View>
                     </View>
 
@@ -877,7 +1188,11 @@ export default function FriendsScreen() {
                         </Text>
                       ) : null}
 
-                      <View style={styles.reactionRow}>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.reactionScrollRow}
+                      >
                         {REACTIONS.map(({ key, label, Icon }) => {
                           const count = post.reactionCounts?.[key] ?? 0;
                           const active = post.myReaction === key;
@@ -886,7 +1201,7 @@ export default function FriendsScreen() {
                               key={key}
                               onPress={() => handleReact(post.id, key)}
                               style={[
-                                styles.reactionBtn,
+                                styles.reactionPillBtn,
                                 {
                                   backgroundColor: active
                                     ? colors.accentSoft
@@ -896,13 +1211,13 @@ export default function FriendsScreen() {
                               ]}
                             >
                               <Icon
-                                size={14}
+                                size={13.5}
                                 color={active ? colors.accent : colors.inkSecondary}
                               />
                               <Text
                                 style={{
                                   color: active ? colors.accent : colors.inkSecondary,
-                                  fontSize: 12,
+                                  fontSize: 11.5,
                                   fontWeight: "700",
                                 }}
                               >
@@ -912,7 +1227,32 @@ export default function FriendsScreen() {
                             </Pressable>
                           );
                         })}
-                      </View>
+                      </ScrollView>
+
+                      <Pressable
+                        onPress={() => void openCommentsForPost(post)}
+                        style={[
+                          styles.commentTriggerRow,
+                          {
+                            backgroundColor: colors.canvas,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <MessageCircle size={15} color={colors.inkSecondary} />
+                        <Text
+                          style={{
+                            color: colors.inkSecondary,
+                            fontSize: 12.5,
+                            fontWeight: "700",
+                            flex: 1,
+                          }}
+                        >
+                          {commentCount > 0
+                            ? `Ver ${commentCount} ${commentCount === 1 ? "comentário" : "comentários"}`
+                            : "Adicionar um comentário..."}
+                        </Text>
+                      </Pressable>
                     </View>
                   </View>
                 );
@@ -1330,15 +1670,15 @@ export default function FriendsScreen() {
         )}
       </ScrollView>
 
-      {/* Full-Screen Native Story Viewer */}
+      {/* Full-Screen Instagram-Style Story Viewer (grouped per profile!) */}
       <Modal
-        visible={Boolean(activeStory)}
+        visible={Boolean(activeStory && activeStoryGroup)}
         transparent={false}
         animationType="fade"
         statusBarTranslucent
-        onRequestClose={() => setStoryIndex(null)}
+        onRequestClose={() => setStoryCursor(null)}
       >
-        {activeStory ? (
+        {activeStory && activeStoryGroup && storyCursor ? (
           <View
             style={[
               styles.storyModalSafe,
@@ -1348,16 +1688,16 @@ export default function FriendsScreen() {
               },
             ]}
           >
-            {/* Progress bars */}
+            {/* Progress bars: ONLY for the current profile's stories! */}
             <View style={styles.storyBars}>
-              {stories.map((st, idx) => (
+              {activeStoryGroup.stories.map((st, idx) => (
                 <View
                   key={st.id}
                   style={[
                     styles.storyBarSeg,
                     {
                       backgroundColor:
-                        idx <= (storyIndex ?? 0)
+                        idx <= storyCursor.slideIdx
                           ? "#FFFFFF"
                           : "rgba(255,255,255,0.28)",
                     },
@@ -1368,34 +1708,50 @@ export default function FriendsScreen() {
 
             {/* Story Top Author */}
             <View style={styles.storyTop}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
                 <AvatarView
                   name={activeStory.authorName}
                   avatarUrl={activeStory.authorAvatarUrl}
                   size={38}
+                  ringColor={colors.accent}
                 />
-                <View>
-                  <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "800" }}>
-                    {activeStory.authorName}
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "800" }}
+                    numberOfLines={1}
+                  >
+                    {activeStory.isMine ? "Seu story" : activeStory.authorName}
                   </Text>
                   <Text style={{ color: "#D4D4D8", fontSize: 11 }}>
-                    {formatRelativeTime(activeStory.createdAt)} · {activeStory.streakDays}d sequência
+                    {formatRelativeTime(activeStory.createdAt)} ·{" "}
+                    {activeStory.streakDays}d sequência
+                    {activeStoryGroup.stories.length > 1
+                      ? ` · ${storyCursor.slideIdx + 1}/${activeStoryGroup.stories.length}`
+                      : ""}
                   </Text>
                 </View>
               </View>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
                 {activeStory.isMine ? (
                   <Pressable
                     onPress={() => {
                       const target = activeStory;
-                      setStoryIndex(null);
+                      setStoryCursor(null);
                       setTimeout(() => setDeletePostTarget(target), 80);
                     }}
+                    hitSlop={10}
                   >
                     <Trash2 size={19} color="#FCA5A5" />
                   </Pressable>
-                ) : null}
-                <Pressable onPress={() => setStoryIndex(null)}>
+                ) : (
+                  <Pressable
+                    onPress={() => openReportForPost(activeStory, true)}
+                    hitSlop={10}
+                  >
+                    <Flag size={18} color="#FCA5A5" />
+                  </Pressable>
+                )}
+                <Pressable onPress={() => setStoryCursor(null)} hitSlop={10}>
                   <X size={24} color="#FFFFFF" />
                 </Pressable>
               </View>
@@ -1411,31 +1767,24 @@ export default function FriendsScreen() {
                 />
               ) : null}
               <View style={styles.tapZones}>
-                <Pressable
-                  style={{ flex: 1 }}
-                  onPress={() =>
-                    setStoryIndex((i) => (i && i > 0 ? i - 1 : 0))
-                  }
-                />
-                <Pressable
-                  style={{ flex: 1 }}
-                  onPress={() =>
-                    setStoryIndex((i) =>
-                      i !== null && i + 1 < stories.length ? i + 1 : null
-                    )
-                  }
-                />
+                <Pressable style={{ flex: 1 }} onPress={handleStoryPrev} />
+                <Pressable style={{ flex: 1.5 }} onPress={handleStoryNext} />
               </View>
             </View>
 
-            {/* Caption + Reactions */}
+            {/* Caption + 6 Reactions + Comment bar */}
             <View style={styles.storyBottom}>
               {activeStory.caption ? (
                 <Text style={{ color: "#FFFFFF", fontSize: 14, marginBottom: 10 }}>
                   {activeStory.caption}
                 </Text>
               ) : null}
-              <View style={styles.reactionRow}>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8, marginBottom: 10 }}
+              >
                 {REACTIONS.map(({ key, label, Icon }) => {
                   const active = activeStory.myReaction === key;
                   const count = activeStory.reactionCounts?.[key] ?? 0;
@@ -1444,18 +1793,32 @@ export default function FriendsScreen() {
                       key={key}
                       onPress={() => handleReact(activeStory.id, key)}
                       style={[
-                        styles.storyReactBtn,
+                        styles.storyReactPill,
                         active && { backgroundColor: colors.accent },
                       ]}
                     >
-                      <Icon size={15} color="#FFFFFF" />
+                      <Icon size={14} color="#FFFFFF" />
                       <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "800" }}>
-                        {label} {count > 0 ? count : ""}
+                        {label}
+                        {count > 0 ? ` ${count}` : ""}
                       </Text>
                     </Pressable>
                   );
                 })}
-              </View>
+              </ScrollView>
+
+              <Pressable
+                onPress={() => void openCommentsForPost(activeStory, storyCursor)}
+                style={styles.storyCommentBar}
+              >
+                <MessageCircle size={16} color="#E4E4E7" />
+                <Text style={{ color: "#E4E4E7", fontSize: 13, fontWeight: "600", flex: 1 }}>
+                  {(activeStory.commentCount ?? 0) > 0
+                    ? `Comentários (${activeStory.commentCount}) · Toque para responder`
+                    : "Enviar um comentário neste story..."}
+                </Text>
+                <Send size={15} color="#FFFFFF" />
+              </Pressable>
             </View>
           </View>
         ) : null}
@@ -1682,6 +2045,248 @@ export default function FriendsScreen() {
         </View>
       </AppSheetModal>
 
+      {/* Comments Sheet (Stories & Feed) */}
+      <AppSheetModal
+        visible={Boolean(commentPost)}
+        onClose={closeCommentsModal}
+        title="Comentários"
+        subtitle={
+          commentPost
+            ? `${commentPost.authorName} · ${commentPost.postType === "STORY" ? "Story" : "Feed"}`
+            : undefined
+        }
+      >
+        <View style={{ gap: 12 }}>
+          {commentError ? (
+            <View
+              style={[
+                styles.banner,
+                { backgroundColor: `${colors.danger}18`, borderColor: `${colors.danger}55` },
+              ]}
+            >
+              <Text style={{ color: colors.danger, fontSize: 12.5, fontWeight: "700", flex: 1 }}>
+                {commentError}
+              </Text>
+            </View>
+          ) : null}
+
+          {loadingComments ? (
+            <ActivityIndicator color={colors.accent} style={{ paddingVertical: 20 }} />
+          ) : comments.length === 0 ? (
+            <Text style={{ color: colors.inkMuted, fontSize: 13, textAlign: "center", paddingVertical: 14 }}>
+              Nenhum comentário ainda. Seja o primeiro a incentivar!
+            </Text>
+          ) : (
+            <View style={{ gap: 10 }}>
+              {comments.map((c) => (
+                <View
+                  key={c.id}
+                  style={[
+                    styles.commentItem,
+                    { backgroundColor: colors.canvas, borderColor: colors.border },
+                  ]}
+                >
+                  <AvatarView
+                    name={c.authorName}
+                    avatarUrl={c.authorAvatarUrl}
+                    size={32}
+                  />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <Text style={{ color: colors.ink, fontSize: 12.5, fontWeight: "800" }}>
+                        {c.authorName}
+                      </Text>
+                      <Text style={{ color: colors.inkMuted, fontSize: 10.5 }}>
+                        {formatRelativeTime(c.createdAt)}
+                      </Text>
+                    </View>
+                    <Text style={{ color: colors.inkSecondary, fontSize: 13, lineHeight: 18 }}>
+                      {c.content}
+                    </Text>
+                  </View>
+                  {c.isMine || commentPost?.isMine ? (
+                    <Pressable
+                      onPress={() => void handleDeleteComment(c.id)}
+                      hitSlop={10}
+                    >
+                      <Trash2 size={14} color={colors.inkMuted} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          )}
+
+          <View style={{ flexDirection: "row", gap: 8, alignItems: "center", marginTop: 4 }}>
+            <TextInput
+              value={commentDraft}
+              onChangeText={setCommentDraft}
+              placeholder="Escreva um comentário..."
+              placeholderTextColor={colors.inkMuted}
+              maxLength={320}
+              style={[
+                styles.modalInput,
+                {
+                  flex: 1,
+                  backgroundColor: colors.canvas,
+                  borderColor: colors.border,
+                  color: colors.ink,
+                },
+              ]}
+            />
+            <Pressable
+              onPress={handleSendComment}
+              disabled={sendingComment || !commentDraft.trim()}
+              style={[
+                styles.sendSquareBtn,
+                {
+                  backgroundColor: commentDraft.trim() ? colors.accent : colors.surfaceAlt,
+                  opacity: sendingComment ? 0.6 : 1,
+                },
+              ]}
+            >
+              {sendingComment ? (
+                <ActivityIndicator size="small" color={colors.onAccent} />
+              ) : (
+                <Send
+                  size={16}
+                  color={commentDraft.trim() ? colors.onAccent : colors.inkMuted}
+                />
+              )}
+            </Pressable>
+          </View>
+        </View>
+      </AppSheetModal>
+
+      {/* Report Ticket Modal (sends image + caption + ticket text to support) */}
+      <AppSheetModal
+        visible={Boolean(reportTarget)}
+        onClose={() => {
+          if (!sendingReport) setReportTarget(null);
+        }}
+        title="Reportar publicação"
+        subtitle="Enviaremos a imagem, a legenda e seu relato via ticket ao suporte"
+        centered
+      >
+        {reportTarget ? (
+          <View style={{ gap: 12 }}>
+            <View
+              style={[
+                styles.reportPreviewBox,
+                { backgroundColor: colors.canvas, borderColor: colors.border },
+              ]}
+            >
+              {resolveMediaUrl(reportTarget.mediaUrl) ? (
+                <Image
+                  source={{ uri: resolveMediaUrl(reportTarget.mediaUrl)! }}
+                  style={styles.reportThumb}
+                  contentFit="cover"
+                />
+              ) : null}
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ color: colors.ink, fontSize: 13, fontWeight: "800" }}>
+                  {reportTarget.authorName} ·{" "}
+                  {reportTarget.postType === "STORY" ? "Story" : "Post no Feed"}
+                </Text>
+                <Text
+                  style={{ color: colors.inkSecondary, fontSize: 12 }}
+                  numberOfLines={2}
+                >
+                  {reportTarget.caption || "(Sem legenda na imagem)"}
+                </Text>
+              </View>
+            </View>
+
+            {reportError ? (
+              <Text style={{ color: colors.danger, fontSize: 12.5, fontWeight: "700" }}>
+                {reportError}
+              </Text>
+            ) : null}
+
+            <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
+              Motivo da denúncia
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
+              {REPORT_REASONS.map((r) => {
+                const active = reportReason === r.key;
+                return (
+                  <Pressable
+                    key={r.key}
+                    onPress={() => setReportReason(r.key)}
+                    style={[
+                      styles.reportReasonChip,
+                      {
+                        backgroundColor: active ? colors.accentSoft : colors.canvas,
+                        borderColor: active ? colors.accent : colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: active ? colors.accent : colors.ink,
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {r.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <TextInput
+              value={reportText}
+              onChangeText={setReportText}
+              placeholder="Descreva o problema encontrado nesta publicação (mín. 8 caracteres)..."
+              placeholderTextColor={colors.inkMuted}
+              multiline
+              maxLength={1000}
+              style={[
+                styles.reportTextarea,
+                {
+                  backgroundColor: colors.canvas,
+                  borderColor: colors.border,
+                  color: colors.ink,
+                },
+              ]}
+            />
+
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+              <Text style={{ color: colors.inkSecondary, fontSize: 12.5, fontWeight: "600", flex: 1 }}>
+                Ocultar esta publicação imediatamente para mim
+              </Text>
+              <Switch
+                value={reportHide}
+                onValueChange={setReportHide}
+                trackColor={{ false: colors.border, true: colors.accent }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
+
+            <Pressable
+              onPress={handleSubmitReport}
+              disabled={sendingReport}
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: colors.danger, opacity: sendingReport ? 0.65 : 1 },
+              ]}
+            >
+              {sendingReport ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <>
+                  <Flag size={15} color="#FFFFFF" />
+                  <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 14 }}>
+                    Enviar ticket de denúncia
+                  </Text>
+                </>
+              )}
+            </Pressable>
+          </View>
+        ) : null}
+      </AppSheetModal>
+
       <ConfirmDialog
         visible={Boolean(removeFriendTarget)}
         title="Remover amigo"
@@ -1825,6 +2430,18 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  storyCountBadge: {
+    position: "absolute",
+    top: -2,
+    right: -2,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   storyName: { fontSize: 11, fontWeight: "700" },
   jointCard: { borderRadius: 18, borderWidth: 1, padding: 14, gap: 8 },
   composerCard: {
@@ -1876,6 +2493,70 @@ const styles = StyleSheet.create({
   },
   feedFooter: { padding: 14, gap: 10 },
   reactionRow: { flexDirection: "row", gap: 8 },
+  reactionScrollRow: { gap: 7, paddingVertical: 1 },
+  reactionPillBtn: {
+    height: 35,
+    paddingHorizontal: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+  },
+  commentTriggerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  commentItem: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    borderRadius: 13,
+    borderWidth: 1,
+    padding: 10,
+  },
+  sendSquareBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reportPreviewBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 10,
+  },
+  reportThumb: {
+    width: 52,
+    height: 52,
+    borderRadius: 10,
+    backgroundColor: "#111114",
+  },
+  reportReasonChip: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+  },
+  reportTextarea: {
+    minHeight: 88,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    textAlignVertical: "top",
+  },
   reactionBtn: {
     flex: 1,
     height: 36,
@@ -1969,16 +2650,27 @@ const styles = StyleSheet.create({
     backgroundColor: "#111114",
   },
   tapZones: { ...StyleSheet.absoluteFillObject, flexDirection: "row" },
-  storyBottom: { padding: 16 },
-  storyReactBtn: {
-    flex: 1,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: "rgba(255,255,255,0.14)",
+  storyBottom: { padding: 14 },
+  storyReactPill: {
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    backgroundColor: "rgba(255,255,255,0.16)",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
+    gap: 5,
+  },
+  storyCommentBar: {
+    height: 44,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.28)",
+    backgroundColor: "rgba(255,255,255,0.10)",
+    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
   },
   galleryPreviewImg: {
     width: "100%",

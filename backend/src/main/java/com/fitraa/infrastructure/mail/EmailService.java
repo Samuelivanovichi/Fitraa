@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
@@ -341,6 +342,146 @@ public class EmailService implements EmailSenderPort {
         CompletableFuture.runAsync(() -> {
             dispatchMimeMessage("support-team", supportInbox, teamSubject, teamPlain, teamHtml, userEmail);
             dispatchMimeMessage("support-receipt", userEmail, userSubject, userPlain, userHtml, supportInbox);
+        });
+    }
+
+    @Override
+    public void sendModerationReportEmail(
+            UUID ticketId,
+            String reporterName,
+            String reporterEmail,
+            UUID reportedUserId,
+            String reportedUserName,
+            UUID postId,
+            String postType,
+            String reasonCategory,
+            String ticketContent,
+            String postCaption,
+            String evidenceMediaUrl,
+            byte[] evidenceImageBytes,
+            String evidenceContentType,
+            String evidenceFilename
+    ) {
+        if (!mailProperties.isSmtpConfigured() || mailSender == null) {
+            log.info("SMTP not ready. Moderation ticket {} saved in database without email dispatch.", ticketId);
+            return;
+        }
+        String shortCode = ticketId.toString().substring(0, 8).toUpperCase();
+        String supportInbox = mailProperties.resolvedSupportInbox();
+        String safeReporter = escapeHtml(resolveDisplayName(reporterName));
+        String safeReporterEmail = escapeHtml(reporterEmail == null ? "" : reporterEmail);
+        String safeReported = escapeHtml(resolveDisplayName(reportedUserName));
+        String safeCategory = escapeHtml(reasonCategory == null ? "OUTRO" : reasonCategory);
+        String safePostType = escapeHtml(postType == null ? "FEED" : postType);
+        String safeCaption = (postCaption == null || postCaption.isBlank())
+                ? "<em>(sem legenda)</em>"
+                : escapeHtml(postCaption).replace("\n", "<br/>");
+        String safeTicketText = escapeHtml(ticketContent == null ? "" : ticketContent).replace("\n", "<br/>");
+        String safeMediaUrl = escapeHtml(evidenceMediaUrl == null ? "" : evidenceMediaUrl);
+        boolean hasInlineImage = evidenceImageBytes != null && evidenceImageBytes.length > 0;
+
+        String subject = "[FITRAA DENÚNCIA #" + shortCode + "] (" + reasonCategory + " · " + postType + ")";
+        String plain = """
+                Nova denúncia de conteúdo no FITRAA (Ticket #%s)
+
+                Denunciante: %s <%s>
+                Autor denunciado: %s (ID: %s)
+                Tipo de publicação: %s (Post ID: %s)
+                Motivo: %s
+
+                Texto/Legenda da imagem:
+                %s
+
+                Conteúdo do ticket (relato do denunciante):
+                %s
+
+                Imagem anexada a este e-mail (URL de referência: %s).
+                """.formatted(
+                shortCode,
+                resolveDisplayName(reporterName),
+                reporterEmail == null ? "" : reporterEmail,
+                resolveDisplayName(reportedUserName),
+                reportedUserId,
+                postType,
+                postId,
+                reasonCategory,
+                (postCaption == null || postCaption.isBlank()) ? "(sem legenda)" : postCaption,
+                ticketContent == null ? "" : ticketContent,
+                evidenceMediaUrl == null ? "(anexada)" : evidenceMediaUrl
+        );
+
+        String imageBlockHtml = hasInlineImage
+                ? "<div style=\"margin-top:16px;\"><p style=\"margin:0 0 8px 0;font-size:12px;color:#9ca3af;\"><strong>Imagem denunciada (preservada como evidência):</strong></p><img src=\"cid:reported-evidence\" alt=\"Evidência\" style=\"max-width:100%;max-height:420px;border-radius:12px;border:1px solid #262936;\"/></div>"
+                : "<p style=\"margin-top:14px;font-size:12px;color:#9ca3af;\">URL da imagem: " + safeMediaUrl + "</p>";
+
+        String html = """
+                <!DOCTYPE html>
+                <html lang="pt-BR">
+                <body style="margin:0;padding:24px;background-color:#0b0c10;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#f3f4f6;">
+                  <div style="max-width:600px;margin:0 auto;background:#14161d;border:1px solid #262936;border-radius:18px;padding:28px;">
+                    <div style="font-size:16px;font-weight:800;letter-spacing:0.12em;color:#ef4444;margin-bottom:12px;">FITRAA MODERAÇÃO · TICKET #%s</div>
+                    <h2 style="margin:0 0 12px 0;font-size:19px;color:#ffffff;">Denúncia de %s (%s)</h2>
+                    <p style="margin:0 0 6px 0;font-size:13px;color:#9ca3af;"><strong>Denunciante:</strong> %s (%s)</p>
+                    <p style="margin:0 0 6px 0;font-size:13px;color:#9ca3af;"><strong>Autor denunciado:</strong> %s (<code>%s</code>)</p>
+                    <p style="margin:0 0 16px 0;font-size:13px;color:#9ca3af;"><strong>Post ID:</strong> <code>%s</code></p>
+                    <div style="background:#0b0c10;border:1px solid #262936;border-radius:12px;padding:14px;margin-bottom:12px;">
+                      <div style="font-size:11px;font-weight:700;color:#9ca3af;margin-bottom:4px;">TEXTO DA IMAGEM</div>
+                      <div style="font-size:14px;line-height:1.5;color:#e5e7eb;">%s</div>
+                    </div>
+                    <div style="background:#0b0c10;border:1px solid #ef444466;border-radius:12px;padding:14px;">
+                      <div style="font-size:11px;font-weight:700;color:#fca5a5;margin-bottom:4px;">CONTEÚDO DO TICKET</div>
+                      <div style="font-size:14px;line-height:1.6;color:#ffffff;">%s</div>
+                    </div>
+                    %s
+                  </div>
+                </body>
+                </html>
+                """.formatted(
+                shortCode,
+                safePostType,
+                safeCategory,
+                safeReporter,
+                safeReporterEmail,
+                safeReported,
+                reportedUserId,
+                postId,
+                safeCaption,
+                safeTicketText,
+                imageBlockHtml
+        );
+
+        String contentType = (evidenceContentType == null || evidenceContentType.isBlank())
+                ? "image/jpeg"
+                : evidenceContentType;
+        String fileName = (evidenceFilename == null || evidenceFilename.isBlank())
+                ? "evidencia-" + shortCode + ".jpg"
+                : evidenceFilename;
+
+        CompletableFuture.runAsync(() -> {
+            try {
+                MimeMessage message = mailSender.createMimeMessage();
+                MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
+                String fromAddress = mailProperties.resolvedFrom();
+                if (fromAddress.contains("<")) {
+                    helper.setFrom(fromAddress);
+                } else {
+                    helper.setFrom(fromAddress, "FITRAA Moderação");
+                }
+                if (reporterEmail != null && !reporterEmail.isBlank()) {
+                    helper.setReplyTo(reporterEmail.trim());
+                }
+                helper.setTo(supportInbox);
+                helper.setSubject(subject);
+                helper.setText(plain, html);
+                if (hasInlineImage) {
+                    helper.addInline("reported-evidence", new ByteArrayResource(evidenceImageBytes), contentType);
+                    helper.addAttachment(fileName, new ByteArrayResource(evidenceImageBytes), contentType);
+                }
+                mailSender.send(message);
+                log.info("Moderation ticket {} dispatched to support inbox.", ticketId);
+            } catch (Exception ex) {
+                log.error("Failed to dispatch moderation report email for ticket {}: {}", ticketId, ex.getMessage());
+            }
         });
     }
 

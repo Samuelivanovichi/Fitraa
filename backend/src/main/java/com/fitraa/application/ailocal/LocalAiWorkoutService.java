@@ -20,7 +20,9 @@ import com.fitraa.domain.engine.GeneratedWorkoutPlan;
 import com.fitraa.domain.engine.LocalWorkoutEngine;
 import com.fitraa.domain.engine.SupplementAdvisorEngine;
 import com.fitraa.domain.engine.SupplementAdvisorEngine.SupplementPlanView;
+import com.fitraa.domain.engine.SupplementAdvisorEngine.WorkoutPerformanceSignals;
 import com.fitraa.domain.engine.ProgressionCoachEngine.SystemicCoachOverview;
+import com.fitraa.domain.model.TrainingLogStatus;
 import com.fitraa.domain.exception.BusinessRuleException;
 import com.fitraa.domain.exception.ResourceNotFoundException;
 import com.fitraa.domain.model.ActivityLevel;
@@ -322,7 +324,123 @@ public class LocalAiWorkoutService {
     ) {
         User user = userRepository.findById(authenticatedUserId).orElse(null);
         AppLanguage lang = resolveLanguage(requestedLanguage, user, acceptLanguage);
-        return SupplementAdvisorEngine.advise(user, lang);
+        WorkoutPerformanceSignals perf = buildSupplementPerformanceSignals(authenticatedUserId);
+        return SupplementAdvisorEngine.advise(user, perf, lang);
+    }
+
+    private WorkoutPerformanceSignals buildSupplementPerformanceSignals(UUID userId) {
+        if (userId == null) {
+            return WorkoutPerformanceSignals.empty();
+        }
+        LocalDate today = LocalDate.now();
+        LocalDate since30 = today.minusDays(29);
+        LocalDate since45 = today.minusDays(44);
+        List<TrainingLog> logs45 = trainingLogRepository.findByUserIdAndDateRange(userId, since45, today);
+        if (logs45 == null || logs45.isEmpty()) {
+            return WorkoutPerformanceSignals.empty();
+        }
+
+        int completed30 = 0;
+        int planned30 = 0;
+        int durationSumMin = 0;
+        int durationCount = 0;
+        Map<UUID, LocalDate> logDates = new HashMap<>();
+        for (TrainingLog log : logs45) {
+            logDates.put(log.getId(), log.getScheduledDate());
+            if (!log.getScheduledDate().isBefore(since30)) {
+                if (log.getStatus() == TrainingLogStatus.COMPLETED) {
+                    completed30++;
+                    if (log.getDurationSeconds() != null && log.getDurationSeconds() > 0) {
+                        durationSumMin += Math.max(15, log.getDurationSeconds() / 60);
+                        durationCount++;
+                    }
+                }
+                if (log.getStatus() != TrainingLogStatus.REST) {
+                    planned30++;
+                }
+            }
+        }
+
+        List<WorkoutSetLog> allSets = workoutSetLogRepository.findAllByUserIdOrdered(userId);
+        int sets30 = 0;
+        double volume30 = 0.0;
+        int rpeSum = 0;
+        int rpeCount = 0;
+        int failedCount = 0;
+        int repsSum = 0;
+        int repsCount = 0;
+
+        // Compare earlier half (days 45..22 ago) vs recent half (days 21..0 ago) best e1RM per exercise to detect plateau
+        LocalDate midSplit = today.minusDays(21);
+        Map<UUID, Double> earlyBest1Rm = new HashMap<>();
+        Map<UUID, Double> recentBest1Rm = new HashMap<>();
+
+        for (WorkoutSetLog s : allSets) {
+            LocalDate d = logDates.get(s.getTrainingLogId());
+            if (d == null) continue;
+            if (!d.isBefore(since30)) {
+                sets30++;
+                if (s.getRpe() != null && s.getRpe() > 0) {
+                    rpeSum += s.getRpe();
+                    rpeCount++;
+                }
+                if (!s.isCompletedToEnd()) {
+                    failedCount++;
+                }
+                if (s.getRepsCompleted() != null && s.getRepsCompleted() > 0) {
+                    repsSum += s.getRepsCompleted();
+                    repsCount++;
+                    if (s.getWeightUsed() != null && s.getWeightUsed().doubleValue() > 0) {
+                        volume30 += s.getWeightUsed().doubleValue() * s.getRepsCompleted();
+                    }
+                }
+            }
+            if (s.getWeightUsed() != null && s.getWeightUsed().doubleValue() > 0
+                    && s.getRepsCompleted() != null && s.getRepsCompleted() > 0) {
+                double e1rm = s.getWeightUsed().doubleValue() * (1.0 + s.getRepsCompleted() / 30.0);
+                if (d.isBefore(midSplit)) {
+                    earlyBest1Rm.merge(s.getExerciseId(), e1rm, Math::max);
+                } else {
+                    recentBest1Rm.merge(s.getExerciseId(), e1rm, Math::max);
+                }
+            }
+        }
+
+        int comparedExercises = 0;
+        int stagnantExercises = 0;
+        for (Map.Entry<UUID, Double> entry : recentBest1Rm.entrySet()) {
+            Double earlier = earlyBest1Rm.get(entry.getKey());
+            if (earlier != null && earlier > 0) {
+                comparedExercises++;
+                if (entry.getValue() <= earlier * 1.01) {
+                    stagnantExercises++;
+                }
+            }
+        }
+
+        boolean plateau = completed30 >= 8 && comparedExercises >= 3 && stagnantExercises >= Math.ceil(comparedExercises * 0.65);
+        double avgRpe = rpeCount > 0 ? Math.round(((double) rpeSum / rpeCount) * 10.0) / 10.0 : 0.0;
+        double failureRate = sets30 > 0 ? (double) failedCount / sets30 : 0.0;
+        double avgReps = repsCount > 0 ? (double) repsSum / repsCount : 0.0;
+        int avgWeeklySets = (int) Math.round(sets30 / 4.28);
+        double avgWeeklyVol = Math.round((volume30 / 4.28) * 10.0) / 10.0;
+        int avgDurMin = durationCount > 0 ? Math.round((float) durationSumMin / durationCount) : 0;
+        double adherence = planned30 > 0 ? Math.min(1.0, (double) completed30 / planned30) : 0.0;
+        boolean highFatigue = avgRpe >= 8.8 || failureRate >= 0.25 || avgWeeklySets >= 85;
+
+        return new WorkoutPerformanceSignals(
+                completed30,
+                planned30,
+                adherence,
+                avgWeeklySets,
+                avgWeeklyVol,
+                avgDurMin,
+                avgRpe,
+                failureRate,
+                avgReps,
+                plateau,
+                highFatigue
+        );
     }
 
     @Transactional(readOnly = true)

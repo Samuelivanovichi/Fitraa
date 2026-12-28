@@ -1,22 +1,22 @@
 package com.fitraa.infrastructure.persistence.adapter;
 
+import com.fitraa.domain.exercise.ExerciseSearchAliasEngine;
 import com.fitraa.domain.model.Exercise;
 import com.fitraa.domain.model.PageResult;
 import com.fitraa.domain.repository.ExerciseRepository;
 import com.fitraa.infrastructure.persistence.entity.ExerciseJpaEntity;
 import com.fitraa.infrastructure.persistence.repository.ExerciseJpaRepository;
 import jakarta.persistence.criteria.Predicate;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -26,8 +26,16 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ExerciseRepositoryAdapter implements ExerciseRepository {
 
+    private record IndexedExercise(
+            Exercise exercise,
+            String normalizedNamePt,
+            String searchDocument
+    ) {
+    }
+
     private final ExerciseJpaRepository jpaRepository;
     private volatile List<Exercise> cachedCatalog;
+    private volatile List<IndexedExercise> cachedIndexedCatalog;
     private volatile Map<UUID, Exercise> cachedById;
     private volatile DistinctFilters cachedFilters;
 
@@ -37,6 +45,7 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
 
     private void invalidateCatalogCache() {
         this.cachedCatalog = null;
+        this.cachedIndexedCatalog = null;
         this.cachedById = null;
         this.cachedFilters = null;
     }
@@ -89,23 +98,15 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
         return jpaRepository.findByExternalId(externalId).map(this::toDomain);
     }
 
-    private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
-
-    private static String normalizeText(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "";
-        }
-        String decomposed = Normalizer.normalize(raw.trim().toLowerCase(Locale.ROOT), Normalizer.Form.NFD);
-        return COMBINING_MARKS.matcher(decomposed).replaceAll("");
-    }
-
     @Override
     public PageResult<Exercise> search(SearchCriteria criteria) {
-        List<Exercise> snapshot = findAll();
-        if (snapshot != null && !snapshot.isEmpty()) {
-            String nameFilter = criteria.name() != null && !criteria.name().isBlank()
-                    ? normalizeText(criteria.name())
-                    : null;
+        findAll();
+        List<IndexedExercise> indexedSnapshot = this.cachedIndexedCatalog;
+        if (indexedSnapshot != null && !indexedSnapshot.isEmpty()) {
+            String fullQueryNorm = criteria.name() != null && !criteria.name().isBlank()
+                    ? ExerciseSearchAliasEngine.normalize(criteria.name())
+                    : "";
+            List<String> queryTokens = ExerciseSearchAliasEngine.tokenizeQuery(criteria.name());
             String bpFilter = criteria.bodyPart() != null && !criteria.bodyPart().isBlank()
                     ? criteria.bodyPart().trim().toLowerCase(Locale.ROOT)
                     : null;
@@ -116,10 +117,10 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
                     ? criteria.equipment().trim().toLowerCase(Locale.ROOT)
                     : null;
 
-            String[] tokens = nameFilter != null ? nameFilter.split("\\s+") : null;
-
-            List<Exercise> matched = new ArrayList<>();
-            for (Exercise ex : snapshot) {
+            record ScoredMatch(Exercise exercise, int score) {}
+            List<ScoredMatch> matched = new ArrayList<>();
+            for (IndexedExercise idx : indexedSnapshot) {
+                Exercise ex = idx.exercise();
                 if (bpFilter != null && (ex.getBodyPart() == null || !ex.getBodyPart().equalsIgnoreCase(bpFilter))) {
                     continue;
                 }
@@ -129,26 +130,23 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
                 if (eqFilter != null && (ex.getEquipment() == null || !ex.getEquipment().equalsIgnoreCase(eqFilter))) {
                     continue;
                 }
-                if (tokens != null && tokens.length > 0) {
-                    String haystack = normalizeText(
-                            (ex.getNamePt() != null ? ex.getNamePt() : "") + " "
-                            + (ex.getNameEn() != null ? ex.getNameEn() : "") + " "
-                            + (ex.getTargetMuscle() != null ? ex.getTargetMuscle() : "") + " "
-                            + (ex.getBodyPart() != null ? ex.getBodyPart() : "") + " "
-                            + (ex.getEquipment() != null ? ex.getEquipment() : "")
+                int score = 1;
+                if (!queryTokens.isEmpty()) {
+                    score = ExerciseSearchAliasEngine.scoreMatch(
+                            idx.searchDocument(),
+                            idx.normalizedNamePt(),
+                            queryTokens,
+                            fullQueryNorm
                     );
-                    boolean allMatch = true;
-                    for (String tk : tokens) {
-                        if (!tk.isEmpty() && !haystack.contains(tk)) {
-                            allMatch = false;
-                            break;
-                        }
-                    }
-                    if (!allMatch) {
+                    if (score <= 0) {
                         continue;
                     }
                 }
-                matched.add(ex);
+                matched.add(new ScoredMatch(ex, score));
+            }
+            if (!queryTokens.isEmpty()) {
+                matched.sort(Comparator.comparingInt(ScoredMatch::score).reversed()
+                        .thenComparing(m -> m.exercise().getNamePt() != null ? m.exercise().getNamePt() : ""));
             }
             int page = Math.max(0, criteria.page());
             int size = Math.max(1, criteria.size());
@@ -156,8 +154,9 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
             int from = Math.min(page * size, total);
             int to = Math.min(from + size, total);
             int totalPages = total == 0 ? 0 : (int) Math.ceil((double) total / size);
+            List<Exercise> pageItems = matched.subList(from, to).stream().map(ScoredMatch::exercise).toList();
             return new PageResult<>(
-                    matched.subList(from, to),
+                    pageItems,
                     page,
                     size,
                     total,
@@ -200,10 +199,23 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
                 .toList();
         if (!loaded.isEmpty()) {
             Map<UUID, Exercise> index = new LinkedHashMap<>(loaded.size() * 2);
+            List<IndexedExercise> indexed = new ArrayList<>(loaded.size());
             for (Exercise ex : loaded) {
                 index.put(ex.getId(), ex);
+                indexed.add(new IndexedExercise(
+                        ex,
+                        ExerciseSearchAliasEngine.normalize(ex.getNamePt()),
+                        ExerciseSearchAliasEngine.buildSearchDocument(
+                                ex.getNamePt(),
+                                ex.getNameEn(),
+                                ex.getBodyPart(),
+                                ex.getTargetMuscle(),
+                                ex.getEquipment()
+                        )
+                ));
             }
             this.cachedById = Collections.unmodifiableMap(index);
+            this.cachedIndexedCatalog = List.copyOf(indexed);
             this.cachedCatalog = List.copyOf(loaded);
             return this.cachedCatalog;
         }

@@ -4,6 +4,7 @@ import com.fitraa.application.exercise.port.MediaStoragePort;
 import com.fitraa.domain.exception.BadRequestException;
 import com.fitraa.domain.exception.ResourceNotFoundException;
 import com.fitraa.domain.model.User;
+import com.fitraa.domain.moderation.ContentModerationEngine;
 import com.fitraa.domain.repository.UserRepository;
 import com.fitraa.domain.security.OwnershipGuard;
 import java.awt.Color;
@@ -54,6 +55,7 @@ public class UserAvatarService {
         }
 
         DetectedImageFormat format = detectAndSanitize(rawBytes);
+        ContentModerationEngine.assertImageAllowed(format.sanitizedBytes(), file.getOriginalFilename());
 
         User user = userRepository.findById(authenticatedUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado."));

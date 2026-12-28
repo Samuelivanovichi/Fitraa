@@ -83,7 +83,8 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
                     && !AI_APPLY_PATH.equals(path)
                     && !SOCIAL_FRIEND_REQ_PATH.equals(path)
                     && !SOCIAL_JOINT_INVITE_PATH.equals(path)
-                    && !SOCIAL_POSTS_PATH.equals(path);
+                    && !SOCIAL_POSTS_PATH.equals(path)
+                    && !isSocialCommentOrReportPath(path);
         }
         if (HttpMethod.GET.matches(request.getMethod())) {
             return !isPublicShareLookupPath(path)
@@ -98,6 +99,11 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
             return !PRIVACY_CONSENT_PATH.equals(path);
         }
         return true;
+    }
+
+    private boolean isSocialCommentOrReportPath(String path) {
+        return path.startsWith(SOCIAL_POSTS_PATH + "/")
+                && (path.endsWith("/comments") || path.endsWith("/report"));
     }
 
     private boolean isPublicShareLookupPath(String path) {
@@ -177,6 +183,14 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
             action = "social:post";
             maxRequests = 12;
             window = Duration.ofSeconds(600);
+        } else if (path.endsWith("/comments") && path.startsWith(SOCIAL_POSTS_PATH + "/")) {
+            action = "social:comment";
+            maxRequests = 30;
+            window = Duration.ofSeconds(300);
+        } else if (path.endsWith("/report") && path.startsWith(SOCIAL_POSTS_PATH + "/")) {
+            action = "social:report";
+            maxRequests = 10;
+            window = Duration.ofSeconds(900);
         } else if (isPublicShareLookupPath(path)) {
             action = "share:lookup";
             maxRequests = properties.shareLookupMaxRequests();

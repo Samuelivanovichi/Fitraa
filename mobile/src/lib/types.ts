@@ -1227,7 +1227,20 @@ export interface CreateSupportTicketRequest {
 export type JointWorkoutMode = "SENDER_WORKOUT" | "RECEIVER_WORKOUT" | "HYBRID";
 export type JointWorkoutStatus = "PENDING" | "ACCEPTED" | "DECLINED" | "COMPLETED";
 export type WorkoutPostType = "STORY" | "FEED";
-export type ReactionEmoji = "FIRE" | "MUSCLE" | "CLAP";
+export type ReactionEmoji =
+  | "FIRE"
+  | "MUSCLE"
+  | "CLAP"
+  | "HEART"
+  | "TROPHY"
+  | "SHOCK";
+export type ReportReasonCategory =
+  | "SEXUAL_CONTENT"
+  | "VIOLENCE_AGGRESSION"
+  | "HARASSMENT_HATE"
+  | "OBSCENE_TEXT"
+  | "SPAM_SCAM"
+  | "OTHER";
 
 export interface FriendSummaryView {
   friendshipId: string;
@@ -1321,8 +1334,29 @@ export interface WorkoutPostView {
   streakDays: number;
   isMine: boolean;
   myReaction: ReactionEmoji | null;
-  reactionCounts: Record<ReactionEmoji, number>;
+  reactionCounts: Partial<Record<ReactionEmoji, number>>;
+  commentCount?: number;
   expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface PostCommentView {
+  id: string;
+  postId: string;
+  userId: string;
+  authorName: string;
+  authorAvatarUrl: string | null;
+  content: string;
+  isMine: boolean;
+  createdAt: string;
+}
+
+export interface ModerationTicketView {
+  id: string;
+  protocol: string;
+  reasonCategory: ReportReasonCategory | string;
+  status: string;
+  hiddenForReporter: boolean;
   createdAt: string;
 }
 

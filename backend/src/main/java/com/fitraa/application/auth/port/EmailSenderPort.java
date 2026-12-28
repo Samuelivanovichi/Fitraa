@@ -26,4 +26,23 @@ public interface EmailSenderPort {
     ) {
         // Optional hook
     }
+
+    default void sendModerationReportEmail(
+            UUID ticketId,
+            String reporterName,
+            String reporterEmail,
+            UUID reportedUserId,
+            String reportedUserName,
+            UUID postId,
+            String postType,
+            String reasonCategory,
+            String ticketContent,
+            String postCaption,
+            String evidenceMediaUrl,
+            byte[] evidenceImageBytes,
+            String evidenceContentType,
+            String evidenceFilename
+    ) {
+        // Optional hook
+    }
 }

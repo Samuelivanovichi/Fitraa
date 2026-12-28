@@ -112,4 +112,91 @@ class SupplementAdvisorEngineTest {
                 .contains("CREATINE", "WHEY_PROTEIN", "CAFFEINE", "BETA_ALANINE", "INTRA_CARBS", "ELECTROLYTES")
                 .doesNotContain("CAFFEINE_LOW", "JOINT_COLLAGEN");
     }
+
+    @Test
+    void shouldStudyHardgainerForWeightGainAndRecommendMassGainer() {
+        User hardgainer = new User(
+                UUID.randomUUID(),
+                "lucas@fitraa.test",
+                "hash",
+                "Lucas Almeida",
+                new BigDecimal("58.0"),
+                new BigDecimal("180.0"), // BMI ~17.9
+                22,
+                Sex.MALE,
+                FitnessLevel.INTERMEDIATE,
+                65,
+                WeightUnit.KG,
+                true,
+                true,
+                TrainingGoal.HYPERTROPHY,
+                10,
+                5,
+                EquipmentAccess.FULL_GYM,
+                new BigDecimal("7.5"),
+                StressLevel.LOW,
+                RecoveryCapacity.HIGH,
+                new BigDecimal("9.5"),
+                null,
+                List.of(),
+                List.of("chest", "back"),
+                null,
+                Instant.now(),
+                Instant.now()
+        );
+        SupplementAdvisorEngine.WorkoutPerformanceSignals perf =
+                new SupplementAdvisorEngine.WorkoutPerformanceSignals(18, 20, 0.9, 72, 28000, 70, 8.2, 0.08, 10.0, false, false);
+
+        SupplementPlanView plan = SupplementAdvisorEngine.advise(hardgainer, perf, AppLanguage.PT_BR);
+
+        assertThat(plan.storeProfile().buyerArchetype()).isEqualTo("HARDGAINER_WEIGHT_GAIN");
+        assertThat(plan.items()).extracting(SupplementAdvisorEngine.SupplementItemView::code)
+                .contains("MASS_GAINER", "CREATINE", "WHEY_PROTEIN");
+        assertThat(plan.storeProfile().priorityStoreCategories()).contains("mass_gainer");
+    }
+
+    @Test
+    void shouldStudyFatLossUserAvoidMassGainerAndGuardStimulantsWhenFatigued() {
+        User cuttingUser = new User(
+                UUID.randomUUID(),
+                "carla@fitraa.test",
+                "hash",
+                "Carla Souza",
+                new BigDecimal("82.0"),
+                new BigDecimal("165.0"), // BMI ~30.1
+                34,
+                Sex.FEMALE,
+                FitnessLevel.INTERMEDIATE,
+                60,
+                WeightUnit.KG,
+                true,
+                true,
+                TrainingGoal.FAT_LOSS,
+                14,
+                4,
+                EquipmentAccess.FULL_GYM,
+                new BigDecimal("6.0"),
+                StressLevel.HIGH,
+                RecoveryCapacity.MODERATE,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                null,
+                Instant.now(),
+                Instant.now()
+        );
+        SupplementAdvisorEngine.WorkoutPerformanceSignals fatiguedPerf =
+                new SupplementAdvisorEngine.WorkoutPerformanceSignals(15, 16, 0.94, 68, 22000, 62, 9.1, 0.30, 13.0, true, true);
+
+        SupplementPlanView plan = SupplementAdvisorEngine.advise(cuttingUser, fatiguedPerf, AppLanguage.PT_BR);
+
+        assertThat(plan.items()).extracting(SupplementAdvisorEngine.SupplementItemView::code)
+                .contains("WHEY_PROTEIN", "CREATINE", "SOLUBLE_FIBER", "MAGNESIUM", "PRE_WORKOUT_STIM_FREE")
+                .doesNotContain("MASS_GAINER", "CAFFEINE");
+        assertThat(plan.storeProfile().avoidedOrGuardedCategories())
+                .anyMatch(g -> g.startsWith("AVOID_MASS_GAINER"))
+                .anyMatch(g -> g.startsWith("CAP_HIGH_STIMULANTS"));
+        assertThat(plan.storeProfile().performanceInsights()).isNotEmpty();
+    }
 }

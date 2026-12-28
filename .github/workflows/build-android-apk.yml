@@ -69,8 +69,10 @@ jobs:
           TAG="v${APP_VERSION}"
           # Padrão fixo de notas de atualização: lista curta, direta e humanizada
           NOTES=$(printf '%s\n' \
-            "- Bug corrigido: cada um dos 8 sons de alarme agora toca com timbre próprio e distinto;" \
-            "- Melhoria: notas de atualização padronizadas em lista curta e direta.")
+            "- Novidade: stories separados por perfil no estilo Instagram, com 6 reações e comentários;" \
+            "- Novidade: posts do feed agora duram 7 dias e suportam 6 reações e comentários;" \
+            "- Segurança: filtro automático de imagens sensíveis e textos obscenos + denúncia via ticket ao suporte;" \
+            "- Melhoria: pesquisa de exercícios agora reconhece nomes populares e regionais sem acentos ou hífens.")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" FITRAA.apk --clobber
           else

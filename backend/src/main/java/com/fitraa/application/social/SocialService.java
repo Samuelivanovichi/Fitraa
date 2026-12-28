@@ -1,5 +1,6 @@
 package com.fitraa.application.social;
 
+import com.fitraa.application.auth.port.EmailSenderPort;
 import com.fitraa.application.calendar.AnnualCalendarService;
 import com.fitraa.application.exercise.port.MediaStoragePort;
 import com.fitraa.application.progress.UserProgressService;
@@ -24,6 +25,7 @@ import com.fitraa.domain.model.TrainingTechnique;
 import com.fitraa.domain.model.WorkoutItem;
 import com.fitraa.domain.model.WorkoutSetLog;
 import com.fitraa.domain.model.WorkoutSplit;
+import com.fitraa.domain.moderation.ContentModerationEngine;
 import com.fitraa.domain.repository.ExerciseRepository;
 import com.fitraa.domain.repository.SplitDayRepository;
 import com.fitraa.domain.repository.TrainingLogRepository;
@@ -32,12 +34,16 @@ import com.fitraa.domain.repository.WorkoutSetLogRepository;
 import com.fitraa.domain.repository.WorkoutSplitRepository;
 import com.fitraa.infrastructure.persistence.entity.FriendshipJpaEntity;
 import com.fitraa.infrastructure.persistence.entity.JointWorkoutInviteJpaEntity;
+import com.fitraa.infrastructure.persistence.entity.SocialModerationTicketJpaEntity;
 import com.fitraa.infrastructure.persistence.entity.UserJpaEntity;
+import com.fitraa.infrastructure.persistence.entity.WorkoutPostCommentJpaEntity;
 import com.fitraa.infrastructure.persistence.entity.WorkoutPostJpaEntity;
 import com.fitraa.infrastructure.persistence.entity.WorkoutPostReactionJpaEntity;
 import com.fitraa.infrastructure.persistence.repository.FriendshipJpaRepository;
 import com.fitraa.infrastructure.persistence.repository.JointWorkoutInviteJpaRepository;
+import com.fitraa.infrastructure.persistence.repository.SocialModerationTicketJpaRepository;
 import com.fitraa.infrastructure.persistence.repository.UserJpaRepository;
+import com.fitraa.infrastructure.persistence.repository.WorkoutPostCommentJpaRepository;
 import com.fitraa.infrastructure.persistence.repository.WorkoutPostJpaRepository;
 import com.fitraa.infrastructure.persistence.repository.WorkoutPostReactionJpaRepository;
 import java.io.IOException;
@@ -70,14 +76,20 @@ public class SocialService {
 
     private static final Set<String> VALID_JOINT_MODES = Set.of("SENDER_WORKOUT", "RECEIVER_WORKOUT", "HYBRID");
     private static final Set<String> VALID_POST_TYPES = Set.of("STORY", "FEED");
-    private static final Set<String> VALID_EMOJIS = Set.of("FIRE", "MUSCLE", "CLAP");
+    private static final Set<String> VALID_EMOJIS = Set.of("FIRE", "MUSCLE", "CLAP", "HEART", "TROPHY", "SHOCK");
+    private static final Set<String> VALID_REPORT_REASONS = Set.of(
+            "SEXUAL_CONTENT", "VIOLENCE_AGGRESSION", "HARASSMENT_HATE", "OBSCENE_TEXT", "SPAM_SCAM", "OTHER"
+    );
     private static final Duration STORY_TTL = Duration.ofHours(24);
+    private static final Duration FEED_TTL = Duration.ofDays(7);
     private static final int MAX_FEED_POSTS = 40;
 
     private final FriendshipJpaRepository friendshipRepository;
     private final JointWorkoutInviteJpaRepository jointInviteRepository;
     private final WorkoutPostJpaRepository postRepository;
     private final WorkoutPostReactionJpaRepository reactionRepository;
+    private final WorkoutPostCommentJpaRepository commentRepository;
+    private final SocialModerationTicketJpaRepository moderationTicketRepository;
     private final UserJpaRepository userJpaRepository;
     private final TrainingLogRepository trainingLogRepository;
     private final WorkoutSetLogRepository workoutSetLogRepository;
@@ -86,12 +98,15 @@ public class SocialService {
     private final WorkoutItemRepository workoutItemRepository;
     private final ExerciseRepository exerciseRepository;
     private final MediaStoragePort mediaStoragePort;
+    private final EmailSenderPort emailSenderPort;
 
     public SocialService(
             FriendshipJpaRepository friendshipRepository,
             JointWorkoutInviteJpaRepository jointInviteRepository,
             WorkoutPostJpaRepository postRepository,
             WorkoutPostReactionJpaRepository reactionRepository,
+            WorkoutPostCommentJpaRepository commentRepository,
+            SocialModerationTicketJpaRepository moderationTicketRepository,
             UserJpaRepository userJpaRepository,
             TrainingLogRepository trainingLogRepository,
             WorkoutSetLogRepository workoutSetLogRepository,
@@ -99,12 +114,15 @@ public class SocialService {
             SplitDayRepository splitDayRepository,
             WorkoutItemRepository workoutItemRepository,
             ExerciseRepository exerciseRepository,
-            MediaStoragePort mediaStoragePort
+            MediaStoragePort mediaStoragePort,
+            EmailSenderPort emailSenderPort
     ) {
         this.friendshipRepository = friendshipRepository;
         this.jointInviteRepository = jointInviteRepository;
         this.postRepository = postRepository;
         this.reactionRepository = reactionRepository;
+        this.commentRepository = commentRepository;
+        this.moderationTicketRepository = moderationTicketRepository;
         this.userJpaRepository = userJpaRepository;
         this.trainingLogRepository = trainingLogRepository;
         this.workoutSetLogRepository = workoutSetLogRepository;
@@ -113,6 +131,7 @@ public class SocialService {
         this.workoutItemRepository = workoutItemRepository;
         this.exerciseRepository = exerciseRepository;
         this.mediaStoragePort = mediaStoragePort;
+        this.emailSenderPort = emailSenderPort;
     }
 
     @Transactional(readOnly = true)
@@ -302,9 +321,13 @@ public class SocialService {
                 })
                 .toList();
 
-        // Stories (active 24h) & Feed posts
-        List<WorkoutPostJpaEntity> storyEntities = postRepository.findActiveStories(circleIds, now);
-        List<WorkoutPostJpaEntity> feedEntities = postRepository.findFeedPosts(circleIds).stream()
+        // Stories (active 24h) & Feed posts (active 7 days), excluding posts reported & hidden by me
+        Set<UUID> hiddenPostIds = new HashSet<>(moderationTicketRepository.findHiddenPostIdsForReporter(meId));
+        List<WorkoutPostJpaEntity> storyEntities = postRepository.findActiveStories(circleIds, now).stream()
+                .filter(p -> !hiddenPostIds.contains(p.getId()))
+                .toList();
+        List<WorkoutPostJpaEntity> feedEntities = postRepository.findActiveFeedPosts(circleIds, now).stream()
+                .filter(p -> !hiddenPostIds.contains(p.getId()))
                 .limit(MAX_FEED_POSTS)
                 .toList();
 
@@ -316,12 +339,25 @@ public class SocialService {
                 ? Map.of()
                 : reactionRepository.findByPostIdIn(allPostIds).stream()
                         .collect(Collectors.groupingBy(WorkoutPostReactionJpaEntity::getPostId));
+        Map<UUID, Integer> commentCountsByPost = loadCommentCounts(allPostIds);
 
         List<WorkoutPostView> stories = storyEntities.stream()
-                .map(p -> toPostView(p, usersById.get(p.getUserId()), reactionsByPost.getOrDefault(p.getId(), List.of()), meId))
+                .map(p -> toPostView(
+                        p,
+                        usersById.get(p.getUserId()),
+                        reactionsByPost.getOrDefault(p.getId(), List.of()),
+                        commentCountsByPost.getOrDefault(p.getId(), 0),
+                        meId
+                ))
                 .toList();
         List<WorkoutPostView> feedPosts = feedEntities.stream()
-                .map(p -> toPostView(p, usersById.get(p.getUserId()), reactionsByPost.getOrDefault(p.getId(), List.of()), meId))
+                .map(p -> toPostView(
+                        p,
+                        usersById.get(p.getUserId()),
+                        reactionsByPost.getOrDefault(p.getId(), List.of()),
+                        commentCountsByPost.getOrDefault(p.getId(), 0),
+                        meId
+                ))
                 .toList();
 
         // Leaderboard (28 days)
@@ -482,17 +518,30 @@ public class SocialService {
         String activeSplitType = activeSplitOpt.map(s -> s.getSplitType() != null ? s.getSplitType().name() : null).orElse(null);
         Integer daysPerWeek = activeSplitOpt.map(WorkoutSplit::getDaysPerWeek).orElse(null);
 
+        Set<UUID> hiddenPostIds = new HashSet<>(moderationTicketRepository.findHiddenPostIdsForReporter(meId));
         List<WorkoutPostJpaEntity> friendPosts = new ArrayList<>();
-        friendPosts.addAll(postRepository.findActiveStories(List.of(friendUserId), now));
-        friendPosts.addAll(postRepository.findFeedPosts(List.of(friendUserId)).stream().limit(12).toList());
+        friendPosts.addAll(postRepository.findActiveStories(List.of(friendUserId), now).stream()
+                .filter(p -> !hiddenPostIds.contains(p.getId()))
+                .toList());
+        friendPosts.addAll(postRepository.findActiveFeedPosts(List.of(friendUserId), now).stream()
+                .filter(p -> !hiddenPostIds.contains(p.getId()))
+                .limit(12)
+                .toList());
         List<UUID> postIds = friendPosts.stream().map(WorkoutPostJpaEntity::getId).toList();
         Map<UUID, List<WorkoutPostReactionJpaEntity>> reactionsByPost = postIds.isEmpty()
                 ? Map.of()
                 : reactionRepository.findByPostIdIn(postIds).stream()
                         .collect(Collectors.groupingBy(WorkoutPostReactionJpaEntity::getPostId));
+        Map<UUID, Integer> commentCountsByPost = loadCommentCounts(postIds);
 
         List<WorkoutPostView> recentPosts = friendPosts.stream()
-                .map(p -> toPostView(p, friend, reactionsByPost.getOrDefault(p.getId(), List.of()), meId))
+                .map(p -> toPostView(
+                        p,
+                        friend,
+                        reactionsByPost.getOrDefault(p.getId(), List.of()),
+                        commentCountsByPost.getOrDefault(p.getId(), 0),
+                        meId
+                ))
                 .toList();
 
         return new FriendProfileView(
@@ -665,6 +714,7 @@ public class SocialService {
         if (note != null && note.length() > 400) {
             note = note.substring(0, 400);
         }
+        ContentModerationEngine.assertTextAllowed(note);
 
         UserJpaEntity sender = userJpaRepository.findById(meId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado."));
@@ -794,6 +844,7 @@ public class SocialService {
         if (caption != null && caption.length() > 280) {
             caption = caption.substring(0, 280);
         }
+        ContentModerationEngine.assertTextAllowed(caption);
 
         byte[] rawBytes;
         try {
@@ -802,6 +853,7 @@ public class SocialService {
             throw new BadRequestException("invalid-photo", "Não foi possível ler a imagem enviada.");
         }
         UserAvatarService.DetectedImageFormat sanitized = UserAvatarService.detectAndSanitize(rawBytes);
+        ContentModerationEngine.assertImageAllowed(sanitized.sanitizedBytes(), file.getOriginalFilename());
 
         UserJpaEntity author = userJpaRepository.findById(meId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado."));
@@ -819,7 +871,7 @@ public class SocialService {
         mediaStoragePort.upload(objectKey, sanitized.sanitizedBytes(), sanitized.contentType());
 
         Instant now = Instant.now();
-        Instant expiresAt = "STORY".equals(postType) ? now.plus(STORY_TTL) : null;
+        Instant expiresAt = "STORY".equals(postType) ? now.plus(STORY_TTL) : now.plus(FEED_TTL);
 
         WorkoutPostJpaEntity saved = postRepository.save(new WorkoutPostJpaEntity(
                 postId,
@@ -834,26 +886,16 @@ public class SocialService {
                 now
         ));
 
-        return toPostView(saved, author, List.of(), meId);
+        return toPostView(saved, author, List.of(), 0, meId);
     }
 
     @Transactional
     public WorkoutPostView toggleReaction(UUID meId, UUID postId, String rawEmoji) {
         String emoji = rawEmoji == null ? "" : rawEmoji.trim().toUpperCase();
         if (!VALID_EMOJIS.contains(emoji)) {
-            throw new BadRequestException("invalid-emoji", "Reação inválida. Use FIRE, MUSCLE ou CLAP.");
+            throw new BadRequestException("invalid-emoji", "Reação inválida.");
         }
-        WorkoutPostJpaEntity post = postRepository.findById(postId)
-                .orElseThrow(() -> new ResourceNotFoundException("Publicação não encontrada."));
-
-        if (!post.getUserId().equals(meId)) {
-            boolean isFriend = friendshipRepository.findBetween(meId, post.getUserId())
-                    .map(f -> "ACCEPTED".equals(f.getStatus()))
-                    .orElse(false);
-            if (!isFriend) {
-                throw new ForbiddenOperationException("Apenas amigos podem reagir a esta publicação.");
-            }
-        }
+        WorkoutPostJpaEntity post = assertCanAccessPost(meId, postId);
 
         Optional<WorkoutPostReactionJpaEntity> existing = reactionRepository.findByPostIdAndUserId(postId, meId);
         if (existing.isPresent()) {
@@ -872,7 +914,209 @@ public class SocialService {
 
         UserJpaEntity author = userJpaRepository.findById(post.getUserId()).orElse(null);
         List<WorkoutPostReactionJpaEntity> reactions = reactionRepository.findByPostIdIn(List.of(postId));
-        return toPostView(post, author, reactions, meId);
+        int commentCount = loadCommentCounts(List.of(postId)).getOrDefault(postId, 0);
+        return toPostView(post, author, reactions, commentCount, meId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PostCommentView> listComments(UUID meId, UUID postId) {
+        assertCanAccessPost(meId, postId);
+        List<WorkoutPostCommentJpaEntity> entities = commentRepository.findByPostIdOrderByCreatedAtAsc(postId);
+        if (entities.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> authorIds = entities.stream().map(WorkoutPostCommentJpaEntity::getUserId).collect(Collectors.toSet());
+        Map<UUID, UserJpaEntity> authors = userJpaRepository.findAllById(authorIds).stream()
+                .collect(Collectors.toMap(UserJpaEntity::getId, Function.identity()));
+        return entities.stream().map(c -> {
+            UserJpaEntity u = authors.get(c.getUserId());
+            return new PostCommentView(
+                    c.getId(),
+                    c.getPostId(),
+                    c.getUserId(),
+                    u != null ? u.getFullName() : "Atleta",
+                    resolveAvatar(u),
+                    c.getContent(),
+                    c.getUserId().equals(meId),
+                    c.getCreatedAt()
+            );
+        }).toList();
+    }
+
+    @Transactional
+    public PostCommentView addComment(UUID meId, UUID postId, String rawContent) {
+        assertCanAccessPost(meId, postId);
+        String content = rawContent == null ? "" : rawContent.trim();
+        if (content.isEmpty() || content.length() > 320) {
+            throw new BadRequestException("invalid-comment", "Escreva um comentário entre 1 e 320 caracteres.");
+        }
+        ContentModerationEngine.assertTextAllowed(content);
+
+        UserJpaEntity author = userJpaRepository.findById(meId)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado."));
+
+        WorkoutPostCommentJpaEntity saved = commentRepository.save(new WorkoutPostCommentJpaEntity(
+                UUID.randomUUID(),
+                postId,
+                meId,
+                content,
+                Instant.now()
+        ));
+
+        return new PostCommentView(
+                saved.getId(),
+                saved.getPostId(),
+                saved.getUserId(),
+                author.getFullName(),
+                resolveAvatar(author),
+                saved.getContent(),
+                true,
+                saved.getCreatedAt()
+        );
+    }
+
+    @Transactional
+    public void deleteComment(UUID meId, UUID postId, UUID commentId) {
+        WorkoutPostJpaEntity post = postRepository.findById(postId)
+                .orElseThrow(() -> new ResourceNotFoundException("Publicação não encontrada."));
+        WorkoutPostCommentJpaEntity comment = commentRepository.findById(commentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Comentário não encontrado."));
+        if (!comment.getPostId().equals(postId)) {
+            throw new ResourceNotFoundException("Comentário não pertence a esta publicação.");
+        }
+        if (!comment.getUserId().equals(meId) && !post.getUserId().equals(meId)) {
+            throw new ForbiddenOperationException("Você só pode excluir seus próprios comentários ou comentários em sua publicação.");
+        }
+        commentRepository.delete(comment);
+    }
+
+    @Transactional
+    public ModerationTicketView reportPost(
+            UUID meId,
+            UUID postId,
+            String rawReasonCategory,
+            String rawTicketContent,
+            Boolean hideForReporter
+    ) {
+        WorkoutPostJpaEntity post = assertCanAccessPost(meId, postId);
+        if (post.getUserId().equals(meId)) {
+            throw new BusinessRuleException("cannot-report-own-post", "Você pode excluir sua própria publicação diretamente.");
+        }
+        if (moderationTicketRepository.existsByReporterUserIdAndPostId(meId, postId)) {
+            throw new ConflictException("Você já enviou uma denúncia para esta publicação. Nossa equipe está analisando.");
+        }
+
+        String category = (rawReasonCategory == null || rawReasonCategory.isBlank())
+                ? "OTHER"
+                : rawReasonCategory.trim().toUpperCase();
+        if (!VALID_REPORT_REASONS.contains(category)) {
+            category = "OTHER";
+        }
+        String ticketText = rawTicketContent == null ? "" : rawTicketContent.trim();
+        if (ticketText.length() < 8 || ticketText.length() > 1000) {
+            throw new BadRequestException("invalid-report-text", "Descreva o motivo da denúncia (mínimo 8 caracteres).");
+        }
+
+        UserJpaEntity reporter = userJpaRepository.findById(meId)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado."));
+        UserJpaEntity reported = userJpaRepository.findById(post.getUserId()).orElse(null);
+
+        UUID ticketId = UUID.randomUUID();
+        String evidenceKey = post.getMediaObjectKey();
+        byte[] evidenceBytes = null;
+        String evidenceContentType = "image/jpeg";
+        String evidenceExt = "jpg";
+
+        // Snapshot & preserve the reported image separately so deleting the post never destroys evidence
+        Optional<MediaStoragePort.StoredMedia> storedOpt = mediaStoragePort.download(post.getMediaObjectKey());
+        if (storedOpt.isPresent()) {
+            MediaStoragePort.StoredMedia stored = storedOpt.get();
+            evidenceBytes = stored.content();
+            if (stored.contentType() != null && !stored.contentType().isBlank()) {
+                evidenceContentType = stored.contentType();
+                if (evidenceContentType.contains("png")) evidenceExt = "png";
+                else if (evidenceContentType.contains("webp")) evidenceExt = "webp";
+            }
+            String preservedKey = "moderation/" + ticketId + "." + evidenceExt;
+            mediaStoragePort.upload(preservedKey, evidenceBytes, evidenceContentType);
+            evidenceKey = preservedKey;
+        }
+
+        boolean hide = hideForReporter == null || hideForReporter;
+        Instant now = Instant.now();
+        SocialModerationTicketJpaEntity saved = moderationTicketRepository.save(
+                new SocialModerationTicketJpaEntity(
+                        ticketId,
+                        meId,
+                        post.getUserId(),
+                        post.getId(),
+                        post.getPostType(),
+                        category,
+                        ticketText,
+                        post.getCaption(),
+                        evidenceKey,
+                        hide,
+                        "OPEN",
+                        now
+                )
+        );
+
+        String protocol = ticketId.toString().substring(0, 8).toUpperCase();
+        emailSenderPort.sendModerationReportEmail(
+                ticketId,
+                reporter.getFullName(),
+                reporter.getEmail(),
+                post.getUserId(),
+                reported != null ? reported.getFullName() : "Atleta",
+                post.getId(),
+                post.getPostType(),
+                category,
+                ticketText,
+                post.getCaption(),
+                mediaStoragePort.resolveUrl(post.getMediaObjectKey()),
+                evidenceBytes,
+                evidenceContentType,
+                "denuncia-" + protocol + "." + evidenceExt
+        );
+
+        return new ModerationTicketView(
+                saved.getId(),
+                protocol,
+                saved.getReasonCategory(),
+                saved.getStatus(),
+                saved.isHideForReporter(),
+                saved.getCreatedAt()
+        );
+    }
+
+    private WorkoutPostJpaEntity assertCanAccessPost(UUID meId, UUID postId) {
+        WorkoutPostJpaEntity post = postRepository.findById(postId)
+                .orElseThrow(() -> new ResourceNotFoundException("Publicação não encontrada."));
+        if (post.getExpiresAt() != null && post.getExpiresAt().isBefore(Instant.now())) {
+            throw new ResourceNotFoundException("Esta publicação já expirou.");
+        }
+        if (!post.getUserId().equals(meId)) {
+            boolean isFriend = friendshipRepository.findBetween(meId, post.getUserId())
+                    .map(f -> "ACCEPTED".equals(f.getStatus()))
+                    .orElse(false);
+            if (!isFriend) {
+                throw new ForbiddenOperationException("Apenas amigos podem interagir com esta publicação.");
+            }
+        }
+        return post;
+    }
+
+    private Map<UUID, Integer> loadCommentCounts(Collection<UUID> postIds) {
+        if (postIds == null || postIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, Integer> counts = new HashMap<>();
+        for (Object[] row : commentRepository.countByPostIdIn(postIds)) {
+            if (row != null && row.length >= 2 && row[0] instanceof UUID pid && row[1] instanceof Number cnt) {
+                counts.put(pid, cnt.intValue());
+            }
+        }
+        return counts;
     }
 
     @Transactional
@@ -1263,12 +1507,16 @@ public class SocialService {
             WorkoutPostJpaEntity p,
             UserJpaEntity author,
             List<WorkoutPostReactionJpaEntity> reactions,
+            int commentCount,
             UUID meId
     ) {
         Map<String, Integer> counts = new LinkedHashMap<>();
         counts.put("FIRE", 0);
         counts.put("MUSCLE", 0);
         counts.put("CLAP", 0);
+        counts.put("HEART", 0);
+        counts.put("TROPHY", 0);
+        counts.put("SHOCK", 0);
         String myReaction = null;
         for (WorkoutPostReactionJpaEntity r : reactions) {
             counts.merge(r.getEmoji(), 1, Integer::sum);
@@ -1289,6 +1537,7 @@ public class SocialService {
                 p.getUserId().equals(meId),
                 myReaction,
                 counts,
+                commentCount,
                 p.getExpiresAt(),
                 p.getCreatedAt()
         );
@@ -1460,7 +1709,30 @@ public class SocialService {
             boolean isMine,
             String myReaction,
             Map<String, Integer> reactionCounts,
+            int commentCount,
             Instant expiresAt,
+            Instant createdAt
+    ) {
+    }
+
+    public record PostCommentView(
+            UUID id,
+            UUID postId,
+            UUID userId,
+            String authorName,
+            String authorAvatarUrl,
+            String content,
+            boolean isMine,
+            Instant createdAt
+    ) {
+    }
+
+    public record ModerationTicketView(
+            UUID id,
+            String protocol,
+            String reasonCategory,
+            String status,
+            boolean hiddenForReporter,
             Instant createdAt
     ) {
     }

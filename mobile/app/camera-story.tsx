@@ -157,7 +157,7 @@ export default function CameraStoryScreen() {
                         fontWeight: "800",
                       }}
                     >
-                      {t === "STORY" ? "Story 24h" : "Feed"}
+                      {t === "STORY" ? "Story 24h" : "Feed 7d"}
                     </Text>
                   </Pressable>
                 );
@@ -235,16 +235,16 @@ export default function CameraStoryScreen() {
     return (
       <SafeAreaView style={[styles.blackSafe, styles.centered, { padding: 24 }]}>
         <Camera size={42} color={colors.accent} />
-        <Text style={styles.permTitle}>Camera para registrar seu treino</Text>
+        <Text style={styles.permTitle}>Câmera para registrar seu treino</Text>
         <Text style={styles.permSub}>
-          Tire fotos rapidas para seus Stories e Feed ou escolha da galeria.
+          Tire fotos rápidas para seus Stories (24h) e Feed (7 dias) ou escolha da galeria.
         </Text>
         <Pressable
           onPress={requestPermission}
           style={[styles.permBtn, { backgroundColor: colors.accent }]}
         >
           <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 15 }}>
-            Permitir camera
+            Permitir câmera
           </Text>
         </Pressable>
         <Pressable onPress={handlePickGallery} style={styles.permSecondary}>

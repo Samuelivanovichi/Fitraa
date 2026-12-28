@@ -1,10 +1,15 @@
 import * as SQLite from "expo-sqlite";
 import { exercisesApi } from "./endpoints";
+import {
+  buildLocalExerciseSearchDocument,
+  normalizeExerciseSearch,
+  tokenizeExerciseQuery,
+} from "./exerciseSearchAliases";
 import type { ExercisePageResponse, ExerciseSummary } from "./types";
 
-// Banco SQLite PRÓPRIO e isolado para o catálogo de 1.324 exercícios:
+// Banco SQLite PRÓPRIO e isolado para o catálogo de 1.324 exercícios com apelidos PT-BR/regionais:
 // nunca trava nem disputa lock com o cache das abas do app!
-const CATALOG_DB_NAME = "fitraa_catalog_v2.db";
+const CATALOG_DB_NAME = "fitraa_catalog_v3.db";
 const CATALOG_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 dias em disco
 const MIN_EXPECTED_EXERCISES = 1000;
 const INSERT_BATCH_SIZE = 100;
@@ -61,14 +66,6 @@ async function getCatalogDb(): Promise<SQLite.SQLiteDatabase | null> {
   })();
 
   return catalogDbOpening;
-}
-
-function normalizeSearch(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
 }
 
 export async function getLocalCatalogCount(): Promise<number> {
@@ -131,9 +128,14 @@ export async function syncLocalCatalogIfNeeded(force = false): Promise<number> {
           const bodyPart = (ex.bodyPart || "").toLowerCase();
           const targetMuscle = (ex.targetMuscle || "").toLowerCase();
           const equipment = (ex.equipment || "").toLowerCase();
-          const searchText = normalizeSearch(
-            `${namePt} ${nameEn} ${targetMuscle} ${bodyPart} ${equipment}`
-          );
+          const searchText = buildLocalExerciseSearchDocument({
+            namePt,
+            nameEn,
+            bodyPart,
+            targetMuscle,
+            equipment,
+            searchAliases: ex.searchAliases,
+          });
           params.push(
             ex.id,
             namePt,
@@ -203,11 +205,11 @@ export async function searchLocalCatalog(params: {
     whereClauses.push("equipment = ?");
     bindValues.push(params.equipment.trim().toLowerCase());
   }
-  if (params.name && params.name.trim()) {
-    const tokens = normalizeSearch(params.name)
-      .split(/\s+/)
-      .filter((t) => t.length > 0);
-    for (const tk of tokens) {
+  const normalizedQuery = params.name ? normalizeExerciseSearch(params.name) : "";
+  const queryTokens = params.name ? tokenizeExerciseQuery(params.name) : [];
+
+  if (queryTokens.length > 0) {
+    for (const tk of queryTokens) {
       whereClauses.push("search_text LIKE ?");
       bindValues.push(`%${tk}%`);
     }
@@ -223,6 +225,20 @@ export async function searchLocalCatalog(params: {
     );
     const totalElements = totalRow?.cnt ?? 0;
 
+    // Order exact/prefix/popular-alias matches before generic alphabetical fallback
+    const orderSql = normalizedQuery
+      ? `ORDER BY
+           CASE
+             WHEN lower(name_pt) LIKE ? THEN 0
+             WHEN search_text LIKE ? THEN 1
+             ELSE 2
+           END ASC,
+           name_pt ASC`
+      : "ORDER BY name_pt ASC";
+    const orderParams = normalizedQuery
+      ? [`${normalizedQuery}%`, `%${normalizedQuery}%`]
+      : [];
+
     const rows = await db.getAllAsync<{
       id: string;
       name_pt: string;
@@ -234,9 +250,9 @@ export async function searchLocalCatalog(params: {
     }>(
       `SELECT id, name_pt, name_en, body_part, target_muscle, equipment, media_url
        FROM exercises_catalog ${whereSql}
-       ORDER BY name_pt ASC
+       ${orderSql}
        LIMIT ? OFFSET ?`,
-      [...bindValues, size, offset]
+      [...bindValues, ...orderParams, size, offset]
     );
 
     const content: ExerciseSummary[] = rows.map((r) => ({

@@ -2,6 +2,7 @@ package com.fitraa.application.exercise;
 
 import com.fitraa.application.exercise.port.ExerciseCatalogCachePort;
 import com.fitraa.application.exercise.port.MediaStoragePort;
+import com.fitraa.domain.exercise.ExerciseSearchAliasEngine;
 import com.fitraa.domain.model.Exercise;
 import com.fitraa.domain.model.PageResult;
 import com.fitraa.domain.repository.ExerciseRepository;
@@ -63,7 +64,8 @@ public class SearchExercisesUseCase {
             String bodyPart,
             String targetMuscle,
             String equipment,
-            String mediaUrl
+            String mediaUrl,
+            String searchAliases
     ) {
     }
 
@@ -80,7 +82,14 @@ public class SearchExercisesUseCase {
                         ex.getBodyPart(),
                         ex.getTargetMuscle(),
                         ex.getEquipment(),
-                        mediaStorage.resolveUrl(ex.getMediaObjectKey())
+                        mediaStorage.resolveUrl(ex.getMediaObjectKey()),
+                        ExerciseSearchAliasEngine.buildAliases(
+                                ex.getNamePt(),
+                                ex.getNameEn(),
+                                ex.getBodyPart(),
+                                ex.getTargetMuscle(),
+                                ex.getEquipment()
+                        )
                 ))
                 .toList();
     }

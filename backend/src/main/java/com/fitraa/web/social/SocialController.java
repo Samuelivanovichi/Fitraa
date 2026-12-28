@@ -4,6 +4,8 @@ import com.fitraa.application.social.SocialService;
 import com.fitraa.application.social.SocialService.FriendProfileView;
 import com.fitraa.application.social.SocialService.FriendRequestView;
 import com.fitraa.application.social.SocialService.JointInviteView;
+import com.fitraa.application.social.SocialService.ModerationTicketView;
+import com.fitraa.application.social.SocialService.PostCommentView;
 import com.fitraa.application.social.SocialService.SocialOverviewView;
 import com.fitraa.application.social.SocialService.UserSearchResultView;
 import com.fitraa.application.social.SocialService.WorkoutPostView;
@@ -158,6 +160,54 @@ public class SocialController {
         return ResponseEntity.noContent().build();
     }
 
+    @GetMapping("/posts/{postId}/comments")
+    @Operation(summary = "Lista comentários de um story ou post do feed")
+    public ResponseEntity<List<PostCommentView>> listComments(
+            @AuthenticationPrincipal AuthenticatedUser currentUser,
+            @PathVariable UUID postId
+    ) {
+        return ResponseEntity.ok(socialService.listComments(currentUser.userId(), postId));
+    }
+
+    @PostMapping("/posts/{postId}/comments")
+    @Operation(summary = "Adiciona comentário em um story ou post do feed (com filtro de texto)")
+    public ResponseEntity<PostCommentView> addComment(
+            @AuthenticationPrincipal AuthenticatedUser currentUser,
+            @PathVariable UUID postId,
+            @Valid @RequestBody CommentBody body
+    ) {
+        PostCommentView created = socialService.addComment(currentUser.userId(), postId, body.content());
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @DeleteMapping("/posts/{postId}/comments/{commentId}")
+    @Operation(summary = "Remove um comentário próprio ou em sua publicação")
+    public ResponseEntity<Void> deleteComment(
+            @AuthenticationPrincipal AuthenticatedUser currentUser,
+            @PathVariable UUID postId,
+            @PathVariable UUID commentId
+    ) {
+        socialService.deleteComment(currentUser.userId(), postId, commentId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/posts/{postId}/report")
+    @Operation(summary = "Envia denúncia via ticket para o suporte com cópia da imagem, legenda e relato")
+    public ResponseEntity<ModerationTicketView> reportPost(
+            @AuthenticationPrincipal AuthenticatedUser currentUser,
+            @PathVariable UUID postId,
+            @Valid @RequestBody ReportPostBody body
+    ) {
+        ModerationTicketView ticket = socialService.reportPost(
+                currentUser.userId(),
+                postId,
+                body.reasonCategory(),
+                body.ticketContent(),
+                body.hideForReporter()
+        );
+        return ResponseEntity.status(HttpStatus.CREATED).body(ticket);
+    }
+
     public record FriendRequestBody(
             UUID targetUserId,
             @Size(max = 24) String friendCode
@@ -176,6 +226,18 @@ public class SocialController {
 
     public record ReactionBody(
             @NotBlank @Size(max = 16) String emoji
+    ) {
+    }
+
+    public record CommentBody(
+            @NotBlank @Size(max = 320) String content
+    ) {
+    }
+
+    public record ReportPostBody(
+            @NotBlank @Size(max = 40) String reasonCategory,
+            @NotBlank @Size(min = 8, max = 1000) String ticketContent,
+            Boolean hideForReporter
     ) {
     }
 }

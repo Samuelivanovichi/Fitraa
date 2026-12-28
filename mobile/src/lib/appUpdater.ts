@@ -17,7 +17,7 @@ export interface AppUpdateInfo {
 }
 
 export function getInstalledAppVersion(): string {
-  return (Constants.expoConfig?.version || "3.1.3").trim();
+  return (Constants.expoConfig?.version || "3.2.0").trim();
 }
 
 export function compareSemver(a: string, b: string): number {

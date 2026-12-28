@@ -406,13 +406,13 @@ export default function RegisterScreen() {
             </Text>
           </View>
           <Text style={[styles.lgpdBody, { color: colors.inkSecondary }]}>
-            O Fitraa coleta peso, altura, idade, sexo e lesões exclusivamente para calcular cargas, volume semanal e proteger suas articulações.
+            O Fitraa coleta peso, altura, idade, sexo e lesões exclusivamente para estruturar treinos, cargas e cuidados articulares. As sugestões têm caráter educacional e não substituem médico, fisioterapeuta, nutricionista ou profissional de educação física.
           </Text>
           <Text style={[styles.lgpdBody, { color: colors.inkSecondary }]}>
-            Seu e-mail nunca aparece para outros usuários. Na aba Amigos, conexões acontecem apenas por nome, QR Code ou código de amizade.
+            Seu e-mail e dados de saúde nunca aparecem para outros usuários. Na aba Amigos, é estritamente proibido publicar conteúdo sexual, violento, ofensivo ou obsceno — contamos com filtro automático e denúncia direta ao suporte.
           </Text>
           <Text style={[styles.lgpdBody, { color: colors.inkSecondary }]}>
-            Você pode excluir sua conta definitivamente a qualquer momento em Configurações.
+            Uso destinado a maiores de 18 anos (ou adolescentes com autorização dos responsáveis legais, conforme Art. 14 da LGPD). Você pode exportar seus dados ou excluir sua conta definitivamente a qualquer momento em Configurações.
           </Text>
         </View>
       </AppSheetModal>

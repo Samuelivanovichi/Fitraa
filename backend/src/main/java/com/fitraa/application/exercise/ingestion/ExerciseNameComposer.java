@@ -100,7 +100,9 @@ public final class ExerciseNameComposer {
                 "one arm", "single arm", "unilateral", "concentration", "one leg", "single leg", "one legged");
 
         // 2. Extract equipment phrase (converted to trailing prepositional phrase)
-        Extraction equipExt = extractEquipment(work, unilateralCue, pt);
+        boolean isGravitonLift = containsAnyWord(work, "pull up", "pull ups", "chin up", "chin ups", "dip", "dips");
+        boolean isBallSurface = containsAnyWord(work, "on stability ball", "on exercise ball", "over exercise ball", "on bosu ball");
+        Extraction equipExt = extractEquipment(work, unilateralCue, isGravitonLift, isBallSurface, pt);
         work = equipExt.remaining();
         String equipmentPhrase = equipExt.extracted();
 
@@ -232,7 +234,7 @@ public final class ExerciseNameComposer {
     private record Extraction(String extracted, String remaining) {
     }
 
-    private static Extraction extractEquipment(String text, boolean unilateral, boolean pt) {
+    private static Extraction extractEquipment(String text, boolean unilateral, boolean isGravitonLift, boolean isBallSurface, boolean pt) {
         // Special compound terms that shouldn't lose their word as equipment
         if (text.contains("sledge hammer")) {
             return new Extraction("", text);
@@ -247,34 +249,29 @@ public final class ExerciseNameComposer {
                 new String[]{"barbell", "com barra"},
                 new String[]{"dumbbells", unilateral ? "com halter" : "com halteres"},
                 new String[]{"dumbbell", unilateral ? "com halter" : "com halteres"},
-                new String[]{"smith machine", "na máquina Smith"},
-                new String[]{"smith", "na máquina Smith"},
-                new String[]{"leverage machine", "na máquina articulada"},
-                new String[]{"lever", "na máquina articulada"},
-                new String[]{"sled machine", "no aparelho"},
-                new String[]{"sled", "no aparelho"},
+                new String[]{"smith machine", "no Smith"},
+                new String[]{"smith", "no Smith"},
+                new String[]{"leverage machine", "na máquina"},
+                new String[]{"lever", "na máquina"},
+                new String[]{"sled machine", "na máquina"},
+                new String[]{"sled", "na máquina"},
                 new String[]{"cable", "na polia"},
                 new String[]{"pulley", "na polia"},
                 new String[]{"kettlebell", "com kettlebell"},
                 new String[]{"resistance band", "com faixa elástica"},
                 new String[]{"band", "com elástico"},
                 new String[]{"medicine ball", "com bola medicinal"},
-                new String[]{"on stability ball", "na bola suíça"},
-                new String[]{"on exercise ball", "na bola suíça"},
-                new String[]{"stability ball", "com bola suíça"},
-                new String[]{"exercise ball", "com bola suíça"},
-                new String[]{"on bosu ball", "no BOSU"},
-                new String[]{"bosu ball", "no BOSU"},
                 new String[]{"wheel roller", "na roda abdominal"},
                 new String[]{"ab wheel", "na roda abdominal"},
-                new String[]{"foam roller", "com rolo de liberação"},
-                new String[]{"roller", "com rolo de liberação"},
+                new String[]{"foam roller", "no rolo"},
+                new String[]{"roller", "no rolo"},
                 new String[]{"body weight", "com peso corporal"},
                 new String[]{"bodyweight", "com peso corporal"},
-                new String[]{"weighted", "com carga adicional"},
-                new String[]{"assisted", "na máquina assistida"},
+                new String[]{"weighted", "com peso"},
+                new String[]{"self assisted", "assistida"},
+                new String[]{"assisted", isGravitonLift ? "no Gráviton" : "assistido"},
                 new String[]{"suspended", "em suspensão"},
-                new String[]{"landmine", "na barra articulada"}
+                new String[]{"landmine", "no Landmine"}
         ) : List.of(
                 new String[]{"olympic barbell", "con barra olímpica"},
                 new String[]{"ez barbell", "con barra Z"},
@@ -286,8 +283,8 @@ public final class ExerciseNameComposer {
                 new String[]{"dumbbell", unilateral ? "con mancuerna" : "con mancuernas"},
                 new String[]{"smith machine", "en multipower"},
                 new String[]{"smith", "en multipower"},
-                new String[]{"leverage machine", "en máquina articulada"},
-                new String[]{"lever", "en máquina articulada"},
+                new String[]{"leverage machine", "en máquina"},
+                new String[]{"lever", "en máquina"},
                 new String[]{"sled machine", "en prensa guiada"},
                 new String[]{"sled", "en prensa guiada"},
                 new String[]{"cable", "en polea"},
@@ -296,20 +293,15 @@ public final class ExerciseNameComposer {
                 new String[]{"resistance band", "con banda de resistencia"},
                 new String[]{"band", "con banda elástica"},
                 new String[]{"medicine ball", "con balón medicinal"},
-                new String[]{"on stability ball", "en balón suizo"},
-                new String[]{"on exercise ball", "en balón suizo"},
-                new String[]{"stability ball", "con balón suizo"},
-                new String[]{"exercise ball", "con balón suizo"},
-                new String[]{"on bosu ball", "en BOSU"},
-                new String[]{"bosu ball", "en BOSU"},
                 new String[]{"wheel roller", "en rueda abdominal"},
                 new String[]{"ab wheel", "en rueda abdominal"},
-                new String[]{"foam roller", "con rodillo de espuma"},
-                new String[]{"roller", "con rodillo de espuma"},
+                new String[]{"foam roller", "con rodillo"},
+                new String[]{"roller", "con rodillo"},
                 new String[]{"body weight", "con peso corporal"},
                 new String[]{"bodyweight", "con peso corporal"},
                 new String[]{"weighted", "con lastre"},
-                new String[]{"assisted", "en máquina asistida"},
+                new String[]{"self assisted", "asistida"},
+                new String[]{"assisted", isGravitonLift ? "en máquina asistida" : "asistido"},
                 new String[]{"suspended", "en suspensión"},
                 new String[]{"landmine", "en barra landmine"}
         );
@@ -322,6 +314,25 @@ public final class ExerciseNameComposer {
                 remaining = removePhrase(remaining, token);
                 if (found.isEmpty()) {
                     found.add(rule[1]);
+                }
+            }
+        }
+        // Only treat stability/bosu ball as primary equipment if no free-weight/cable was found
+        if (found.isEmpty() && !isBallSurface) {
+            String[][] ballRules = pt ? new String[][]{
+                    {"stability ball", "na bola suíça"},
+                    {"exercise ball", "na bola suíça"},
+                    {"bosu ball", "no BOSU"}
+            } : new String[][]{
+                    {"stability ball", "en balón suizo"},
+                    {"exercise ball", "en balón suizo"},
+                    {"bosu ball", "en BOSU"}
+            };
+            for (String[] rule : ballRules) {
+                if (containsPhrase(remaining, rule[0])) {
+                    remaining = removePhrase(remaining, rule[0]);
+                    found.add(rule[1]);
+                    break;
                 }
             }
         }
@@ -359,8 +370,13 @@ public final class ExerciseNameComposer {
             new HeadRule("glute kickback", "extensão de quadril coice", "patada de glúteo", true, true),
             new HeadRule("hip abduction", "abdução de quadril", "abducción de cadera", true, true),
             new HeadRule("hip adduction", "adução de quadril", "aducción de cadera", true, true),
+            new HeadRule("step up split squat", "subida no banco (step-up)", "subida al cajón (step-up)", true, true),
+            new HeadRule("step up lunge", "subida no banco com avanço", "subida al cajón con zancada", true, true),
+            new HeadRule("step up", "subida no banco (step-up)", "subida al cajón", true, true),
+            new HeadRule("step ups", "subida no banco (step-up)", "subida al cajón", true, true),
+            new HeadRule("donkey calf raise", "panturrilha burrinho", "elevación de talones burro", true, true),
             new HeadRule("calf press", "panturrilha no leg press", "prensa de pantorrillas", true, true),
-            new HeadRule("calf raise", "elevação de panturrilha", "elevación de talones", true, true),
+            new HeadRule("calf raise", "panturrilha", "elevación de talones", true, true),
             new HeadRule("leg wide press", "leg press pés afastados", "prensa de piernas pies abiertos", false, true),
             new HeadRule("leg press", "leg press", "prensa de piernas", false, true),
             new HeadRule("front squat", "agachamento frontal", "sentadilla frontal", false, true),
@@ -372,16 +388,14 @@ public final class ExerciseNameComposer {
             new HeadRule("zercher squat", "agachamento Zercher", "sentadilla Zercher", false, true),
             new HeadRule("jefferson squat", "agachamento Jefferson", "sentadilla Jefferson", false, true),
             new HeadRule("frankenstein squat", "agachamento frontal braços estendidos", "sentadilla frontal brazos extendidos", false, true),
-            new HeadRule("overhead squat", "agachamento acima da cabeça", "sentadilla sobre la cabeza", false, true),
-            new HeadRule("split squat", "agachamento afundo", "sentadilla dividida", false, true),
+            new HeadRule("overhead squat", "agachamento overhead", "sentadilla sobre la cabeza", false, true),
+            new HeadRule("split squat", "afundo", "sentadilla dividida", false, true),
             new HeadRule("box squat", "agachamento na caixa", "sentadilla en cajón", false, true),
             new HeadRule("full squat", "agachamento livre", "sentadilla profunda", false, true),
             new HeadRule("squats", "agachamento", "sentadilla", false, true),
             new HeadRule("squat", "agachamento", "sentadilla", false, true),
             new HeadRule("squad", "agachamento", "sentadilla", false, true),
             new HeadRule("lunge", "avanço", "zancada", false, true),
-            new HeadRule("step up", "subida no banco", "subida al cajón", true, true),
-            new HeadRule("step ups", "subida no banco", "subida al cajón", true, true),
 
             // Pressing family (before generic "press")
             new HeadRule("guillotine bench press", "supino guilhotina", "press guillotina", false, false),
@@ -391,7 +405,7 @@ public final class ExerciseNameComposer {
             new HeadRule("svend press", "supino isométrico Svend", "press Svend", false, false),
             new HeadRule("tate press", "extensão de tríceps Tate", "press Tate", true, false),
             new HeadRule("jm press", "supino fechado JM", "press JM", false, false),
-            new HeadRule("pallof press", "estabilização antirrotação Pallof", "press Pallof", true, false),
+            new HeadRule("pallof press", "Pallof Press", "press Pallof", false, false),
             new HeadRule("arnold press", "desenvolvimento Arnold", "press Arnold", false, false),
             new HeadRule("military press", "desenvolvimento militar", "press militar", false, false),
             new HeadRule("bradford press", "desenvolvimento Bradford", "press Bradford", false, false),
@@ -462,11 +476,14 @@ public final class ExerciseNameComposer {
             new HeadRule("tricep extension", "extensão de tríceps", "extensión de tríceps", true, true),
             new HeadRule("triceps kickback", "tríceps coice", "patada de tríceps", false, true),
             new HeadRule("tricep kickback", "tríceps coice", "patada de tríceps", false, true),
-            new HeadRule("chest dip", "mergulho nas paralelas (peitoral)", "fondos en paralelas para pecho", false, false),
-            new HeadRule("triceps dip", "mergulho nas paralelas (tríceps)", "fondos en paralelas para tríceps", false, false),
-            new HeadRule("tricep dip", "mergulho nas paralelas (tríceps)", "fondos en paralelas para tríceps", false, false),
-            new HeadRule("dips", "mergulho nas paralelas", "fondos en paralelas", false, false),
-            new HeadRule("dip", "mergulho nas paralelas", "fondos en paralelas", false, false),
+            new HeadRule("three bench dips", "tríceps banco (pés elevados)", "fondos entre bancos", false, false),
+            new HeadRule("bench dips", "tríceps banco", "fondos en banco", false, false),
+            new HeadRule("bench dip", "tríceps banco", "fondos en banco", false, false),
+            new HeadRule("chest dip", "paralelas (peitoral)", "fondos en paralelas para pecho", true, false),
+            new HeadRule("triceps dip", "paralelas (tríceps)", "fondos en paralelas para tríceps", true, false),
+            new HeadRule("tricep dip", "paralelas (tríceps)", "fondos en paralelas para tríceps", true, false),
+            new HeadRule("dips", "paralelas", "fondos en paralelas", true, false),
+            new HeadRule("dip", "paralelas", "fondos en paralelas", true, false),
 
             // Push-ups, Core, Lumbar
             new HeadRule("push ups", "flexão de braços", "flexiones de brazos", true, true),
@@ -811,8 +828,12 @@ public final class ExerciseNameComposer {
                 {"on knees", fem ? "ajoelhada" : "ajoelhado"},
                 {"bent over", fem ? "curvada" : "curvado"},
                 {"chest supported", "com apoio no peito"},
-                {"prone", "em decúbito ventral"},
-                {"supine", "em decúbito dorsal"},
+                {"prone", "deitado (peito apoiado)"},
+                {"supine", "deitado"},
+                {"on stability ball", "na bola suíça"},
+                {"on exercise ball", "na bola suíça"},
+                {"over exercise ball", "na bola suíça"},
+                {"on bosu ball", "no BOSU"},
                 {"hanging", fem ? "suspensa" : "suspenso"},
                 {"hang", fem ? "suspensa" : "suspenso"},
                 {"on floor", "no solo"},
@@ -882,8 +903,8 @@ public final class ExerciseNameComposer {
                 {"neutral grip", "pegada neutra"},
                 {"parallel grip", "pegada neutra"},
                 {"mixed grip", "pegada mista"},
-                {"palms up", "palmas para cima"},
-                {"palms down", "palmas para baixo"},
+                {"palms up", "pegada supinada"},
+                {"palms down", "pegada pronada"},
                 {"palms in", "pegada neutra"},
                 {"wide stance", "base aberta"},
                 {"narrow stance", "base estreita"},
@@ -1222,13 +1243,135 @@ public final class ExerciseNameComposer {
         m.put("l pull up", "Barra Fixa em L");
         m.put("shoulder grip pull-up", "Barra Fixa Pegada na Largura dos Ombros");
         m.put("pull up (neutral grip)", "Barra Fixa (Pegada Neutra)");
-        m.put("smith front squat (clean grip)", "Agachamento Frontal na Máquina Smith (Pegada Clean)");
-        m.put("medicine ball chest push single response", "Arremesso de Peito com Bola Medicinal (Resposta Única)");
-        m.put("medicine ball chest push multiple response", "Arremesso de Peito com Bola Medicinal (Múltiplas Respostas)");
-        m.put("medicine ball chest push with run release", "Arremesso de Peito com Corrida com Bola Medicinal");
-        m.put("assisted hanging knee raise with throw down", "Elevação de Joelhos Suspensa com Impulso Assistida");
-        m.put("assisted lying leg raise with throw down", "Elevação de Pernas Deitado com Impulso Assistida");
-        m.put("assisted lying leg raise with lateral throw down", "Elevação de Pernas Deitado com Impulso Lateral Assistida");
+        m.put("smith front squat (clean grip)", "Agachamento Frontal no Smith (Pegada Clean)");
+        m.put("medicine ball chest push single response", "Arremesso de Peito com Bola Medicinal");
+        m.put("medicine ball chest push multiple response", "Arremesso de Peito Contínuo com Bola Medicinal");
+        m.put("medicine ball chest push with run release", "Arremesso de Peito com Corrida (Bola Medicinal)");
+        m.put("medicine ball chest push from 3 point stance", "Arremesso de Peito em 3 Apoios (Bola Medicinal)");
+        m.put("assisted hanging knee raise with throw down", "Elevação de Joelhos Suspensa com Impulso");
+        m.put("assisted lying leg raise with throw down", "Elevação de Pernas Deitado com Impulso");
+        m.put("assisted lying leg raise with lateral throw down", "Elevação de Pernas Deitado com Impulso Lateral");
+
+        // Popular Brazilian gym fixes for awkward / duplicate / nonsensical names
+        m.put("ski step", "Passada Lateral Esqui");
+        m.put("squat to overhead reach", "Agachamento com Braços Acima");
+        m.put("squat to overhead reach with twist", "Agachamento com Giro e Braços Acima");
+        m.put("posterior step to overhead reach", "Passada Atrás com Braços Acima");
+        m.put("barbell squat jump step rear lunge", "Afundo Reverso com Salto na Barra");
+        m.put("dumbbell step-up split squat", "Subida no Banco com Halteres (Step-Up)");
+        m.put("dumbbell step-up lunge", "Subida no Banco com Avanço (Halteres)");
+        m.put("dumbbell single leg deadlift with stepbox support", "Terra Unilateral com Apoio (Halter)");
+        m.put("box jump down with one leg stabilization", "Queda da Caixa com Aterrissagem Unilateral");
+        m.put("roller seated shoulder flexor depresor retractor", "Liberação de Ombro e Peitoral no Rolo");
+        m.put("roller seated single leg shoulder flexor depresor retractor", "Liberação de Ombro no Rolo (Unilateral)");
+        m.put("lever lying two-one leg curl", "Mesa Flexora (2 Sobe / 1 Desce)");
+        m.put("lever gripless shrug", "Encolhimento na Máquina");
+        m.put("lever seated crunch", "Abdominal na Máquina");
+        m.put("lever seated crunch (chest pad)", "Abdominal na Máquina (Apoio no Peito)");
+        m.put("lever chest press", "Supino na Máquina");
+        m.put("lever incline chest press", "Supino Inclinado na Máquina");
+        m.put("lever decline chest press", "Supino Declinado na Máquina");
+        m.put("lever shoulder press", "Desenvolvimento na Máquina");
+        m.put("lever seated row", "Remada Sentada na Máquina");
+        m.put("lever high row", "Remada Alta na Máquina");
+        m.put("lever front pulldown", "Puxada Frontal na Máquina");
+        m.put("lever t-bar reverse grip row", "Remada Cavalinho Pegada Supinada");
+        m.put("lever donkey calf raise", "Panturrilha Burrinho na Máquina");
+        m.put("weighted donkey calf raise", "Panturrilha Burrinho com Peso");
+        m.put("exercise ball back extension with knees off ground", "Extensão Lombar Suspensa na Bola Suíça");
+        m.put("exercise ball back extension with rotation", "Extensão Lombar com Rotação na Bola Suíça");
+        m.put("back extension on exercise ball", "Extensão Lombar na Bola Suíça");
+        m.put("sled closer hack squat", "Agachamento Hack Base Fechada na Máquina");
+        m.put("exercise ball one leg prone lower body rotation", "Rotação de Quadril Unilateral na Bola Suíça");
+        m.put("exercise ball lower back stretch (pyramid)", "Alongamento Lombar na Bola Suíça");
+        m.put("intermediate hip flexor and quad stretch", "Alongamento de Flexor de Quadril e Quadríceps");
+        m.put("assisted prone lying quads stretch", "Alongamento de Quadríceps Deitado");
+        m.put("assisted prone rectus femoris stretch", "Alongamento de Reto Femoral Deitado");
+        m.put("assisted prone hamstring", "Flexão de Posteriores Assistida");
+        m.put("assisted lying glutes stretch", "Alongamento de Glúteos Deitado");
+        m.put("assisted lying gluteus and piriformis stretch", "Alongamento de Glúteo e Piriforme");
+        m.put("assisted side lying adductor stretch", "Alongamento de Adutores Deitado");
+        m.put("assisted lying calves stretch", "Alongamento de Panturrilha Deitado");
+        m.put("assisted standing triceps extension (with towel)", "Tríceps Francês em Pé com Toalha");
+        m.put("self assisted inverse leg curl", "Flexão Nórdica Assistida");
+        m.put("self assisted inverse leg curl (on floor)", "Flexão Nórdica Assistida no Solo");
+        m.put("cable one arm straight back high row (kneeling)", "Remada Alta Unilateral na Polia (Ajoelhado)");
+        m.put("cable reverse-grip straight back seated high row", "Remada Alta Sentada Pegada Supinada na Polia");
+        m.put("cable low seated row", "Remada Baixa na Polia");
+        m.put("cable straight back seated row", "Remada Baixa Coluna Neutra na Polia");
+        m.put("cable seated row", "Remada Sentada na Polia");
+        m.put("cable standing twist row (v-bar)", "Remada em Pé com Giro na Polia (Barra V)");
+        m.put("world greatest stretch", "Maior Alongamento do Mundo");
+        m.put("runners stretch", "Alongamento de Corredor");
+        m.put("calf stretch with hands against wall", "Alongamento de Panturrilha na Parede");
+        m.put("calf push stretch with hands against wall", "Empurrão de Panturrilha na Parede");
+        m.put("side push neck stretch", "Alongamento Lateral de Pescoço com Apoio");
+        m.put("neck side stretch", "Alongamento Lateral de Pescoço");
+        m.put("pelvic tilt", "Inclinação Pélvica no Solo");
+        m.put("pelvic tilt into bridge", "Inclinação Pélvica para Ponte de Glúteo");
+        m.put("side bridge hip abduction", "Prancha Lateral com Abdução de Quadril");
+        m.put("side hip abduction", "Abdução de Quadril Deitado");
+        m.put("jackknife sit-up", "Abdominal Canivete");
+        m.put("sit-up", "Abdominal Completo");
+        m.put("jack burpee", "Burpee com Polichinelo");
+        m.put("scissor jumps", "Salto Tesoura");
+        m.put("jack jump", "Polichinelo com Salto");
+        m.put("run", "Corrida");
+        m.put("run (equipment)", "Corrida na Esteira");
+        m.put("push to run", "Arrancada de Corrida");
+        m.put("barbell pullover to press", "Pullover com Supino na Barra");
+        m.put("barbell front chest squat", "Agachamento Frontal Cruzado com Barra");
+        m.put("smith full squat", "Agachamento Profundo no Smith");
+        m.put("smith squat", "Agachamento no Smith");
+        m.put("smith bench press", "Supino Reto no Smith");
+        m.put("smith incline bench press", "Supino Inclinado no Smith");
+        m.put("smith decline bench press", "Supino Declinado no Smith");
+        m.put("smith seated shoulder press", "Desenvolvimento Sentado no Smith");
+        m.put("smith low bar squat", "Agachamento Barra Baixa no Smith");
+        m.put("dumbbell incline y-raise", "Elevação em Y no Banco Inclinado (Halteres)");
+        m.put("dumbbell zottman preacher curl", "Rosca Scott Zottman com Halteres");
+        m.put("dumbbell standing zottman preacher curl", "Rosca Scott Zottman em Pé com Halteres");
+        m.put("dumbbell preacher curl over exercise ball", "Rosca Scott na Bola Suíça (Halteres)");
+        m.put("dumbbell decline twist fly", "Crucifixo Declinado com Giro (Halteres)");
+        m.put("dumbbell rotation reverse fly", "Crucifixo Invertido com Rotação (Halteres)");
+        m.put("dumbbell close-grip press", "Supino Fechado com Halteres");
+        m.put("dumbbell close grip press", "Supino Fechado com Halteres (Tríceps)");
+        m.put("dumbbell straight leg deadlift", "Stiff Pernas Estendidas com Halteres");
+        m.put("band straight leg deadlift", "Stiff Pernas Estendidas no Elástico");
+        m.put("weighted lunge with swing", "Avanço com Balanço de Carga");
+        m.put("weighted stretch lunge", "Avanço Profundo com Peso");
+        m.put("weighted kneeling step with swing", "Ajoelhado com Elevação de Peso");
+        m.put("band one arm single leg split squat", "Afundo Unilateral com Elástico (1 Braço)");
+        m.put("band single leg split squat", "Afundo com Elástico");
+        m.put("barbell split squat", "Afundo com Barra");
+        m.put("dumbbell split squat", "Afundo com Halteres");
+        m.put("dumbbell one leg fly on exercise ball", "Crucifixo Unilateral (1 Perna) na Bola Suíça");
+        m.put("dumbbell one arm fly on exercise ball", "Crucifixo Unilateral (1 Braço) na Bola Suíça");
+        m.put("dumbbell incline fly on exercise ball", "Crucifixo Inclinado na Bola Suíça (Halteres)");
+        m.put("dumbbell incline one arm fly on exercise ball", "Crucifixo Inclinado Unilateral na Bola Suíça");
+        m.put("dumbbell incline press on exercise ball", "Supino Inclinado na Bola Suíça (Halteres)");
+        m.put("dumbbell incline one arm press on exercise ball", "Supino Inclinado Unilateral na Bola Suíça");
+        m.put("dumbbell incline one arm hammer press on exercise ball", "Supino Inclinado Martelo Unilateral na Bola Suíça");
+        m.put("dumbbell hammer curl on exercise ball", "Rosca Martelo na Bola Suíça (Halteres)");
+        m.put("dumbbell seated alternate hammer curl on exercise ball", "Rosca Martelo Alternada na Bola Suíça");
+        m.put("cable one arm incline press on exercise ball", "Supino Inclinado Unilateral na Polia (Bola Suíça)");
+        m.put("cable press on exercise ball", "Supino na Polia (Bola Suíça)");
+        m.put("cable overhead curl on exercise ball", "Rosca Acima da Cabeça na Polia (Bola Suíça)");
+        m.put("dumbbell one arm incline chest press", "Supino Inclinado Unilateral com Halter (Peito)");
+        m.put("dumbbell incline biceps curl", "Rosca Inclinada no Banco (Halteres)");
+        m.put("assisted pull-up", "Barra Fixa no Gráviton");
+        m.put("weighted pull-up", "Barra Fixa Pronada com Peso");
+        m.put("weighted muscle up (on bar)", "Muscle-Up na Barra com Peso");
+        m.put("weighted muscle up", "Muscle-Up com Peso");
+        m.put("weighted bench dip", "Tríceps Banco com Peso");
+        m.put("bench dip", "Tríceps Banco");
+        m.put("triceps dip", "Paralelas (Tríceps)");
+        m.put("chest dip", "Paralelas (Peitoral)");
+        m.put("assisted chest dip (kneeling)", "Paralelas no Gráviton (Peitoral)");
+        m.put("assisted triceps dip (kneeling)", "Paralelas no Gráviton (Tríceps)");
+        m.put("assisted wide-grip chest dip (kneeling)", "Paralelas Pegada Aberta no Gráviton");
+        m.put("assisted parallel close grip pull-up", "Barra Fixa Pegada Neutra no Gráviton");
+        m.put("dead bug", "Dead Bug (Core e Lombar)");
 
         // Audited catalog corrections (popular Brazilian gym & calisthenics names)
         m.put("barbell jump squat", "Agachamento com Salto com Barra");
@@ -1237,8 +1380,8 @@ public final class ExerciseNameComposer {
         m.put("kneeling jump squat", "Agachamento com Salto Ajoelhado com Barra");
         m.put("barbell high bar squat", "Agachamento Livre Barra Alta");
         m.put("barbell low bar squat", "Agachamento Livre Barra Baixa");
-        m.put("smith low bar squat", "Agachamento Barra Baixa na Máquina Smith");
-        m.put("barbell front chest squat", "Agachamento Frontal com Barra");
+        m.put("smith low bar squat", "Agachamento Barra Baixa no Smith");
+        m.put("barbell front chest squat", "Agachamento Frontal Cruzado com Barra");
         m.put("barbell speed squat", "Agachamento Explosivo com Barra");
         m.put("weighted cossack squats", "Agachamento Cossaco com Carga");
         m.put("squat jerk", "Arremesso Olímpico em Agachamento");
@@ -1268,8 +1411,8 @@ public final class ExerciseNameComposer {
         m.put("ez bar lying bent arms pullover", "Pullover Deitado com Braços Flexionados na Barra W");
         m.put("barbell decline bent arm pullover", "Pullover Declinado com Braços Flexionados na Barra");
         m.put("twin handle parallel grip lat pulldown", "Puxada Frontal Pegada Neutra com Pegador Duplo");
-        m.put("wide-grip chest dip on high parallel bars", "Mergulho nas Paralelas Pegada Aberta (Peitoral)");
-        m.put("weighted triceps dip on high parallel bars", "Mergulho nas Paralelas com Carga (Tríceps)");
+        m.put("wide-grip chest dip on high parallel bars", "Paralelas Pegada Aberta (Peitoral)");
+        m.put("weighted triceps dip on high parallel bars", "Paralelas com Peso (Tríceps)");
         m.put("push-up (wall)", "Flexão de Braços na Parede");
         m.put("bodyweight squat", "Agachamento Livre com Peso Corporal");
         m.put("air squat", "Agachamento Livre com Peso Corporal");
@@ -1303,20 +1446,20 @@ public final class ExerciseNameComposer {
         m.put("cable low fly", "Crucifixo Baixo na Polia");
         m.put("cable middle fly", "Crucifixo Médio na Polia");
         m.put("cable standing up straight crossovers", "Crucifixo Cruzado em Pé na Polia");
-        m.put("lever chest press", "Supino na Máquina Articulada");
-        m.put("lever incline chest press", "Supino Inclinado na Máquina Articulada");
-        m.put("lever decline chest press", "Supino Declinado na Máquina Articulada");
+        m.put("lever chest press", "Supino na Máquina");
+        m.put("lever incline chest press", "Supino Inclinado na Máquina");
+        m.put("lever decline chest press", "Supino Declinado na Máquina");
         m.put("lever seated fly", "Peck Deck (Crucifixo na Máquina)");
-        m.put("smith bench press", "Supino Reto na Máquina Smith");
-        m.put("smith incline bench press", "Supino Inclinado na Máquina Smith");
-        m.put("smith decline bench press", "Supino Declinado na Máquina Smith");
+        m.put("smith bench press", "Supino Reto no Smith");
+        m.put("smith incline bench press", "Supino Inclinado no Smith");
+        m.put("smith decline bench press", "Supino Declinado no Smith");
         m.put("push-up", "Flexão de Braços");
         m.put("incline push-up", "Flexão de Braços Inclinada");
         m.put("decline push-up", "Flexão de Braços Declinada");
         m.put("diamond push-up", "Flexão de Braços Diamante");
         m.put("wide hand push up", "Flexão de Braços Pegada Aberta");
         m.put("close-grip push-up", "Flexão de Braços Fechada");
-        m.put("chest dip", "Mergulho nas Paralelas (Peitoral)");
+        m.put("chest dip", "Paralelas (Peitoral)");
 
         // Back
         m.put("pull-up", "Barra Fixa Pronada");
@@ -1325,16 +1468,16 @@ public final class ExerciseNameComposer {
         m.put("chin-up", "Barra Fixa Supinada");
         m.put("chin up", "Barra Fixa Supinada");
         m.put("close-grip chin-up", "Barra Fixa Supinada Fechada");
-        m.put("assisted pull-up", "Barra Fixa na Máquina Assistida");
-        m.put("weighted pull-up", "Barra Fixa Pronada com Carga Adicional");
+        m.put("assisted pull-up", "Barra Fixa no Gráviton");
+        m.put("weighted pull-up", "Barra Fixa Pronada com Peso");
         m.put("cable lat pulldown", "Puxada Frontal na Polia");
         m.put("cable pulldown", "Puxada Frontal na Polia");
         m.put("cable wide-grip lat pulldown", "Puxada Frontal Pegada Aberta na Polia");
         m.put("cable close-grip front lat pulldown", "Puxada Frontal Pegada Fechada na Polia");
         m.put("cable underhand pulldown", "Puxada Supinada na Polia");
-        m.put("cable straight arm pulldown", "Puxada com Braços Estendidos na Polia");
-        m.put("cable straight back seated row", "Remada Baixa Sentada na Polia");
-        m.put("cable seated row", "Remada Baixa Sentada na Polia");
+        m.put("cable straight arm pulldown", "Pulldown com Braços Estendidos na Polia");
+        m.put("cable straight back seated row", "Remada Baixa Coluna Neutra na Polia");
+        m.put("cable seated row", "Remada Baixa na Polia");
         m.put("cable seated wide-grip row", "Remada Sentada Pegada Aberta na Polia");
         m.put("cable one arm seated row", "Remada Sentada Unilateral na Polia");
         m.put("cable face pull", "Face Pull na Polia");
@@ -1346,9 +1489,9 @@ public final class ExerciseNameComposer {
         m.put("dumbbell one arm bent-over row", "Remada Unilateral Serrote com Halter");
         m.put("dumbbell incline row", "Remada Apoiada no Banco Inclinado com Halteres");
         m.put("lever t bar row", "Remada Cavalinho na Máquina");
-        m.put("lever seated row", "Remada Sentada na Máquina Articulada");
-        m.put("lever high row", "Remada Alta na Máquina Articulada");
-        m.put("lever front pulldown", "Puxada Frontal na Máquina Articulada");
+        m.put("lever seated row", "Remada Sentada na Máquina");
+        m.put("lever high row", "Remada Alta na Máquina");
+        m.put("lever front pulldown", "Puxada Frontal na Máquina");
         m.put("inverted row", "Remada Invertida");
         m.put("barbell deadlift", "Levantamento Terra com Barra");
         m.put("barbell sumo deadlift", "Levantamento Terra Sumô com Barra");
@@ -1366,25 +1509,25 @@ public final class ExerciseNameComposer {
         m.put("barbell box squat", "Agachamento na Caixa com Barra");
         m.put("barbell sumo squat", "Agachamento Sumô com Barra");
         m.put("barbell zercher squat", "Agachamento Zercher com Barra");
-        m.put("barbell split squat", "Agachamento Afundo com Barra");
+        m.put("barbell split squat", "Afundo com Barra");
         m.put("barbell lunge", "Avanço com Barra");
         m.put("barbell romanian deadlift", "Stiff (Terra Romeno) com Barra");
         m.put("barbell stiff leg deadlift", "Stiff com Barra");
-        m.put("barbell straight leg deadlift", "Stiff com Barra");
+        m.put("barbell straight leg deadlift", "Stiff Pernas Estendidas com Barra");
         m.put("barbell good morning", "Bom Dia com Barra");
         m.put("barbell hip thrust", "Elevação Pélvica com Barra");
         m.put("barbell glute bridge", "Ponte de Glúteo com Barra");
         m.put("sled 45 degrees leg press", "Leg Press 45°");
         m.put("sled 45° leg press", "Leg Press 45°");
         m.put("sled hack squat", "Agachamento Hack na Máquina");
-        m.put("smith squat", "Agachamento na Máquina Smith");
-        m.put("smith full squat", "Agachamento na Máquina Smith");
+        m.put("smith squat", "Agachamento no Smith");
+        m.put("smith full squat", "Agachamento Profundo no Smith");
         m.put("dumbbell squat", "Agachamento com Halteres");
         m.put("dumbbell goblet squat", "Agachamento Goblet com Halter");
         m.put("goblet squat", "Agachamento Goblet com Halter");
         m.put("kettlebell goblet squat", "Agachamento Goblet com Kettlebell");
         m.put("dumbbell bulgarian split squat", "Agachamento Búlgaro com Halteres");
-        m.put("dumbbell split squat", "Agachamento Afundo com Halteres");
+        m.put("dumbbell split squat", "Afundo com Halteres");
         m.put("dumbbell lunge", "Avanço com Halteres");
         m.put("dumbbell walking lunge", "Passada (Avanço Caminhando) com Halteres");
         m.put("dumbbell reverse lunge", "Avanço Reverso com Halteres");
@@ -1427,10 +1570,10 @@ public final class ExerciseNameComposer {
         m.put("cable one arm lateral raise", "Elevação Lateral Unilateral na Polia");
         m.put("cable front raise", "Elevação Frontal na Polia");
         m.put("cable rear delt fly", "Crucifixo Invertido na Polia");
-        m.put("lever shoulder press", "Desenvolvimento na Máquina Articulada");
+        m.put("lever shoulder press", "Desenvolvimento na Máquina");
         m.put("lever lateral raise", "Elevação Lateral na Máquina");
         m.put("lever seated reverse fly", "Crucifixo Invertido na Máquina");
-        m.put("smith seated shoulder press", "Desenvolvimento Sentado na Máquina Smith");
+        m.put("smith seated shoulder press", "Desenvolvimento Sentado no Smith");
 
         // Biceps, Triceps & Forearms
         m.put("barbell curl", "Rosca Direta com Barra");
@@ -1447,7 +1590,7 @@ public final class ExerciseNameComposer {
         m.put("dumbbell alternate biceps curl", "Rosca Alternada com Halteres");
         m.put("dumbbell hammer curl", "Rosca Martelo com Halteres");
         m.put("dumbbell incline curl", "Rosca Inclinada com Halteres");
-        m.put("dumbbell incline biceps curl", "Rosca Inclinada com Halteres");
+        m.put("dumbbell incline biceps curl", "Rosca Inclinada no Banco (Halteres)");
         m.put("dumbbell concentration curl", "Rosca Concentrada com Halter");
         m.put("dumbbell preacher curl", "Rosca Scott com Halter");
         m.put("dumbbell zottman curl", "Rosca Zottman com Halteres");
@@ -1468,8 +1611,8 @@ public final class ExerciseNameComposer {
         m.put("dumbbell overhead triceps extension", "Tríceps Francês com Halter");
         m.put("dumbbell one arm triceps extension", "Tríceps Francês Unilateral com Halter");
         m.put("dumbbell kickback", "Tríceps Coice com Halter");
-        m.put("triceps dip", "Mergulho nas Paralelas (Tríceps)");
-        m.put("bench dip", "Mergulho no Banco (Tríceps)");
+        m.put("triceps dip", "Paralelas (Tríceps)");
+        m.put("bench dip", "Tríceps Banco");
         m.put("barbell wrist curl", "Rosca de Punho com Barra");
         m.put("dumbbell wrist curl", "Rosca de Punho com Halteres");
 
@@ -1481,7 +1624,7 @@ public final class ExerciseNameComposer {
         m.put("hanging leg raise", "Elevação de Pernas na Barra Fixa");
         m.put("hanging knee raise", "Elevação de Joelhos na Barra Fixa");
         m.put("russian twist", "Rotação Russa");
-        m.put("dead bug", "Estabilização de Core (Dead Bug)");
+        m.put("dead bug", "Dead Bug (Core e Lombar)");
         m.put("ab wheel rollout", "Extensão na Roda Abdominal");
         m.put("wheel rollerout", "Extensão na Roda Abdominal");
         m.put("dumbbell side bend", "Inclinação Lateral com Halter");

@@ -89,7 +89,7 @@ public class SearchExercisesUseCase {
                         ex.getBodyPart(),
                         ex.getTargetMuscle(),
                         ex.getEquipment(),
-                        mediaStorage.resolveUrl(ex.getMediaObjectKey()),
+                        ex.resolveMediaUrl(mediaStorage::resolveUrl),
                         ExerciseSearchAliasEngine.buildAliases(
                                 ex.getNamePt(),
                                 ex.getNameEn(),
@@ -121,7 +121,7 @@ public class SearchExercisesUseCase {
                 exercise.getPurposePt(),
                 exercise.getPurposeEn(),
                 exercise.getPurposeEs(),
-                mediaStorage.resolveUrl(exercise.getMediaObjectKey())
+                exercise.resolveMediaUrl(mediaStorage::resolveUrl)
         );
     }
 

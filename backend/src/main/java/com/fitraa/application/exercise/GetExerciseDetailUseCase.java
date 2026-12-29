@@ -59,7 +59,7 @@ public class GetExerciseDetailUseCase {
                 exercise.getPurposePt(),
                 exercise.getPurposeEn(),
                 exercise.getPurposeEs(),
-                mediaStorage.resolveUrl(exercise.getMediaObjectKey()),
+                exercise.resolveMediaUrl(mediaStorage::resolveUrl),
                 exercise.getMediaContentType(),
                 exercise.getCreatedAt(),
                 exercise.getUpdatedAt()

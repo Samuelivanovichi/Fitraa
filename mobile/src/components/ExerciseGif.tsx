@@ -33,7 +33,7 @@ export const ExerciseGif = React.memo(function ExerciseGif({
   const isCuratedMobility = Boolean(
     externalId && externalId.trim().toLowerCase().startsWith("mob-")
   );
-  const uri = isCuratedMobility ? undefined : sources[idx];
+  const uri = sources[idx];
 
   if (!uri) {
     return (

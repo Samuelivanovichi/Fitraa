@@ -781,7 +781,7 @@ public class LocalAiWorkoutService {
                         exercise.getPurposePt(),
                         exercise.getPurposeEn(),
                         exercise.getPurposeEs(),
-                        mediaStoragePort.resolveUrl(exercise.getMediaObjectKey())
+                        exercise.resolveMediaUrl(mediaStoragePort::resolveUrl)
                 );
         return new LocalAiPlanPreviewView.PreviewItemView(
                 item.exerciseId(),

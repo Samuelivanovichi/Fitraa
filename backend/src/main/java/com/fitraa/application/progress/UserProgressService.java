@@ -332,7 +332,7 @@ public class UserProgressService {
                 exerciseId
         );
 
-        String mediaUrl = mediaStoragePort.resolveUrl(exercise.getMediaObjectKey());
+        String mediaUrl = exercise.resolveMediaUrl(mediaStoragePort::resolveUrl);
         Map<UUID, WorkoutItem> activeItemsByExercise = loadActiveSplitItemsByExercise(authenticatedUserId);
         WorkoutItem activeItem = activeItemsByExercise.get(exerciseId);
         String prescribedReps = activeItem != null ? activeItem.getRepsTarget() : null;
@@ -669,7 +669,7 @@ public class UserProgressService {
                 exercise.getBodyPart(),
                 exercise.getTargetMuscle(),
                 exercise.getEquipment(),
-                mediaStoragePort.resolveUrl(exercise.getMediaObjectKey()),
+                exercise.resolveMediaUrl(mediaStoragePort::resolveUrl),
                 maxWeightByDate.size(),
                 sets.size(),
                 last.getWeightUsed(),

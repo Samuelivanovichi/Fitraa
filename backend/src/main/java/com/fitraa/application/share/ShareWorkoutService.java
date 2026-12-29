@@ -338,7 +338,7 @@ public class ShareWorkoutService {
                         exercise.getPurposePt(),
                         exercise.getPurposeEn(),
                         exercise.getPurposeEs(),
-                        mediaStoragePort.resolveUrl(exercise.getMediaObjectKey())
+                        exercise.resolveMediaUrl(mediaStoragePort::resolveUrl)
                 );
 
         return new SharedWorkoutDetailView.SharedItemView(

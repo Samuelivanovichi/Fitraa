@@ -114,7 +114,11 @@ class ExercisePtBrEnricherTest {
             // Check no raw English equipment/posture words leak into PT-BR name (allowing universal PT-BR gym terms)
             String ptNormalized = enriched.namePt().toLowerCase(Locale.ROOT)
                     .replace("máquina smith", "")
+                    .replace("no smith", "")
+                    .replace("smith", "")
                     .replace("leg press", "")
+                    .replace("pallof press", "")
+                    .replace("pulldown", "")
                     .replace("face pull", "")
                     .replace("dead bug", "");
             assertThat(ENGLISH_NAME_LEAK.matcher(ptNormalized).find())
@@ -204,7 +208,11 @@ class ExercisePtBrEnricherTest {
         assertThat(enricher.translateNameToPt("pull up (neutral grip)", "back", "lats"))
                 .isEqualTo("Barra Fixa (Pegada Neutra)");
         assertThat(enricher.translateNameToPt("smith front squat (clean grip)", "upper legs", "quads"))
-                .isEqualTo("Agachamento Frontal na Máquina Smith (Pegada Clean)");
+                .isEqualTo("Agachamento Frontal no Smith (Pegada Clean)");
+        assertThat(enricher.translateNameToPt("dumbbell step-up split squat", "upper legs", "quads"))
+                .isEqualTo("Subida no Banco com Halteres (Step-Up)");
+        assertThat(enricher.translateNameToPt("lever chest press", "chest", "pectorals"))
+                .doesNotContain("Articulada");
     }
 
     @Test

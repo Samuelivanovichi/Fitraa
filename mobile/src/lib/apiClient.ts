@@ -184,6 +184,28 @@ export function resolveMediaUrl(rawUrl: string | null | undefined): string | nul
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MEDIA_EXERCISE_CODE_RE = /\/exercises\/([^/?#.]+)\.(?:gif|png|webp|jpg|jpeg)(?:$|\?)/i;
 
+// Verified live HTTP 200 Cloudflare ExerciseDB GIF fallbacks for all 18 curated mobility drills
+const MOBILITY_GIF_CODE_MAP: Record<string, string> = {
+  "mob-ankle-wall": "m0tCHqc",
+  "mob-hip-9090": "bWlZvXh",
+  "mob-worlds-greatest": "DFGXwZr",
+  "mob-thoracic-open-book": "2jl9K55",
+  "mob-cat-cow": "JbC2iaV",
+  "mob-shoulder-dislocates": "3uj0Ozg",
+  "mob-scapular-wall-slide": "jV65tKx",
+  "mob-cossack-shift": "GWoKnIm",
+  "mob-frog-stretch": "2Dk4xQV",
+  "mob-pigeon-glute": "QY39eBr",
+  "mob-couch-hip-flexor": "tFGKm99",
+  "mob-deep-squat-pry": "QChZi3x",
+  "mob-hamstring-floss": "sU5BrfP",
+  "mob-wrist-prep": "2zNKRUB",
+  "mob-dead-bug-core": "iny3m5y",
+  "mob-bird-dog": "NKJ8o6x",
+  "mob-ankle-tibialis": "DEEqoI2",
+  "mob-copenhagen-adductor": "VO2qeJg",
+};
+
 export function resolveExerciseGifUrls(
   externalId: string | null | undefined,
   mediaUrl: string | null | undefined
@@ -194,8 +216,17 @@ export function resolveExerciseGifUrls(
   };
 
   let ext = externalId ? externalId.trim() : "";
-  if (ext.toLowerCase().startsWith("mob-")) {
-    return [];
+  const extLow = ext.toLowerCase();
+  if (extLow.startsWith("mob-")) {
+    const mappedCode = MOBILITY_GIF_CODE_MAP[extLow];
+    const resolvedMobMedia = resolveMediaUrl(mediaUrl);
+    if (resolvedMobMedia && !resolvedMobMedia.toLowerCase().includes("/mob-")) {
+      pushUnique(resolvedMobMedia);
+    }
+    if (mappedCode) {
+      pushUnique(`https://static.exercisedb.dev/media/${mappedCode}.gif`);
+    }
+    return urls;
   }
   if (ext && UUID_RE.test(ext)) {
     ext = "";

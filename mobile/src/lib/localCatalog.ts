@@ -11,9 +11,9 @@ import {
 } from "./exerciseSearchAliases";
 import type { ExercisePageResponse, ExerciseSummary } from "./types";
 
-// Banco SQLite isolado v5: colunas pré-calculadas e indexadas (granular_group, is_mobility,
-// is_warmup, is_athlete, sport_codes) para buscas instantâneas (~2-4ms) sem scan em JS.
-const CATALOG_DB_NAME = "fitraa_catalog_v5.db";
+// Banco SQLite isolado v6: nomes populares PT-BR deduplicados + 100% exercícios com GIFs verificados
+// + colunas pré-calculadas e indexadas para busca instantânea (~2-4ms).
+const CATALOG_DB_NAME = "fitraa_catalog_v6.db";
 const CATALOG_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 dias em disco
 const MIN_EXPECTED_EXERCISES = 1000;
 const INSERT_BATCH_SIZE = 120;

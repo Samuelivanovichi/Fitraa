@@ -230,6 +230,21 @@ public class Exercise {
                 && !mediaContentType.equalsIgnoreCase("image/svg+xml");
     }
 
+    /**
+     * Resolves the best playable media URL for this exercise:
+     * 1) Uploaded storage object key (via storageUrlResolver),
+     * 2) Direct verified external sourceMediaUrl (e.g. Cloudflare ExerciseDB GIFs for curated mobility drills).
+     */
+    public String resolveMediaUrl(java.util.function.Function<String, String> storageUrlResolver) {
+        if (mediaObjectKey != null && !mediaObjectKey.isBlank() && storageUrlResolver != null) {
+            String resolved = storageUrlResolver.apply(mediaObjectKey);
+            if (resolved != null && !resolved.isBlank()) {
+                return resolved;
+            }
+        }
+        return (sourceMediaUrl != null && !sourceMediaUrl.isBlank()) ? sourceMediaUrl : null;
+    }
+
     private static String requireNonBlank(String value, String fieldName) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(fieldName + " must not be blank");

@@ -69,11 +69,11 @@ jobs:
           TAG="v${APP_VERSION}"
           # Padrão fixo de notas de atualização: lista curta, direta e humanizada
           NOTES=$(printf '%s\n' \
-            "- Bug corrigido: os 8 sons de alarme agora tocam com volume alto e timbres distintos em qualquer Android;" \
-            "- Bug corrigido: imagens dos exercícios na busca e nas rotinas carregando rapidamente sem falhas;" \
-            "- Melhoria: aba de Rotinas e tela Escolher exercício muito mais rápidas com catálogo local indexado;" \
-            "- Melhoria: indicações de benefícios exibidas apenas em Escolher exercício, mantendo a aba Treino mais limpa;" \
-            "- Melhoria: motor de treinos, casa, progressão e segurança clínica unificados para acompanhar toda a ficha.")
+            "- Bug corrigido: exercícios de mobilidade e catálogo sem imagem agora exibem demonstrações animadas;" \
+            "- Melhoria: nomes dos exercícios simplificados para os nomes populares de academia e duplicados removidos;" \
+            "- Melhoria: acompanhamento individual de cargas agora aprende padrões de subida, queda e oscilação de cada pessoa;" \
+            "- Novidade: stories no estilo Instagram com barra cronometrada por perfil e sem repetir os já vistos;" \
+            "- Novidade: feed atualizado com duplo toque para curtir, comentários e reações rápidas.")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" FITRAA.apk --clobber
           else

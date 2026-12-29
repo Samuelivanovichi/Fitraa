@@ -140,6 +140,7 @@ public final class ProgressionCoachEngine {
     private record SessionSnapshot(
             LocalDate date,
             BigDecimal maxWeight,
+            BigDecimal minWeight,
             BigDecimal avgWeight,
             BigDecimal avgReps,
             int firstSetReps,
@@ -148,8 +149,30 @@ public final class ProgressionCoachEngine {
             int maxReps,
             BigDecimal bestE1Rm,
             BigDecimal avgRpe,
+            BigDecimal totalTonnage,
             double completedToEndRatio,
             int setCount
+    ) {
+    }
+
+    /**
+     * Individual longitudinal progression fingerprint learned from THIS user's real history
+     * on THIS specific exercise (load jumps, failed jumps, yo-yo oscillations, mid-session
+     * drop-offs, RPE drift, consecutive weight drops, easy-RPE headroom, and tonnage trend).
+     */
+    public record UserProgressionPattern(
+            int successfulJumpCount,
+            int failedJumpCount,
+            boolean hadRecentFailedJump,
+            BigDecimal avgSuccessfulJumpWeight,
+            boolean oscillatingLoadPattern,
+            BigDecimal oscillatingBridgeWeight,
+            int consecutiveWeightDrops,
+            boolean rpeDriftFatigue,
+            boolean repeatedMidSessionDropOff,
+            BigDecimal sustainableWorkingWeight,
+            boolean consistentEasyRpe,
+            double tonnageGrowthPct
     ) {
     }
 
@@ -310,6 +333,7 @@ public final class ProgressionCoachEngine {
         List<SessionSnapshot> recent = sessions.subList(sessions.size() - recentWindow, sessions.size());
         BigDecimal recentAvgReps = averageDecimals(recent.stream().map(SessionSnapshot::avgReps).toList());
         BigDecimal recentAvgRpe = averageDecimals(recent.stream().map(SessionSnapshot::avgRpe).toList());
+        UserProgressionPattern pattern = analyzeUserPattern(sessions, repRange, weightUnit);
 
         // Count consecutive sessions hitting ceiling of rep range cleanly
         int ceilingStreak = 0;
@@ -422,7 +446,9 @@ public final class ProgressionCoachEngine {
             }
         }
 
-        // 3. Priority Rule: LOCAL FATIGUE / DELOAD (e1RM regression or severe intra-session rep collapse)
+        // 3. Priority Rule: LOCAL FATIGUE / DELOAD
+        //    (e1RM regression, severe intra-session collapse, RPE burnout,
+        //     consecutive weight drops >= 2 sessions, or silent RPE drift upward at constant load)
         boolean e1rmRegressing = isE1RmRegressing(sessions);
         boolean severeIntraCollapse = latest.setCount() >= 3
                 && latest.firstSetReps() >= 6
@@ -430,25 +456,39 @@ public final class ProgressionCoachEngine {
         boolean rpeBurnout = recent.size() >= 2
                 && recentAvgRpe != null && recentAvgRpe.doubleValue() >= 9.5
                 && latest.completedToEndRatio() < 0.75;
+        boolean consecutiveDrops = pattern.consecutiveWeightDrops() >= 2;
+        boolean silentRpeDrift = pattern.rpeDriftFatigue();
 
-        if (e1rmRegressing || severeIntraCollapse || rpeBurnout) {
+        if (e1rmRegressing || severeIntraCollapse || rpeBurnout || consecutiveDrops || silentRpeDrift) {
             BigDecimal deloadWeight = adjustWeight(lastWeight, -0.10, safety.exerciseRole(), weightUnit, false);
             BigDecimal delta = deloadWeight.subtract(lastWeight);
             String reasonPt = e1rmRegressing
                     ? "Seu 1RM estimado caiu nas últimas sessões consecutivas neste exercício, sinal clássico de fadiga acumulada."
-                    : severeIntraCollapse
-                        ? "Houve queda brusca de rendimento dentro da mesma sessão (" + latest.firstSetReps() + " → " + latest.lastSetReps() + " repetições)."
-                        : "Seu esforço percebido ficou próximo da falha absoluta (RPE ≥ 9,5) com perda de conclusão nas séries.";
+                    : consecutiveDrops
+                        ? "Você precisou reduzir a carga por " + pattern.consecutiveWeightDrops() + " sessões seguidas neste exercício — sinal claro de recuperação incompleta."
+                        : silentRpeDrift
+                            ? "Mesmo mantendo a carga (" + formatWeight(lastWeight, unitLabel) + "), o esforço percebido subiu progressivamente nas últimas 3 sessões (fadiga oculta)."
+                            : severeIntraCollapse
+                                ? "Houve queda brusca de rendimento dentro da mesma sessão (" + latest.firstSetReps() + " → " + latest.lastSetReps() + " repetições)."
+                                : "Seu esforço percebido ficou próximo da falha absoluta (RPE ≥ 9,5) com perda de conclusão nas séries.";
             String reasonEn = e1rmRegressing
                     ? "Your estimated 1RM declined across consecutive sessions on this lift, a classic local fatigue signal."
-                    : severeIntraCollapse
-                        ? "Sharp intra-session rep drop-off detected (" + latest.firstSetReps() + " → " + latest.lastSetReps() + " reps)."
-                        : "Perceived exertion stayed near maximal failure (RPE ≥ 9.5) with incomplete working sets.";
+                    : consecutiveDrops
+                        ? "You lowered load across " + pattern.consecutiveWeightDrops() + " consecutive sessions on this lift — a clear sign of incomplete recovery."
+                        : silentRpeDrift
+                            ? "At the same load (" + formatWeight(lastWeight, unitLabel) + "), your perceived effort climbed steadily over 3 sessions (early hidden fatigue)."
+                            : severeIntraCollapse
+                                ? "Sharp intra-session rep drop-off detected (" + latest.firstSetReps() + " → " + latest.lastSetReps() + " reps)."
+                                : "Perceived exertion stayed near maximal failure (RPE ≥ 9.5) with incomplete working sets.";
             String reasonEs = e1rmRegressing
                     ? "Tu 1RM estimado bajó en sesiones consecutivas, señal clásica de fatiga acumulada."
-                    : severeIntraCollapse
-                        ? "Se detectó una caída fuerte de repeticiones dentro de la misma sesión (" + latest.firstSetReps() + " → " + latest.lastSetReps() + " reps)."
-                        : "Tu esfuerzo percibido estuvo cerca del fallo total (RPE ≥ 9,5) con series incompletas.";
+                    : consecutiveDrops
+                        ? "Bajaste la carga durante " + pattern.consecutiveWeightDrops() + " sesiones seguidas, señal de fatiga acumulada."
+                        : silentRpeDrift
+                            ? "Con la misma carga tu esfuerzo (RPE) subió progresivamente en 3 sesiones (fatiga oculta)."
+                            : severeIntraCollapse
+                                ? "Se detectó una caída fuerte de repeticiones dentro de la misma sesión (" + latest.firstSetReps() + " → " + latest.lastSetReps() + " reps)."
+                                : "Tu esfuerzo percibido estuvo cerca del fallo total (RPE ≥ 9,5) con series incompletas.";
 
             return new ExerciseCoachRecommendation(
                     exercise.getId(),
@@ -478,7 +518,79 @@ public final class ProgressionCoachEngine {
             );
         }
 
+        // 3b. Priority Rule: INDIVIDUAL PATTERN — REPEATED MID-SESSION WEIGHT DROP-OFF (Starting Set 1 too heavy)
+        if (!repRange.timeBased() && pattern.repeatedMidSessionDropOff() && pattern.sustainableWorkingWeight() != null
+                && pattern.sustainableWorkingWeight().compareTo(lastWeight) < 0) {
+            BigDecimal targetW = pattern.sustainableWorkingWeight();
+            BigDecimal delta = targetW.subtract(lastWeight);
+            return new ExerciseCoachRecommendation(
+                    exercise.getId(),
+                    exName,
+                    CoachAction.REDUCE_LOAD_TOO_HEAVY,
+                    CoachSeverity.WARNING,
+                    lastWeight,
+                    targetW,
+                    delta,
+                    unitLabel,
+                    rangeLabel,
+                    recentAvgReps,
+                    recentAvgRpe,
+                    sessionsCount,
+                    0,
+                    daysSinceLast,
+                    localize(lang, "Ajustar p/ " + formatWeight(targetW, unitLabel), "Set to " + formatWeight(targetW, unitLabel), "Ajustar a " + formatWeight(targetW, unitLabel)),
+                    localize(lang,
+                            "Padrão detectado: comece direto com " + formatWeight(targetW, unitLabel),
+                            "Pattern detected: start working sets at " + formatWeight(targetW, unitLabel),
+                            "Patrón detectado: empieza directo con " + formatWeight(targetW, unitLabel)),
+                    localize(lang,
+                            "Nas últimas sessões você começou pesado em " + formatWeight(lastWeight, unitLabel) + " e precisou reduzir o peso no meio do exercício para fechar as séries.",
+                            "Over recent sessions you opened heavy at " + formatWeight(lastWeight, unitLabel) + " and had to strip weight mid-exercise to finish.",
+                            "En tus últimas sesiones empezaste muy pesado en " + formatWeight(lastWeight, unitLabel) + " y tuviste que bajar peso a mitad del ejercicio."),
+                    localize(lang,
+                            "Inicie todas as séries de trabalho em " + formatWeight(targetW, unitLabel) + " para manter qualidade técnica e volume total mais alto.",
+                            "Run all working sets cleanly at " + formatWeight(targetW, unitLabel) + " to maximize quality and total weekly tonnage.",
+                            "Haz todas las series de trabajo en " + formatWeight(targetW, unitLabel) + " con técnica limpia.")
+            );
+        }
+
+        // 3c. Priority Rule: INDIVIDUAL PATTERN — YO-YO / OSCILLATING LOAD (Bouncing up and down without consolidating)
+        if (!repRange.timeBased() && pattern.oscillatingLoadPattern() && pattern.oscillatingBridgeWeight() != null) {
+            BigDecimal bridge = pattern.oscillatingBridgeWeight();
+            BigDecimal delta = bridge.subtract(lastWeight);
+            return new ExerciseCoachRecommendation(
+                    exercise.getId(),
+                    exName,
+                    CoachAction.PLATEAU_BREAK,
+                    CoachSeverity.WARNING,
+                    lastWeight,
+                    bridge,
+                    delta,
+                    unitLabel,
+                    rangeLabel,
+                    recentAvgReps,
+                    recentAvgRpe,
+                    sessionsCount,
+                    ceilingStreak,
+                    daysSinceLast,
+                    localize(lang, "Consolidar " + formatWeight(bridge, unitLabel), "Bridge " + formatWeight(bridge, unitLabel), "Consolidar " + formatWeight(bridge, unitLabel)),
+                    localize(lang,
+                            "Carga oscilando: estabilize em " + formatWeight(bridge, unitLabel),
+                            "Load yo-yoing: stabilize at " + formatWeight(bridge, unitLabel),
+                            "Carga oscilando: estabiliza en " + formatWeight(bridge, unitLabel)),
+                    localize(lang,
+                            "Detectamos um padrão de sobe-e-desce de carga nas últimas sessões. Usar um peso intermediário quebra esse ciclo e permite progressão real.",
+                            "We spotted a yo-yo pattern bouncing between loads across recent sessions. A bridge weight breaks the cycle and lets you consolidate reps.",
+                            "Detectamos subidas y bajadas alternadas de peso. Usar un peso intermedio rompe ese ciclo."),
+                    localize(lang,
+                            "Fixe " + formatWeight(bridge, unitLabel) + " por 2 sessões até dominar " + repRange.maxReps() + " reps limpas em todas as séries.",
+                            "Hold " + formatWeight(bridge, unitLabel) + " for 2 sessions until you own " + repRange.maxReps() + " clean reps across all sets.",
+                            "Mantén " + formatWeight(bridge, unitLabel) + " por 2 sesiones hasta dominar " + repRange.maxReps() + " reps limpias.")
+            );
+        }
+
         // 4. Priority Rule: DOUBLE PROGRESSION — READY TO INCREASE LOAD!
+        //    Now adapts to EACH USER's personal jump history, failed-jump memory, easy-RPE headroom, and clinical guardrails!
         boolean clinicalRpeExceeded = latest.avgRpe() != null
                 && (med.hypertensionGuard() || med.cardiorespiratoryCaution() || med.seniorFallPreventionMode())
                 && latest.avgRpe().doubleValue() > med.maxRecommendedRpe() + 0.6;
@@ -489,7 +601,9 @@ public final class ProgressionCoachEngine {
                 && (latest.avgReps().doubleValue() >= repRange.maxReps() + 2
                     || (latest.avgReps().doubleValue() >= repRange.maxReps() && latest.avgRpe() != null && latest.avgRpe().doubleValue() <= 7.5));
 
-        if (!repRange.timeBased() && !clinicalRpeExceeded && (ceilingStreak >= 2 || fastTrackEasy)) {
+        boolean easyEffortHeadroom = !clinicalRpeExceeded && pattern.consistentEasyRpe();
+
+        if (!repRange.timeBased() && !clinicalRpeExceeded && (ceilingStreak >= 2 || fastTrackEasy || easyEffortHeadroom)) {
             Set<InjuryArea> userInjuries = InjuryGuardrailEngine.parseFlags(
                     user != null ? user.getInjuriesLimitations() : List.of()
             );
@@ -506,34 +620,57 @@ public final class ProgressionCoachEngine {
                     || med.cnsEndocrineRecoveryGuard()
                     || inSeasonLowerGuard;
 
-            BigDecimal nextWeight = (jointSensitive || clinicalConservativeJump)
-                    ? computeMicroLoadWeight(lastWeight, safety, weightUnit)
-                    : computeSafeProgressionWeight(lastWeight, safety, weightUnit);
+            // Individualized load step: if THIS user previously failed a jump on this exercise, use precision micro-load!
+            BigDecimal nextWeight;
+            if (jointSensitive || clinicalConservativeJump || pattern.hadRecentFailedJump()) {
+                nextWeight = computeMicroLoadWeight(lastWeight, safety, weightUnit);
+            } else {
+                nextWeight = computePersonalizedProgressionWeight(lastWeight, safety, weightUnit, pattern);
+            }
             BigDecimal delta = nextWeight.subtract(lastWeight);
             if (delta.compareTo(BigDecimal.ZERO) > 0) {
-                String jointNotePt = jointSensitive
+                String personalNotePt = jointSensitive
                         ? " Aumento suave selecionado para proteger sua região sensível da ficha."
-                        : (inSeasonLowerGuard
-                            ? " Progressão moderada para manter suas pernas leves nos jogos da semana."
-                            : (clinicalConservativeJump ? " Aumento gradual calibrado ao seu perfil de saúde e recuperação." : ""));
-                String jointNoteEn = jointSensitive
+                        : (pattern.hadRecentFailedJump()
+                            ? " No último aumento você perdeu repetições; desta vez aplicamos uma subida mais precisa para consolidar."
+                            : (inSeasonLowerGuard
+                                ? " Progressão moderada para manter suas pernas leves nos jogos da semana."
+                                : (clinicalConservativeJump
+                                    ? " Aumento gradual calibrado ao seu perfil de saúde e recuperação."
+                                    : (pattern.successfulJumpCount() >= 2
+                                        ? " Ritmo calibrado ao seu histórico de " + pattern.successfulJumpCount() + " aumentos bem-sucedidos neste exercício."
+                                        : ""))));
+                String personalNoteEn = jointSensitive
                         ? " Conservative jump applied to protect your sensitive joint."
-                        : (inSeasonLowerGuard
-                            ? " Moderate jump applied to keep legs fresh for games."
-                            : (clinicalConservativeJump ? " Gradual step calibrated to your clinical recovery profile." : ""));
-                String jointNoteEs = jointSensitive
+                        : (pattern.hadRecentFailedJump()
+                            ? " Your last jump dropped reps, so we tailored a smaller precision step to consolidate cleanly."
+                            : (inSeasonLowerGuard
+                                ? " Moderate jump applied to keep legs fresh for games."
+                                : (clinicalConservativeJump ? " Gradual step calibrated to your clinical recovery profile." : "")));
+                String personalNoteEs = jointSensitive
                         ? " Subida gradual aplicada para proteger tu articulación sensible."
-                        : (clinicalConservativeJump ? " Subida gradual calibrada a tu perfil de salud y recuperación." : "");
+                        : (pattern.hadRecentFailedJump()
+                            ? " Como el último aumento redujo repeticiones, aplicamos una microcarga más precisa."
+                            : (clinicalConservativeJump ? " Subida gradual calibrada a tu perfil de salud y recuperación." : ""));
 
-                String triggerPt = (ceilingStreak >= 2
-                        ? "Você dominou o teto de " + repRange.maxReps() + " repetições com controle por " + ceilingStreak + " sessões seguidas com " + formatWeight(lastWeight, unitLabel) + "."
-                        : "Você superou com folga a faixa de " + rangeLabel + " repetições na última sessão (" + formatNumber(latest.avgReps()) + " reps de média) com " + formatWeight(lastWeight, unitLabel) + ".") + jointNotePt;
-                String triggerEn = (ceilingStreak >= 2
-                        ? "You mastered the " + repRange.maxReps() + "-rep ceiling cleanly for " + ceilingStreak + " consecutive sessions at " + formatWeight(lastWeight, unitLabel) + "."
-                        : "You comfortably exceeded the " + rangeLabel + " rep target last session (" + formatNumber(latest.avgReps()) + " avg reps) at " + formatWeight(lastWeight, unitLabel) + ".") + jointNoteEn;
-                String triggerEs = (ceilingStreak >= 2
-                        ? "Dominaste el techo de " + repRange.maxReps() + " repeticiones con control durante " + ceilingStreak + " sesiones seguidas con " + formatWeight(lastWeight, unitLabel) + "."
-                        : "Superaste con margen el rango de " + rangeLabel + " repeticiones en tu última sesión (" + formatNumber(latest.avgReps()) + " reps promedio) con " + formatWeight(lastWeight, unitLabel) + ".") + jointNoteEs;
+                String triggerPt = (easyEffortHeadroom && ceilingStreak < 2 && !fastTrackEasy
+                        ? "Seu esforço (RPE ≤ 6,5) nas últimas sessões com " + formatWeight(lastWeight, unitLabel) + " mostra folga real para evoluir carga."
+                        : (ceilingStreak >= 2
+                            ? "Você dominou o teto de " + repRange.maxReps() + " repetições com controle por " + ceilingStreak + " sessões seguidas com " + formatWeight(lastWeight, unitLabel) + "."
+                            : "Você superou com folga a faixa de " + rangeLabel + " repetições na última sessão (" + formatNumber(latest.avgReps()) + " reps de média) com " + formatWeight(lastWeight, unitLabel) + "."))
+                        + personalNotePt;
+                String triggerEn = (easyEffortHeadroom && ceilingStreak < 2 && !fastTrackEasy
+                        ? "Your low perceived effort (RPE ≤ 6.5) over recent sessions at " + formatWeight(lastWeight, unitLabel) + " shows clear headroom to progress."
+                        : (ceilingStreak >= 2
+                            ? "You mastered the " + repRange.maxReps() + "-rep ceiling cleanly for " + ceilingStreak + " consecutive sessions at " + formatWeight(lastWeight, unitLabel) + "."
+                            : "You comfortably exceeded the " + rangeLabel + " rep target last session (" + formatNumber(latest.avgReps()) + " avg reps) at " + formatWeight(lastWeight, unitLabel) + "."))
+                        + personalNoteEn;
+                String triggerEs = (easyEffortHeadroom && ceilingStreak < 2 && !fastTrackEasy
+                        ? "Tu esfuerzo bajo (RPE ≤ 6,5) en las últimas sesiones con " + formatWeight(lastWeight, unitLabel) + " indica margen real para subir carga."
+                        : (ceilingStreak >= 2
+                            ? "Dominaste el techo de " + repRange.maxReps() + " repeticiones con control durante " + ceilingStreak + " sesiones seguidas con " + formatWeight(lastWeight, unitLabel) + "."
+                            : "Superaste con margen el rango de " + rangeLabel + " repeticiones en tu última sesión (" + formatNumber(latest.avgReps()) + " reps promedio) con " + formatWeight(lastWeight, unitLabel) + "."))
+                        + personalNoteEs;
 
                 return new ExerciseCoachRecommendation(
                         exercise.getId(),
@@ -564,8 +701,8 @@ public final class ProgressionCoachEngine {
             }
         }
 
-        // 5. Priority Rule: PLATEAU / STAGNATION (>= 4 consecutive sessions without progress)
-        if (isPlateaued(sessions)) {
+        // 5. Priority Rule: PLATEAU / STAGNATION (>= 4 consecutive sessions without load, e1RM, OR tonnage progress)
+        if (isPlateaued(sessions) && pattern.tonnageGrowthPct() < 5.0) {
             BigDecimal microWeight = computeMicroLoadWeight(lastWeight, safety, weightUnit);
             return new ExerciseCoachRecommendation(
                     exercise.getId(),
@@ -609,12 +746,17 @@ public final class ProgressionCoachEngine {
                 && sessions.get(sessions.size() - 2).maxWeight() != null
                 && latest.maxWeight().compareTo(sessions.get(sessions.size() - 2).maxWeight()) >= 0
                 && latest.avgReps().doubleValue() >= sessions.get(sessions.size() - 2).avgReps().doubleValue() + 0.5;
+        boolean improvedTonnage = pattern.tonnageGrowthPct() >= 6.0;
         String momentumPt = improvedRepsRecently
                 ? "Boa evolução! Você subiu de " + formatNumber(sessions.get(sessions.size() - 2).avgReps()) + " para " + formatNumber(latest.avgReps()) + " reps com " + formatWeight(lastWeight, unitLabel) + ". Feche todas as séries em " + repRange.maxReps() + " reps para subir carga."
-                : "Sua média recente (" + formatNumber(recentAvgReps) + " repetições) está dentro da meta (" + rangeLabel + "). Complete todas as séries em " + repRange.maxReps() + " repetições para destravar o próximo aumento de carga.";
+                : (improvedTonnage
+                    ? "Seu volume total de trabalho subiu +" + Math.round(pattern.tonnageGrowthPct()) + "% recentemente mantendo " + formatWeight(lastWeight, unitLabel) + ". Continue consolidando até fechar " + repRange.maxReps() + " reps limpas."
+                    : "Sua média recente (" + formatNumber(recentAvgReps) + " repetições) está dentro da meta (" + rangeLabel + "). Complete todas as séries em " + repRange.maxReps() + " repetições para destravar o próximo aumento de carga.");
         String momentumEn = improvedRepsRecently
                 ? "Nice momentum! You jumped from " + formatNumber(sessions.get(sessions.size() - 2).avgReps()) + " to " + formatNumber(latest.avgReps()) + " reps at " + formatWeight(lastWeight, unitLabel) + ". Hit " + repRange.maxReps() + " reps across all sets to unlock the next load jump."
-                : "Your recent average (" + formatNumber(recentAvgReps) + " reps) sits squarely inside " + rangeLabel + ". Lock in " + repRange.maxReps() + " reps across all working sets to unlock your next load jump.";
+                : (improvedTonnage
+                    ? "Your total tonnage grew +" + Math.round(pattern.tonnageGrowthPct()) + "% recently at " + formatWeight(lastWeight, unitLabel) + ". Keep consolidating toward " + repRange.maxReps() + " clean reps."
+                    : "Your recent average (" + formatNumber(recentAvgReps) + " reps) sits squarely inside " + rangeLabel + ". Lock in " + repRange.maxReps() + " reps across all working sets to unlock your next load jump.");
         String momentumEs = improvedRepsRecently
                 ? "¡Buena evolución! Subiste de " + formatNumber(sessions.get(sessions.size() - 2).avgReps()) + " a " + formatNumber(latest.avgReps()) + " reps con " + formatWeight(lastWeight, unitLabel) + ". Completa " + repRange.maxReps() + " reps para subir carga."
                 : "Tu promedio reciente (" + formatNumber(recentAvgReps) + " repeticiones) está dentro de la meta (" + rangeLabel + "). Completa todas las series en " + repRange.maxReps() + " repeticiones para subir la carga.";
@@ -623,7 +765,7 @@ public final class ProgressionCoachEngine {
                 exercise.getId(),
                 exName,
                 CoachAction.ACCUMULATE_REPS,
-                improvedRepsRecently ? CoachSeverity.POSITIVE : CoachSeverity.INFO,
+                (improvedRepsRecently || improvedTonnage) ? CoachSeverity.POSITIVE : CoachSeverity.INFO,
                 lastWeight,
                 lastWeight,
                 BigDecimal.ZERO,
@@ -784,6 +926,26 @@ public final class ProgressionCoachEngine {
                             "Si perdiste técnica o te fatigaste antes, descansa un poco más o ajusta a "
                                     + (reduced != null ? formatWeight(reduced, unitLabel) : "-10% de carga") + ".")
             );
+        }
+
+        // 4b. Smart Mid-Session Auto-Regulation: User voluntarily lowered load and recovered clean target reps!
+        if (!repRange.timeBased() && weight != null && reps != null && !sameSessionSetsBefore.isEmpty()) {
+            WorkoutSetLog first = sameSessionSetsBefore.get(0);
+            if (first.getWeightUsed() != null && first.getWeightUsed().compareTo(BigDecimal.ZERO) > 0
+                    && weight.doubleValue() <= first.getWeightUsed().doubleValue() * 0.90
+                    && reps >= repRange.minReps() && recordedSet.isCompletedToEnd()) {
+                return new InstantSetFeedback(
+                        InstantFeedbackType.ON_TARGET,
+                        CoachSeverity.POSITIVE,
+                        weight,
+                        unitLabel,
+                        localize(lang, "Bom ajuste de carga!", "Smart load adjustment!", "¡Buen ajuste de carga!"),
+                        localize(lang,
+                                "Ao reduzir para " + formatWeight(weight, unitLabel) + ", você voltou para a zona alvo (" + reps + " reps limpas). Mantenha essa carga nas próximas séries.",
+                                "Dropping to " + formatWeight(weight, unitLabel) + " brought you right back into the target zone (" + reps + " clean reps). Keep this load for remaining sets.",
+                                "Al bajar a " + formatWeight(weight, unitLabel) + " volviste a la zona objetivo (" + reps + " reps limpias).")
+                );
+            }
         }
 
         // 5. Hit or beat top of rep range cleanly
@@ -1017,6 +1179,7 @@ public final class ProgressionCoachEngine {
             sets.sort(Comparator.comparingInt(WorkoutSetLog::getSetNumber));
 
             BigDecimal maxW = null;
+            BigDecimal minW = null;
             BigDecimal sumW = BigDecimal.ZERO;
             int wCount = 0;
             int sumReps = 0;
@@ -1028,6 +1191,7 @@ public final class ProgressionCoachEngine {
             BigDecimal bestE1Rm = null;
             int sumRpe = 0;
             int rpeCount = 0;
+            BigDecimal totalTonnage = BigDecimal.ZERO;
             int completedToEnd = 0;
 
             for (WorkoutSetLog s : sets) {
@@ -1035,8 +1199,16 @@ public final class ProgressionCoachEngine {
                     if (maxW == null || s.getWeightUsed().compareTo(maxW) > 0) {
                         maxW = s.getWeightUsed();
                     }
+                    if (minW == null || s.getWeightUsed().compareTo(minW) < 0) {
+                        minW = s.getWeightUsed();
+                    }
                     sumW = sumW.add(s.getWeightUsed());
                     wCount++;
+                    if (s.getRepsCompleted() != null && s.getRepsCompleted() > 0) {
+                        totalTonnage = totalTonnage.add(
+                                s.getWeightUsed().multiply(BigDecimal.valueOf(s.getRepsCompleted()))
+                        );
+                    }
                 }
                 if (s.getRepsCompleted() != null && s.getRepsCompleted() > 0) {
                     int r = s.getRepsCompleted();
@@ -1070,6 +1242,7 @@ public final class ProgressionCoachEngine {
             sessions.add(new SessionSnapshot(
                     entry.getKey(),
                     maxW,
+                    minW,
                     avgW,
                     avgReps,
                     firstReps,
@@ -1078,6 +1251,7 @@ public final class ProgressionCoachEngine {
                     maxReps,
                     bestE1Rm,
                     avgRpe,
+                    totalTonnage.setScale(1, RoundingMode.HALF_UP),
                     ratio,
                     sets.size()
             ));
@@ -1124,6 +1298,188 @@ public final class ProgressionCoachEngine {
             }
         }
         return true;
+    }
+
+    private static UserProgressionPattern analyzeUserPattern(
+            List<SessionSnapshot> sessions,
+            RepRange repRange,
+            WeightUnit unit
+    ) {
+        int successfulJumps = 0;
+        int failedJumps = 0;
+        boolean hadRecentFailedJump = false;
+        double sumSuccessJump = 0.0;
+
+        for (int i = 1; i < sessions.size(); i++) {
+            SessionSnapshot prev = sessions.get(i - 1);
+            SessionSnapshot curr = sessions.get(i);
+            if (prev.maxWeight() == null || curr.maxWeight() == null) continue;
+            double diff = curr.maxWeight().doubleValue() - prev.maxWeight().doubleValue();
+            if (diff > 0.25) {
+                boolean heldReps = curr.avgReps() != null && curr.avgReps().doubleValue() >= repRange.minReps();
+                boolean cleanCompletion = curr.completedToEndRatio() >= 0.75;
+                if (heldReps && cleanCompletion) {
+                    successfulJumps++;
+                    sumSuccessJump += diff;
+                    if (i >= sessions.size() - 2) {
+                        hadRecentFailedJump = false;
+                    }
+                } else {
+                    failedJumps++;
+                    if (i >= sessions.size() - 4) {
+                        hadRecentFailedJump = true;
+                    }
+                }
+            }
+        }
+        BigDecimal avgSuccessJump = successfulJumps > 0
+                ? BigDecimal.valueOf(sumSuccessJump / successfulJumps).setScale(1, RoundingMode.HALF_UP)
+                : null;
+
+        // Consecutive weight drops walking backwards from latest session
+        int consecutiveDrops = 0;
+        for (int i = sessions.size() - 1; i >= 1; i--) {
+            BigDecimal curW = sessions.get(i).maxWeight();
+            BigDecimal prevW = sessions.get(i - 1).maxWeight();
+            if (curW != null && prevW != null && curW.doubleValue() < prevW.doubleValue() - 0.25) {
+                consecutiveDrops++;
+            } else {
+                break;
+            }
+        }
+
+        // Yo-yo / oscillating load pattern over last 4 sessions (up -> down -> up or down -> up -> down without steady climb)
+        boolean oscillating = false;
+        BigDecimal bridgeWeight = null;
+        if (sessions.size() >= 4) {
+            List<SessionSnapshot> tail4 = sessions.subList(sessions.size() - 4, sessions.size());
+            BigDecimal w0 = tail4.get(0).maxWeight();
+            BigDecimal w1 = tail4.get(1).maxWeight();
+            BigDecimal w2 = tail4.get(2).maxWeight();
+            BigDecimal w3 = tail4.get(3).maxWeight();
+            if (w0 != null && w1 != null && w2 != null && w3 != null) {
+                double d1 = w1.doubleValue() - w0.doubleValue();
+                double d2 = w2.doubleValue() - w1.doubleValue();
+                double d3 = w3.doubleValue() - w2.doubleValue();
+                boolean signFlips = (d1 > 1.0 && d2 < -1.0 && d3 > 1.0)
+                        || (d1 < -1.0 && d2 > 1.0 && d3 < -1.0);
+                if (signFlips) {
+                    double lo = Math.min(Math.min(w0.doubleValue(), w1.doubleValue()), Math.min(w2.doubleValue(), w3.doubleValue()));
+                    double hi = Math.max(Math.max(w0.doubleValue(), w1.doubleValue()), Math.max(w2.doubleValue(), w3.doubleValue()));
+                    if (hi - lo >= (unit == WeightUnit.LB ? 5.0 : 4.0)) {
+                        double mid = roundPractical((lo + hi) / 2.0, unit);
+                        if (mid > lo && mid < hi) {
+                            oscillating = true;
+                            bridgeWeight = BigDecimal.valueOf(mid).setScale(1, RoundingMode.HALF_UP);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Silent RPE drift fatigue (same weight over 3 sessions while RPE climbs >= 1.5 up to >= 9.0)
+        boolean rpeDrift = false;
+        if (sessions.size() >= 3) {
+            SessionSnapshot s1 = sessions.get(sessions.size() - 3);
+            SessionSnapshot s2 = sessions.get(sessions.size() - 2);
+            SessionSnapshot s3 = sessions.get(sessions.size() - 1);
+            if (s1.maxWeight() != null && s3.maxWeight() != null
+                    && Math.abs(s1.maxWeight().doubleValue() - s3.maxWeight().doubleValue()) <= 0.5
+                    && s1.avgRpe() != null && s2.avgRpe() != null && s3.avgRpe() != null) {
+                double r1 = s1.avgRpe().doubleValue();
+                double r2 = s2.avgRpe().doubleValue();
+                double r3 = s3.avgRpe().doubleValue();
+                if (r3 >= 9.0 && r3 >= r2 && r2 >= r1 && (r3 - r1) >= 1.5) {
+                    rpeDrift = true;
+                }
+            }
+        }
+
+        // Repeated mid-session drop-off (starts heavy and strips >= 15% weight mid-session in >= 2 of last 3 sessions)
+        int midSessionDropCount = 0;
+        double sumAvgWorkW = 0.0;
+        int avgWorkCount = 0;
+        int checkStart = Math.max(0, sessions.size() - 3);
+        for (int i = checkStart; i < sessions.size(); i++) {
+            SessionSnapshot s = sessions.get(i);
+            if (s.setCount() >= 3 && s.maxWeight() != null && s.minWeight() != null
+                    && s.maxWeight().doubleValue() > 0
+                    && s.minWeight().doubleValue() <= s.maxWeight().doubleValue() * 0.85) {
+                midSessionDropCount++;
+                if (s.avgWeight() != null) {
+                    sumAvgWorkW += s.avgWeight().doubleValue();
+                    avgWorkCount++;
+                }
+            }
+        }
+        boolean repeatedMidDrop = midSessionDropCount >= 2;
+        BigDecimal sustainableWorkingWeight = (repeatedMidDrop && avgWorkCount > 0)
+                ? BigDecimal.valueOf(roundPractical(sumAvgWorkW / avgWorkCount, unit)).setScale(1, RoundingMode.HALF_UP)
+                : null;
+
+        // Consistent easy RPE headroom (sandbagging detection: >= 2 consecutive sessions RPE <= 6.5 with solid reps)
+        boolean consistentEasy = false;
+        if (sessions.size() >= 2) {
+            SessionSnapshot prev = sessions.get(sessions.size() - 2);
+            SessionSnapshot cur = sessions.get(sessions.size() - 1);
+            if (prev.avgRpe() != null && cur.avgRpe() != null
+                    && prev.avgRpe().doubleValue() <= 6.5 && cur.avgRpe().doubleValue() <= 6.5
+                    && cur.avgReps() != null && cur.avgReps().doubleValue() >= repRange.minReps() + 1
+                    && prev.completedToEndRatio() >= 0.90 && cur.completedToEndRatio() >= 0.90) {
+                consistentEasy = true;
+            }
+        }
+
+        // Tonnage growth trend (recent 2 sessions vs prior 2 sessions)
+        double tonnageGrowthPct = 0.0;
+        if (sessions.size() >= 2) {
+            SessionSnapshot latestS = sessions.get(sessions.size() - 1);
+            SessionSnapshot baseS = sessions.get(Math.max(0, sessions.size() - 3));
+            if (baseS.totalTonnage() != null && latestS.totalTonnage() != null
+                    && baseS.totalTonnage().doubleValue() > 0) {
+                tonnageGrowthPct = ((latestS.totalTonnage().doubleValue() - baseS.totalTonnage().doubleValue())
+                        / baseS.totalTonnage().doubleValue()) * 100.0;
+            }
+        }
+
+        return new UserProgressionPattern(
+                successfulJumps,
+                failedJumps,
+                hadRecentFailedJump,
+                avgSuccessJump,
+                oscillating,
+                bridgeWeight,
+                consecutiveDrops,
+                rpeDrift,
+                repeatedMidDrop,
+                sustainableWorkingWeight,
+                consistentEasy,
+                tonnageGrowthPct
+        );
+    }
+
+    private static BigDecimal computePersonalizedProgressionWeight(
+            BigDecimal currentWeight,
+            LoadSafetyProfile safety,
+            WeightUnit unit,
+            UserProgressionPattern pattern
+    ) {
+        BigDecimal standardNext = computeSafeProgressionWeight(currentWeight, safety, unit);
+        if (pattern == null || pattern.successfulJumpCount() < 2 || pattern.avgSuccessfulJumpWeight() == null) {
+            return standardNext;
+        }
+        double cur = currentWeight.doubleValue();
+        double stdStep = standardNext.doubleValue() - cur;
+        double personalStep = pattern.avgSuccessfulJumpWeight().doubleValue();
+        // Blend 50% user's proven comfortable jump + 50% biomechanical standard, clamped to safe step bounds
+        double minStep = unit == WeightUnit.LB ? 2.5 : 1.0;
+        double maxStep = Math.max(stdStep * 1.5, unit == WeightUnit.LB ? 10.0 : 5.0);
+        double blendedStep = Math.max(minStep, Math.min(maxStep, (stdStep + personalStep) / 2.0));
+        double candidate = cur + blendedStep;
+        if (safety.safeProgressionCeiling() > cur) {
+            candidate = Math.min(candidate, safety.safeProgressionCeiling());
+        }
+        return BigDecimal.valueOf(roundPractical(candidate, unit)).setScale(1, RoundingMode.HALF_UP);
     }
 
     private static BigDecimal computeSafeProgressionWeight(

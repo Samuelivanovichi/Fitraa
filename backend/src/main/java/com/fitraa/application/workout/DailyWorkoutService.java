@@ -773,7 +773,7 @@ public class DailyWorkoutService {
                             ex.getPurposePt(),
                             ex.getPurposeEn(),
                             ex.getPurposeEs(),
-                            mediaStoragePort.resolveUrl(ex.getMediaObjectKey())
+                            ex.resolveMediaUrl(mediaStoragePort::resolveUrl)
                     );
                     return new WorkoutItemView(
                             spec.itemId(),

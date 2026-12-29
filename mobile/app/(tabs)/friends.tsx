@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Animated,
+  Easing,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -15,6 +18,8 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
@@ -92,9 +97,35 @@ interface StoryProfileGroup {
   isMine: boolean;
   latestCreatedAt: string;
   stories: WorkoutPostView[];
+  unseenCount: number;
+  hasUnseen: boolean;
+  firstUnseenIdx: number;
+}
+
+interface StoryViewerSession {
+  groups: StoryProfileGroup[];
+  groupIdx: number;
+  slideIdx: number;
+  replayMode: boolean;
+  restartSeq: number;
 }
 
 const STORY_MAX_MS = 24 * 60 * 60 * 1000;
+const STORY_DURATION_MS = 6000;
+const SEEN_STORIES_STORAGE_KEY = "fitraa_seen_story_ids_v1";
+const STORY_RING_GRADIENT = ["#F58529", "#DD2A7B", "#8134AF"] as const;
+
+function formatShortStoryAgo(iso: string, nowMs: number): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return "agora";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
 
 const REPORT_REASONS: { key: ReportReasonCategory; label: string }[] = [
   { key: "SEXUAL_CONTENT", label: "Conteúdo sexual / nudez" },
@@ -187,12 +218,66 @@ export default function FriendsScreen() {
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const qrScannedRef = useRef(false);
 
-  // Instagram-style Story viewer (separated by profile!)
-  const [storyCursor, setStoryCursor] = useState<{
-    groupIdx: number;
-    slideIdx: number;
-  } | null>(null);
-  const resumeStoryCursorRef = useRef<{ groupIdx: number; slideIdx: number } | null>(null);
+  // Persistência de stories já visualizados (não repete stories já vistos, só se clicar para rever)
+  const [seenStoryMap, setSeenStoryMap] = useState<Record<string, number>>({});
+  const seenStoryMapRef = useRef<Record<string, number>>({});
+
+  // Instagram-style Story viewer session (fila congelada para evitar reordenação durante visualização)
+  const [storySession, setStorySession] = useState<StoryViewerSession | null>(null);
+  const resumeStorySessionRef = useRef<StoryViewerSession | null>(null);
+  const storyProgressAnim = useRef(new Animated.Value(0)).current;
+  const storyProgressValRef = useRef(0);
+  const storyProgressLoopRef = useRef<Animated.CompositeAnimation | null>(null);
+  const [storyHolding, setStoryHolding] = useState(false);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const didHoldRef = useRef(false);
+  const [storyQuickReply, setStoryQuickReply] = useState("");
+  const [storyQuickReplyFocused, setStoryQuickReplyFocused] = useState(false);
+  const [sendingStoryReply, setSendingStoryReply] = useState(false);
+  const [storyReplyToast, setStoryReplyToast] = useState<string | null>(null);
+
+  // Feed Instagram: double-tap para curtir + animação de coração sobre a foto
+  const lastFeedTapRef = useRef<Record<string, number>>({});
+  const [heartBurstPostId, setHeartBurstPostId] = useState<string | null>(null);
+  const feedHeartAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(SEEN_STORIES_STORAGE_KEY);
+        if (!raw || !active) return;
+        const parsed = JSON.parse(raw) as Record<string, number>;
+        const cutoff = Date.now() - 48 * 60 * 60 * 1000;
+        const pruned: Record<string, number> = {};
+        for (const [k, v] of Object.entries(parsed || {})) {
+          if (typeof v === "number" && v > cutoff) pruned[k] = v;
+        }
+        seenStoryMapRef.current = pruned;
+        setSeenStoryMap(pruned);
+      } catch {
+        /* ignore corrupted cache */
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const markStorySeen = useCallback((storyId: string) => {
+    if (!storyId || seenStoryMapRef.current[storyId]) return;
+    const now = Date.now();
+    const cutoff = now - 48 * 60 * 60 * 1000;
+    const next: Record<string, number> = { [storyId]: now };
+    for (const [k, v] of Object.entries(seenStoryMapRef.current)) {
+      if (v > cutoff) next[k] = v;
+    }
+    seenStoryMapRef.current = next;
+    setSeenStoryMap(next);
+    void AsyncStorage.setItem(SEEN_STORIES_STORAGE_KEY, JSON.stringify(next)).catch(
+      () => {}
+    );
+  }, []);
 
   // Comments modal (works for both Stories and Feed posts)
   const [commentPost, setCommentPost] = useState<WorkoutPostView | null>(null);
@@ -419,6 +504,37 @@ export default function FriendsScreen() {
     }
   };
 
+  const handleFeedPhotoTap = (post: WorkoutPostView) => {
+    const now = Date.now();
+    const prevTap = lastFeedTapRef.current[post.id] ?? 0;
+    lastFeedTapRef.current[post.id] = now;
+    if (now - prevTap < 310) {
+      lastFeedTapRef.current[post.id] = 0;
+      fitraaNative.vibrate("tap");
+      setHeartBurstPostId(post.id);
+      feedHeartAnim.setValue(0);
+      Animated.sequence([
+        Animated.spring(feedHeartAnim, {
+          toValue: 1,
+          friction: 5,
+          tension: 110,
+          useNativeDriver: true,
+        }),
+        Animated.timing(feedHeartAnim, {
+          toValue: 0,
+          duration: 380,
+          delay: 140,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        setHeartBurstPostId((curr) => (curr === post.id ? null : curr));
+      });
+      if (post.myReaction !== "HEART") {
+        void handleReact(post.id, "HEART", false);
+      }
+    }
+  };
+
   const handleOpenQrScanner = async () => {
     setErrorMsg(null);
     const perm = camPerm?.granted ? camPerm : await requestCamPerm();
@@ -462,7 +578,7 @@ export default function FriendsScreen() {
     const prevOverview = overview;
     // Remoção otimista imediata (0ms)
     setDeletePostTarget(null);
-    setStoryCursor(null);
+    setStorySession(null);
     setErrorMsg(null);
     if (overview) {
       const next = {
@@ -627,13 +743,13 @@ export default function FriendsScreen() {
 
   const openCommentsForPost = async (
     post: WorkoutPostView,
-    fromStoryCursor?: { groupIdx: number; slideIdx: number } | null
+    fromStorySession?: StoryViewerSession | null
   ) => {
-    if (fromStoryCursor) {
-      resumeStoryCursorRef.current = fromStoryCursor;
-      setStoryCursor(null);
+    if (fromStorySession) {
+      resumeStorySessionRef.current = fromStorySession;
+      setStorySession(null);
     } else {
-      resumeStoryCursorRef.current = null;
+      resumeStorySessionRef.current = null;
     }
     setCommentError(null);
     setCommentDraft("");
@@ -655,10 +771,10 @@ export default function FriendsScreen() {
   const closeCommentsModal = () => {
     setCommentPost(null);
     setCommentError(null);
-    const resume = resumeStoryCursorRef.current;
-    resumeStoryCursorRef.current = null;
+    const resume = resumeStorySessionRef.current;
+    resumeStorySessionRef.current = null;
     if (resume) {
-      setTimeout(() => setStoryCursor(resume), 80);
+      setTimeout(() => setStorySession(resume), 80);
     }
   };
 
@@ -720,7 +836,7 @@ export default function FriendsScreen() {
 
   const openReportForPost = (post: WorkoutPostView, fromStory = false) => {
     if (fromStory) {
-      setStoryCursor(null);
+      setStorySession(null);
     }
     setReportReason("SEXUAL_CONTENT");
     setReportText("");
@@ -780,7 +896,7 @@ export default function FriendsScreen() {
     [overview?.feedPosts, nowMs]
   );
 
-  // Group stories by userId (Instagram-style: 1 avatar ring per profile, chronological slides inside each profile)
+  // Group stories by userId (Instagram-style: 1 avatar ring per profile, unseen first, seen after)
   const storyGroups = useMemo<StoryProfileGroup[]>(() => {
     const byUser = new Map<string, StoryProfileGroup>();
     for (const st of stories) {
@@ -793,6 +909,9 @@ export default function FriendsScreen() {
           isMine: st.isMine,
           latestCreatedAt: st.createdAt,
           stories: [st],
+          unseenCount: 0,
+          hasUnseen: false,
+          firstUnseenIdx: 0,
         });
       } else {
         existing.stories.push(st);
@@ -801,56 +920,294 @@ export default function FriendsScreen() {
         }
       }
     }
-    const groups = Array.from(byUser.values()).map((g) => ({
-      ...g,
-      stories: g.stories
+    const groups = Array.from(byUser.values()).map((g) => {
+      const sorted = g.stories
         .slice()
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    }));
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      let unseenCount = 0;
+      let firstUnseenIdx = -1;
+      for (let i = 0; i < sorted.length; i++) {
+        if (!seenStoryMap[sorted[i].id]) {
+          unseenCount++;
+          if (firstUnseenIdx === -1) firstUnseenIdx = i;
+        }
+      }
+      return {
+        ...g,
+        stories: sorted,
+        unseenCount,
+        hasUnseen: unseenCount > 0,
+        firstUnseenIdx: firstUnseenIdx >= 0 ? firstUnseenIdx : 0,
+      };
+    });
+    // Instagram order: Seu story primeiro -> amigos com stories NOVOS -> amigos já vistos
     groups.sort((a, b) => {
       if (a.isMine !== b.isMine) return a.isMine ? -1 : 1;
+      if (a.hasUnseen !== b.hasUnseen) return a.hasUnseen ? -1 : 1;
       return b.latestCreatedAt.localeCompare(a.latestCreatedAt);
     });
     return groups;
+  }, [stories, seenStoryMap]);
+
+  const myStoryGroup = useMemo(
+    () => storyGroups.find((g) => g.isMine) ?? null,
+    [storyGroups]
+  );
+  const friendStoryGroups = useMemo(
+    () => storyGroups.filter((g) => !g.isMine),
+    [storyGroups]
+  );
+  const unseenStoryUserIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const g of storyGroups) {
+      if (g.hasUnseen) set.add(g.userId);
+    }
+    return set;
+  }, [storyGroups]);
+
+  const openStoryGroup = useCallback(
+    (targetUserId: string) => {
+      const idx = storyGroups.findIndex((g) => g.userId === targetUserId);
+      if (idx < 0) return;
+      const target = storyGroups[idx];
+      const hasUnseen = target.hasUnseen;
+      storyProgressValRef.current = 0;
+      storyProgressAnim.setValue(0);
+      setStoryHolding(false);
+      setStoryQuickReply("");
+      setStoryQuickReplyFocused(false);
+      setStoryReplyToast(null);
+      setStorySession({
+        groups: storyGroups,
+        groupIdx: idx,
+        slideIdx: hasUnseen ? target.firstUnseenIdx : 0,
+        replayMode: !hasUnseen,
+        restartSeq: 0,
+      });
+    },
+    [storyGroups, storyProgressAnim]
+  );
+
+  const liveStoryById = useMemo(() => {
+    const map = new Map<string, WorkoutPostView>();
+    for (const s of stories) map.set(s.id, s);
+    return map;
   }, [stories]);
 
   const activeStoryGroup =
-    storyCursor !== null ? storyGroups[storyCursor.groupIdx] ?? null : null;
-  const activeStory =
-    activeStoryGroup && storyCursor !== null
-      ? activeStoryGroup.stories[storyCursor.slideIdx] ?? null
+    storySession !== null ? storySession.groups[storySession.groupIdx] ?? null : null;
+  const activeStorySnapshot =
+    activeStoryGroup && storySession !== null
+      ? activeStoryGroup.stories[storySession.slideIdx] ?? null
       : null;
+  const activeStory = activeStorySnapshot
+    ? liveStoryById.get(activeStorySnapshot.id) ?? activeStorySnapshot
+    : null;
 
-  const handleStoryPrev = () => {
-    if (!storyCursor) return;
-    if (storyCursor.slideIdx > 0) {
-      setStoryCursor({
-        groupIdx: storyCursor.groupIdx,
-        slideIdx: storyCursor.slideIdx - 1,
-      });
-    } else if (storyCursor.groupIdx > 0) {
-      const prevGroup = storyGroups[storyCursor.groupIdx - 1];
-      setStoryCursor({
-        groupIdx: storyCursor.groupIdx - 1,
-        slideIdx: Math.max(0, prevGroup.stories.length - 1),
-      });
+  // Marca o story atual como visto assim que ele aparece na tela
+  useEffect(() => {
+    if (activeStory?.id) {
+      markStorySeen(activeStory.id);
+    }
+  }, [activeStory?.id, markStorySeen]);
+
+  const handleStoryPrev = useCallback(() => {
+    setStorySession((curr) => {
+      if (!curr) return null;
+      if (curr.slideIdx > 0) {
+        return {
+          ...curr,
+          slideIdx: curr.slideIdx - 1,
+          replayMode: true,
+        };
+      }
+      if (curr.groupIdx > 0) {
+        const prevGroup = curr.groups[curr.groupIdx - 1];
+        return {
+          ...curr,
+          groupIdx: curr.groupIdx - 1,
+          slideIdx: Math.max(0, prevGroup.stories.length - 1),
+          replayMode: true,
+        };
+      }
+      // Já está no primeiro slide: reinicia a barra de progresso
+      storyProgressValRef.current = 0;
+      storyProgressAnim.setValue(0);
+      return { ...curr, restartSeq: curr.restartSeq + 1 };
+    });
+  }, [storyProgressAnim]);
+
+  const handleStoryNext = useCallback(() => {
+    setStorySession((curr) => {
+      if (!curr) return null;
+      const grp = curr.groups[curr.groupIdx];
+      if (!grp) return null;
+
+      // 1) Próximo slide dentro do mesmo perfil
+      if (curr.replayMode) {
+        if (curr.slideIdx + 1 < grp.stories.length) {
+          return { ...curr, slideIdx: curr.slideIdx + 1 };
+        }
+      } else {
+        for (let sIdx = curr.slideIdx + 1; sIdx < grp.stories.length; sIdx++) {
+          if (!seenStoryMapRef.current[grp.stories[sIdx].id]) {
+            return { ...curr, slideIdx: sIdx };
+          }
+        }
+      }
+
+      // 2) Próximo perfil que tenha pelo menos 1 story NOVO (não visto)
+      for (let gIdx = curr.groupIdx + 1; gIdx < curr.groups.length; gIdx++) {
+        const candidate = curr.groups[gIdx];
+        const nextUnseenIdx = candidate.stories.findIndex(
+          (st) => !seenStoryMapRef.current[st.id]
+        );
+        if (nextUnseenIdx >= 0) {
+          return {
+            ...curr,
+            groupIdx: gIdx,
+            slideIdx: nextUnseenIdx,
+            replayMode: false,
+          };
+        }
+      }
+
+      // 3) Não há mais stories novos: fecha o visualizador (sem repetir já vistos)
+      return null;
+    });
+  }, []);
+
+  const handleStoryNextRef = useRef(handleStoryNext);
+  handleStoryNextRef.current = handleStoryNext;
+
+  // Reseta a barra sempre que muda de perfil ou slide
+  useEffect(() => {
+    if (!storySession) {
+      storyProgressLoopRef.current?.stop();
+      storyProgressValRef.current = 0;
+      storyProgressAnim.setValue(0);
+      return;
+    }
+    storyProgressValRef.current = 0;
+    storyProgressAnim.setValue(0);
+    setStoryQuickReply("");
+  }, [
+    storySession?.groupIdx,
+    storySession?.slideIdx,
+    storySession?.restartSeq,
+    storyProgressAnim,
+    Boolean(storySession),
+  ]);
+
+  // Motor da barra de progresso por story (6s, pausa ao segurar, digitar ou abrir comentários)
+  const storyPaused =
+    !storySession ||
+    !activeStory ||
+    storyHolding ||
+    storyQuickReplyFocused ||
+    sendingStoryReply ||
+    Boolean(commentPost) ||
+    Boolean(reportTarget) ||
+    Boolean(deletePostTarget);
+
+  useEffect(() => {
+    const subId = storyProgressAnim.addListener(({ value }) => {
+      storyProgressValRef.current = value;
+    });
+    return () => {
+      storyProgressAnim.removeListener(subId);
+    };
+  }, [storyProgressAnim]);
+
+  useEffect(() => {
+    storyProgressLoopRef.current?.stop();
+    if (storyPaused) return;
+
+    const currentProgress = Math.min(0.99, Math.max(0, storyProgressValRef.current));
+    const remainingMs = Math.max(
+      180,
+      Math.round((1 - currentProgress) * STORY_DURATION_MS)
+    );
+    const anim = Animated.timing(storyProgressAnim, {
+      toValue: 1,
+      duration: remainingMs,
+      easing: Easing.linear,
+      useNativeDriver: false,
+    });
+    storyProgressLoopRef.current = anim;
+    anim.start(({ finished }) => {
+      if (finished) {
+        handleStoryNextRef.current();
+      }
+    });
+    return () => {
+      anim.stop();
+    };
+  }, [
+    storyPaused,
+    storySession?.groupIdx,
+    storySession?.slideIdx,
+    storySession?.restartSeq,
+    storyProgressAnim,
+  ]);
+
+  const handleStoryTouchStart = () => {
+    didHoldRef.current = false;
+    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = setTimeout(() => {
+      didHoldRef.current = true;
+      setStoryHolding(true);
+    }, 200);
+  };
+
+  const handleStoryTouchEnd = (side: "LEFT" | "RIGHT") => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (didHoldRef.current) {
+      didHoldRef.current = false;
+      setStoryHolding(false);
+      return;
+    }
+    if (side === "LEFT") {
+      handleStoryPrev();
+    } else {
+      handleStoryNext();
     }
   };
 
-  const handleStoryNext = () => {
-    if (!storyCursor || !activeStoryGroup) return;
-    if (storyCursor.slideIdx + 1 < activeStoryGroup.stories.length) {
-      setStoryCursor({
-        groupIdx: storyCursor.groupIdx,
-        slideIdx: storyCursor.slideIdx + 1,
+  const handleSendStoryQuickReply = async () => {
+    if (!activeStory || sendingStoryReply) return;
+    const trimmed = storyQuickReply.trim();
+    if (!trimmed) return;
+    setSendingStoryReply(true);
+    try {
+      await socialApi.addComment(activeStory.id, trimmed);
+      setStoryQuickReply("");
+      setStoryQuickReplyFocused(false);
+      setOverview((prev) => {
+        if (!prev) return prev;
+        const bump = (p: WorkoutPostView) =>
+          p.id === activeStory.id
+            ? { ...p, commentCount: (p.commentCount ?? 0) + 1 }
+            : p;
+        return {
+          ...prev,
+          stories: prev.stories.map(bump),
+          feedPosts: prev.feedPosts.map(bump),
+        };
       });
-    } else if (storyCursor.groupIdx + 1 < storyGroups.length) {
-      setStoryCursor({
-        groupIdx: storyCursor.groupIdx + 1,
-        slideIdx: 0,
-      });
-    } else {
-      setStoryCursor(null);
+      fitraaNative.vibrate("tap");
+      setStoryReplyToast("Resposta enviada");
+      setTimeout(() => setStoryReplyToast(null), 1800);
+    } catch (err) {
+      setStoryReplyToast(
+        err instanceof Error ? err.message : "Não foi possível enviar"
+      );
+      setTimeout(() => setStoryReplyToast(null), 2400);
+    } finally {
+      setSendingStoryReply(false);
     }
   };
 
@@ -988,54 +1345,128 @@ export default function FriendsScreen() {
           />
         ) : tab === "FEED" ? (
           <>
-            {/* Stories Strip */}
+            {/* Stories Strip (estilo Instagram: Seu story + novos com anel vibrante + já vistos em cinza) */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.storiesRow}
             >
-              {/* Add Story (Opens Live Native Camera Directly!) */}
-              <Pressable
-                onPress={() => router.push("/camera-story?mode=STORY")}
-                style={styles.storyItem}
-              >
-                <View style={styles.addStoryWrap}>
-                  <AvatarView
-                    name={user?.fullName}
-                    avatarUrl={user?.avatarUrl}
-                    size={62}
-                  />
-                  <View
+              {/* Seu story: se já publicou, abre seus stories; o "+" sempre posta novo */}
+              <View style={styles.storyItem}>
+                <Pressable
+                  onPress={() =>
+                    myStoryGroup
+                      ? openStoryGroup(myStoryGroup.userId)
+                      : router.push("/camera-story?mode=STORY")
+                  }
+                  style={styles.addStoryWrap}
+                >
+                  {myStoryGroup && myStoryGroup.hasUnseen ? (
+                    <LinearGradient
+                      colors={STORY_RING_GRADIENT}
+                      start={{ x: 0, y: 1 }}
+                      end={{ x: 1, y: 0 }}
+                      style={styles.igStoryRingOuter}
+                    >
+                      <View
+                        style={[
+                          styles.igStoryRingGap,
+                          { backgroundColor: colors.canvas },
+                        ]}
+                      >
+                        <AvatarView
+                          name={user?.fullName}
+                          avatarUrl={user?.avatarUrl}
+                          size={60}
+                        />
+                      </View>
+                    </LinearGradient>
+                  ) : myStoryGroup ? (
+                    <View
+                      style={[
+                        styles.igStoryRingSeen,
+                        { borderColor: colors.border },
+                      ]}
+                    >
+                      <AvatarView
+                        name={user?.fullName}
+                        avatarUrl={user?.avatarUrl}
+                        size={60}
+                      />
+                    </View>
+                  ) : (
+                    <View style={styles.igStoryNoRing}>
+                      <AvatarView
+                        name={user?.fullName}
+                        avatarUrl={user?.avatarUrl}
+                        size={62}
+                      />
+                    </View>
+                  )}
+                  <Pressable
+                    onPress={() => router.push("/camera-story?mode=STORY")}
+                    hitSlop={8}
                     style={[
                       styles.addPlusBadge,
                       { backgroundColor: colors.accent, borderColor: colors.canvas },
                     ]}
                   >
-                    <Plus size={14} color={colors.onAccent} strokeWidth={3} />
-                  </View>
-                </View>
+                    <Plus size={13} color={colors.onAccent} strokeWidth={3} />
+                  </Pressable>
+                </Pressable>
                 <Text
-                  style={[styles.storyName, { color: colors.ink }]}
+                  style={[
+                    styles.storyName,
+                    { color: myStoryGroup?.hasUnseen ? colors.ink : colors.inkSecondary },
+                  ]}
                   numberOfLines={1}
                 >
-                  Adicionar
+                  Seu story
                 </Text>
-              </Pressable>
+              </View>
 
-              {storyGroups.map((group, gIdx) => (
+              {friendStoryGroups.map((group) => (
                 <Pressable
                   key={group.userId}
-                  onPress={() => setStoryCursor({ groupIdx: gIdx, slideIdx: 0 })}
+                  onPress={() => openStoryGroup(group.userId)}
                   style={styles.storyItem}
                 >
                   <View style={styles.addStoryWrap}>
-                    <AvatarView
-                      name={group.authorName}
-                      avatarUrl={group.authorAvatarUrl}
-                      size={62}
-                      ringColor={colors.accent}
-                    />
-                    {group.stories.length > 1 ? (
+                    {group.hasUnseen ? (
+                      <LinearGradient
+                        colors={STORY_RING_GRADIENT}
+                        start={{ x: 0, y: 1 }}
+                        end={{ x: 1, y: 0 }}
+                        style={styles.igStoryRingOuter}
+                      >
+                        <View
+                          style={[
+                            styles.igStoryRingGap,
+                            { backgroundColor: colors.canvas },
+                          ]}
+                        >
+                          <AvatarView
+                            name={group.authorName}
+                            avatarUrl={group.authorAvatarUrl}
+                            size={60}
+                          />
+                        </View>
+                      </LinearGradient>
+                    ) : (
+                      <View
+                        style={[
+                          styles.igStoryRingSeen,
+                          { borderColor: colors.border },
+                        ]}
+                      >
+                        <AvatarView
+                          name={group.authorName}
+                          avatarUrl={group.authorAvatarUrl}
+                          size={60}
+                        />
+                      </View>
+                    )}
+                    {group.unseenCount > 1 ? (
                       <View
                         style={[
                           styles.storyCountBadge,
@@ -1052,16 +1483,22 @@ export default function FriendsScreen() {
                             fontWeight: "900",
                           }}
                         >
-                          {group.stories.length}
+                          {group.unseenCount}
                         </Text>
                       </View>
                     ) : null}
                   </View>
                   <Text
-                    style={[styles.storyName, { color: colors.inkSecondary }]}
+                    style={[
+                      styles.storyName,
+                      {
+                        color: group.hasUnseen ? colors.ink : colors.inkMuted,
+                        fontWeight: group.hasUnseen ? "800" : "600",
+                      },
+                    ]}
                     numberOfLines={1}
                   >
-                    {group.isMine ? "Seu story" : group.authorName.split(" ")[0]}
+                    {group.authorName.split(" ")[0]}
                   </Text>
                 </Pressable>
               ))}
@@ -1187,6 +1624,15 @@ export default function FriendsScreen() {
                 const imgUrl = resolveMediaUrl(post.mediaUrl);
                 const expLabel = formatFeedRemainingDays(post.expiresAt, nowMs);
                 const commentCount = post.commentCount ?? 0;
+                const liked = post.myReaction === "HEART";
+                const totalReactions = Object.values(post.reactionCounts ?? {}).reduce(
+                  (acc, val) => acc + (val ?? 0),
+                  0
+                );
+                const activeReactionTypes = UNISEX_REACTIONS.filter(
+                  (r) => (post.reactionCounts?.[r.key] ?? 0) > 0
+                ).slice(0, 3);
+                const authorHasUnseenStory = unseenStoryUserIds.has(post.userId);
                 return (
                   <View
                     key={post.id}
@@ -1195,34 +1641,71 @@ export default function FriendsScreen() {
                       { backgroundColor: colors.card, borderColor: colors.border },
                     ]}
                   >
+                    {/* Cabeçalho estilo Instagram */}
                     <View style={styles.feedHeader}>
-                      <Pressable
-                        onPress={() =>
-                          !post.isMine && handleOpenFriendProfile(post.userId)
-                        }
-                        style={styles.feedAuthor}
-                      >
-                        <AvatarView
-                          name={post.authorName}
-                          avatarUrl={post.authorAvatarUrl}
-                          size={40}
-                        />
-                        <View style={{ flex: 1 }}>
-                          <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
+                      <View style={styles.feedAuthor}>
+                        <Pressable
+                          onPress={() => {
+                            if (authorHasUnseenStory) {
+                              openStoryGroup(post.userId);
+                            } else if (!post.isMine) {
+                              void handleOpenFriendProfile(post.userId);
+                            }
+                          }}
+                        >
+                          {authorHasUnseenStory ? (
+                            <LinearGradient
+                              colors={STORY_RING_GRADIENT}
+                              start={{ x: 0, y: 1 }}
+                              end={{ x: 1, y: 0 }}
+                              style={styles.igMiniRingOuter}
+                            >
+                              <View
+                                style={[
+                                  styles.igMiniRingGap,
+                                  { backgroundColor: colors.card },
+                                ]}
+                              >
+                                <AvatarView
+                                  name={post.authorName}
+                                  avatarUrl={post.authorAvatarUrl}
+                                  size={34}
+                                />
+                              </View>
+                            </LinearGradient>
+                          ) : (
+                            <AvatarView
+                              name={post.authorName}
+                              avatarUrl={post.authorAvatarUrl}
+                              size={38}
+                            />
+                          )}
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() =>
+                            !post.isMine && void handleOpenFriendProfile(post.userId)
+                          }
+                          style={{ flex: 1 }}
+                        >
+                          <Text
+                            style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}
+                            numberOfLines={1}
+                          >
                             {post.authorName}
                           </Text>
                           <Text
-                            style={{ color: colors.inkMuted, fontSize: 11 }}
+                            style={{ color: colors.inkMuted, fontSize: 11.5 }}
                             numberOfLines={1}
                           >
-                            {formatRelativeTime(post.createdAt)}
-                            {expLabel ? ` · ${expLabel}` : ""}
-                            {post.workoutTitle ? ` · ${post.workoutTitle}` : ""}
+                            {post.workoutTitle
+                              ? post.workoutTitle
+                              : formatRelativeTime(post.createdAt)}
                           </Text>
-                        </View>
-                      </Pressable>
+                        </Pressable>
+                      </View>
 
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
                         <View
                           style={[
                             styles.streakTag,
@@ -1252,80 +1735,191 @@ export default function FriendsScreen() {
                       </View>
                     </View>
 
+                    {/* Foto com duplo toque para curtir */}
                     {imgUrl ? (
-                      <Image
-                        source={{ uri: imgUrl }}
-                        style={styles.feedPhoto}
-                        contentFit="cover"
-                        cachePolicy="memory-disk"
-                        transition={150}
-                      />
+                      <Pressable
+                        onPress={() => handleFeedPhotoTap(post)}
+                        style={styles.feedPhotoWrap}
+                      >
+                        <Image
+                          source={{ uri: imgUrl }}
+                          style={styles.feedPhoto}
+                          contentFit="cover"
+                          cachePolicy="memory-disk"
+                          transition={150}
+                        />
+                        {heartBurstPostId === post.id ? (
+                          <Animated.View
+                            pointerEvents="none"
+                            style={[
+                              styles.feedHeartBurst,
+                              {
+                                opacity: feedHeartAnim,
+                                transform: [
+                                  {
+                                    scale: feedHeartAnim.interpolate({
+                                      inputRange: [0, 1],
+                                      outputRange: [0.45, 1.18],
+                                    }),
+                                  },
+                                ],
+                              },
+                            ]}
+                          >
+                            <Heart size={82} color="#FFFFFF" fill="#F43F5E" />
+                          </Animated.View>
+                        ) : null}
+                      </Pressable>
                     ) : null}
 
+                    {/* Rodapé estilo Instagram: Curtir + Comentar + Reações unissex + Legenda + Comentários */}
                     <View style={styles.feedFooter}>
+                      <View style={styles.igActionBar}>
+                        <View style={styles.igActionLeft}>
+                          <Pressable
+                            onPress={() => handleReact(post.id, "HEART", false)}
+                            hitSlop={8}
+                            style={styles.igIconAction}
+                          >
+                            <Heart
+                              size={24}
+                              color={liked ? "#F43F5E" : colors.ink}
+                              fill={liked ? "#F43F5E" : "transparent"}
+                              strokeWidth={2.1}
+                            />
+                          </Pressable>
+
+                          <Pressable
+                            onPress={() => void openCommentsForPost(post)}
+                            hitSlop={8}
+                            style={styles.igIconAction}
+                          >
+                            <MessageCircle
+                              size={23}
+                              color={colors.ink}
+                              strokeWidth={2.1}
+                            />
+                            {commentCount > 0 ? (
+                              <Text
+                                style={{
+                                  color: colors.ink,
+                                  fontSize: 13,
+                                  fontWeight: "800",
+                                }}
+                              >
+                                {commentCount}
+                              </Text>
+                            ) : null}
+                          </Pressable>
+
+                          {/* Reações rápidas unissex desenhadas (sem texto) */}
+                          <View style={styles.igQuickReactions}>
+                            {UNISEX_REACTIONS.filter((r) => r.key !== "HEART").map(
+                              ({ key, tint }) => {
+                                const active = post.myReaction === key;
+                                return (
+                                  <Pressable
+                                    key={key}
+                                    onPress={() => handleReact(post.id, key, false)}
+                                    style={[
+                                      styles.igQuickReactBtn,
+                                      active && {
+                                        backgroundColor: `${tint}26`,
+                                        borderColor: tint,
+                                      },
+                                    ]}
+                                  >
+                                    <ReactionIcon type={key} size={19} />
+                                  </Pressable>
+                                );
+                              }
+                            )}
+                          </View>
+                        </View>
+
+                        {expLabel ? (
+                          <Text
+                            style={{
+                              color: colors.inkMuted,
+                              fontSize: 10.5,
+                              fontWeight: "700",
+                            }}
+                          >
+                            {expLabel}
+                          </Text>
+                        ) : null}
+                      </View>
+
+                      {/* Contador de curtidas e reações */}
+                      {totalReactions > 0 ? (
+                        <View style={styles.igLikesSummaryRow}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                            {activeReactionTypes.map((r) => (
+                              <ReactionIcon key={r.key} type={r.key} size={15} />
+                            ))}
+                          </View>
+                          <Text
+                            style={{
+                              color: colors.ink,
+                              fontSize: 13,
+                              fontWeight: "800",
+                            }}
+                          >
+                            {totalReactions === 1
+                              ? "1 curtida"
+                              : `${totalReactions} curtidas e reações`}
+                          </Text>
+                        </View>
+                      ) : null}
+
+                      {/* Legenda estilo Instagram com nome em negrito inline */}
                       {post.caption ? (
-                        <Text style={{ color: colors.ink, fontSize: 14, lineHeight: 20 }}>
+                        <Text style={{ color: colors.ink, fontSize: 13.5, lineHeight: 19 }}>
+                          <Text style={{ fontWeight: "800" }}>{post.authorName} </Text>
                           {post.caption}
                         </Text>
                       ) : null}
 
-                      <View style={styles.unisexReactRow}>
-                        {UNISEX_REACTIONS.map(({ key, tint }) => {
-                          const count = post.reactionCounts?.[key] ?? 0;
-                          const active = post.myReaction === key;
-                          return (
-                            <Pressable
-                              key={key}
-                              onPress={() => handleReact(post.id, key, false)}
-                              style={[
-                                styles.unisexFeedBtn,
-                                {
-                                  backgroundColor: active
-                                    ? `${tint}22`
-                                    : colors.surfaceAlt,
-                                  borderColor: active ? tint : colors.border,
-                                },
-                              ]}
-                            >
-                              <ReactionIcon type={key} size={22} />
-                              {count > 0 ? (
-                                <Text
-                                  style={{
-                                    color: active ? tint : colors.inkSecondary,
-                                    fontSize: 11.5,
-                                    fontWeight: "800",
-                                  }}
-                                >
-                                  {count}
-                                </Text>
-                              ) : null}
-                            </Pressable>
-                          );
-                        })}
-                      </View>
+                      {/* Link de comentários + barra rápida de adicionar comentário */}
+                      {commentCount > 0 ? (
+                        <Pressable
+                          onPress={() => void openCommentsForPost(post)}
+                          hitSlop={4}
+                        >
+                          <Text
+                            style={{
+                              color: colors.inkMuted,
+                              fontSize: 13,
+                              fontWeight: "600",
+                            }}
+                          >
+                            {commentCount === 1
+                              ? "Ver 1 comentário"
+                              : `Ver todos os ${commentCount} comentários`}
+                          </Text>
+                        </Pressable>
+                      ) : null}
 
                       <Pressable
                         onPress={() => void openCommentsForPost(post)}
-                        style={[
-                          styles.commentTriggerRow,
-                          {
-                            backgroundColor: colors.canvas,
-                            borderColor: colors.border,
-                          },
-                        ]}
+                        style={styles.igQuickCommentRow}
                       >
-                        <MessageCircle size={15} color={colors.inkSecondary} />
+                        <AvatarView
+                          name={user?.fullName}
+                          avatarUrl={user?.avatarUrl}
+                          size={24}
+                        />
                         <Text
                           style={{
-                            color: colors.inkSecondary,
+                            color: colors.inkMuted,
                             fontSize: 12.5,
-                            fontWeight: "700",
                             flex: 1,
                           }}
                         >
-                          {commentCount > 0
-                            ? `Ver ${commentCount} ${commentCount === 1 ? "comentário" : "comentários"}`
-                            : "Adicionar um comentário..."}
+                          Adicione um comentário...
+                        </Text>
+                        <Text style={{ color: colors.inkMuted, fontSize: 11 }}>
+                          {formatRelativeTime(post.createdAt)}
                         </Text>
                       </Pressable>
                     </View>
@@ -1745,107 +2339,172 @@ export default function FriendsScreen() {
         )}
       </ScrollView>
 
-      {/* Full-Screen Instagram-Style Story Viewer (grouped per profile!) */}
+      {/* Full-Screen Authentic Instagram-Style Story Viewer */}
       <Modal
-        visible={Boolean(activeStory && activeStoryGroup)}
+        visible={Boolean(activeStory && activeStoryGroup && storySession)}
         transparent={false}
         animationType="fade"
         statusBarTranslucent
-        onRequestClose={() => setStoryCursor(null)}
+        onRequestClose={() => setStorySession(null)}
       >
-        {activeStory && activeStoryGroup && storyCursor ? (
-          <View
+        {activeStory && activeStoryGroup && storySession ? (
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
             style={[
               styles.storyModalSafe,
               {
-                paddingTop: Math.max(insets.top, 26),
-                paddingBottom: Math.max(insets.bottom, 14),
+                paddingTop: Math.max(insets.top, 24),
+                paddingBottom: Math.max(insets.bottom, 10),
               },
             ]}
           >
-            {/* Progress bars: ONLY for the current profile's stories! */}
-            <View style={styles.storyBars}>
-              {activeStoryGroup.stories.map((st, idx) => (
-                <View
-                  key={st.id}
-                  style={[
-                    styles.storyBarSeg,
-                    {
-                      backgroundColor:
-                        idx <= storyCursor.slideIdx
-                          ? "#FFFFFF"
-                          : "rgba(255,255,255,0.28)",
-                    },
-                  ]}
-                />
-              ))}
-            </View>
-
-            {/* Story Top Author */}
-            <View style={styles.storyTop}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
-                <AvatarView
-                  name={activeStory.authorName}
-                  avatarUrl={activeStory.authorAvatarUrl}
-                  size={38}
-                  ringColor={colors.accent}
-                />
-                <View style={{ flex: 1 }}>
-                  <Text
-                    style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "800" }}
-                    numberOfLines={1}
-                  >
-                    {activeStory.isMine ? "Seu story" : activeStory.authorName}
-                  </Text>
-                  <Text style={{ color: "#D4D4D8", fontSize: 11 }}>
-                    {formatRelativeTime(activeStory.createdAt)} ·{" "}
-                    {formatStoryRemaining(activeStory, nowMs) ?? "24h"} ·{" "}
-                    {activeStory.streakDays}d sequência
-                    {activeStoryGroup.stories.length > 1
-                      ? ` · ${storyCursor.slideIdx + 1}/${activeStoryGroup.stories.length}`
-                      : ""}
-                  </Text>
-                </View>
-              </View>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-                {activeStory.isMine ? (
-                  <Pressable
-                    onPress={() => {
-                      const target = activeStory;
-                      setStoryCursor(null);
-                      setTimeout(() => setDeletePostTarget(target), 80);
-                    }}
-                    hitSlop={10}
-                  >
-                    <Trash2 size={19} color="#FCA5A5" />
-                  </Pressable>
-                ) : (
-                  <Pressable
-                    onPress={() => openReportForPost(activeStory, true)}
-                    hitSlop={10}
-                  >
-                    <Flag size={18} color="#FCA5A5" />
-                  </Pressable>
-                )}
-                <Pressable onPress={() => setStoryCursor(null)} hitSlop={10}>
-                  <X size={24} color="#FFFFFF" />
-                </Pressable>
-              </View>
-            </View>
-
-            {/* Story Image with Prev/Next Tap Zones */}
+            {/* Card principal do Story (9:16 com barra superior sobreposta sobre a foto, estilo Instagram) */}
             <View style={styles.storyMediaWrap}>
               {resolveMediaUrl(activeStory.mediaUrl) ? (
                 <Image
                   source={{ uri: resolveMediaUrl(activeStory.mediaUrl)! }}
                   style={StyleSheet.absoluteFill}
                   contentFit="cover"
+                  cachePolicy="memory-disk"
                 />
               ) : null}
+
+              {/* Zonas de toque: esquerda 32% volta, direita 68% avança, segurar pausa */}
               <View style={styles.tapZones}>
-                <Pressable style={{ flex: 1 }} onPress={handleStoryPrev} />
-                <Pressable style={{ flex: 1.5 }} onPress={handleStoryNext} />
+                <Pressable
+                  style={{ flex: 0.32 }}
+                  onPressIn={handleStoryTouchStart}
+                  onPressOut={() => handleStoryTouchEnd("LEFT")}
+                />
+                <Pressable
+                  style={{ flex: 0.68 }}
+                  onPressIn={handleStoryTouchStart}
+                  onPressOut={() => handleStoryTouchEnd("RIGHT")}
+                />
               </View>
+
+              {/* Gradiente superior + barras cronometradas + foto e nome do usuário */}
+              <LinearGradient
+                pointerEvents="box-none"
+                colors={["rgba(0,0,0,0.72)", "rgba(0,0,0,0.22)", "transparent"]}
+                style={[styles.storyTopOverlay, storyHolding && { opacity: 0.25 }]}
+              >
+                {/* Barras divididas por quantidade de stories do perfil, carregando ao longo de 6s */}
+                <View style={styles.storyBars}>
+                  {activeStoryGroup.stories.map((st, idx) => {
+                    const isDone = idx < storySession.slideIdx;
+                    const isCurrent = idx === storySession.slideIdx;
+                    return (
+                      <View key={st.id} style={styles.storyBarTrack}>
+                        {isDone ? (
+                          <View style={[styles.storyBarFill, { width: "100%" }]} />
+                        ) : isCurrent ? (
+                          <Animated.View
+                            style={[
+                              styles.storyBarFill,
+                              {
+                                width: storyProgressAnim.interpolate({
+                                  inputRange: [0, 1],
+                                  outputRange: ["0%", "100%"],
+                                }),
+                              },
+                            ]}
+                          />
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                </View>
+
+                {/* Foto + nome + tempo + ações no topo */}
+                <View style={styles.storyTop}>
+                  <Pressable
+                    onPress={() => {
+                      if (!activeStory.isMine) {
+                        const targetUid = activeStory.userId;
+                        setStorySession(null);
+                        setTimeout(() => void handleOpenFriendProfile(targetUid), 90);
+                      }
+                    }}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}
+                  >
+                    <AvatarView
+                      name={activeStory.authorName}
+                      avatarUrl={activeStory.authorAvatarUrl}
+                      size={36}
+                      ringColor="rgba(255,255,255,0.85)"
+                    />
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <Text
+                          style={styles.storyHeaderName}
+                          numberOfLines={1}
+                        >
+                          {activeStory.isMine ? "Seu story" : activeStory.authorName}
+                        </Text>
+                        <Text style={styles.storyHeaderTime}>
+                          {formatShortStoryAgo(activeStory.createdAt, nowMs)}
+                        </Text>
+                      </View>
+                      <Text style={styles.storyHeaderSub} numberOfLines={1}>
+                        {activeStory.workoutTitle
+                          ? `${activeStory.workoutTitle} · `
+                          : ""}
+                        {activeStory.streakDays}d sequência ·{" "}
+                        {formatStoryRemaining(activeStory, nowMs) ?? "24h"}
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+                    {activeStory.isMine ? (
+                      <Pressable
+                        onPress={() => {
+                          const target = activeStory;
+                          setStorySession(null);
+                          setTimeout(() => setDeletePostTarget(target), 80);
+                        }}
+                        hitSlop={10}
+                      >
+                        <Trash2 size={19} color="#FCA5A5" />
+                      </Pressable>
+                    ) : (
+                      <Pressable
+                        onPress={() => openReportForPost(activeStory, true)}
+                        hitSlop={10}
+                      >
+                        <Flag size={18} color="#FCA5A5" />
+                      </Pressable>
+                    )}
+                    <Pressable onPress={() => setStorySession(null)} hitSlop={10}>
+                      <X size={24} color="#FFFFFF" />
+                    </Pressable>
+                  </View>
+                </View>
+              </LinearGradient>
+
+              {/* Legenda sobreposta na base da foto (quando existe) */}
+              {activeStory.caption ? (
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={["transparent", "rgba(0,0,0,0.68)"]}
+                  style={[
+                    styles.storyCaptionOverlay,
+                    storyHolding && { opacity: 0.25 },
+                  ]}
+                >
+                  <Text style={styles.storyCaptionText}>{activeStory.caption}</Text>
+                </LinearGradient>
+              ) : null}
+
+              {/* Toast discreto ao enviar resposta rápida */}
+              {storyReplyToast ? (
+                <View pointerEvents="none" style={styles.storyToastPill}>
+                  <Text style={{ color: "#FFFFFF", fontSize: 12.5, fontWeight: "800" }}>
+                    {storyReplyToast}
+                  </Text>
+                </View>
+              ) : null}
 
               {/* Floating drawn reaction burst overlay (somente desenho, sem texto) */}
               {storyBurst ? (
@@ -1880,14 +2539,8 @@ export default function FriendsScreen() {
               ) : null}
             </View>
 
-            {/* Caption + 6 Unisex Drawn Reactions (somente desenho, sem texto) + Comment bar */}
-            <View style={styles.storyBottom}>
-              {activeStory.caption ? (
-                <Text style={{ color: "#FFFFFF", fontSize: 14, marginBottom: 10 }}>
-                  {activeStory.caption}
-                </Text>
-              ) : null}
-
+            {/* Barra inferior estilo Instagram: reações unissex + campo de resposta + curtir + comentários */}
+            <View style={[styles.storyBottom, storyHolding && { opacity: 0.3 }]}>
               <View style={styles.storyUnisexBar}>
                 {UNISEX_REACTIONS.map(({ key, tint }) => {
                   const active = activeStory.myReaction === key;
@@ -1904,7 +2557,7 @@ export default function FriendsScreen() {
                         },
                       ]}
                     >
-                      <ReactionIcon type={key} size={25} />
+                      <ReactionIcon type={key} size={23} />
                       {count > 0 ? (
                         <View
                           style={[
@@ -1922,20 +2575,64 @@ export default function FriendsScreen() {
                 })}
               </View>
 
-              <Pressable
-                onPress={() => void openCommentsForPost(activeStory, storyCursor)}
-                style={styles.storyCommentBar}
-              >
-                <MessageCircle size={16} color="#E4E4E7" />
-                <Text style={{ color: "#E4E4E7", fontSize: 13, fontWeight: "600", flex: 1 }}>
-                  {(activeStory.commentCount ?? 0) > 0
-                    ? `Comentários (${activeStory.commentCount}) · Toque para responder`
-                    : "Enviar um comentário neste story..."}
-                </Text>
-                <Send size={15} color="#FFFFFF" />
-              </Pressable>
+              <View style={styles.igStoryReplyRow}>
+                <View style={styles.igStoryInputPill}>
+                  <TextInput
+                    value={storyQuickReply}
+                    onChangeText={setStoryQuickReply}
+                    onFocus={() => setStoryQuickReplyFocused(true)}
+                    onBlur={() => setStoryQuickReplyFocused(false)}
+                    placeholder="Enviar comentário..."
+                    placeholderTextColor="rgba(255,255,255,0.68)"
+                    maxLength={280}
+                    returnKeyType="send"
+                    onSubmitEditing={() => void handleSendStoryQuickReply()}
+                    style={styles.igStoryTextInput}
+                  />
+                  {storyQuickReply.trim().length > 0 ? (
+                    <Pressable
+                      onPress={() => void handleSendStoryQuickReply()}
+                      disabled={sendingStoryReply}
+                      hitSlop={8}
+                    >
+                      {sendingStoryReply ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Send size={17} color="#FFFFFF" />
+                      )}
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <Pressable
+                  onPress={() => handleReact(activeStory.id, "HEART", true)}
+                  hitSlop={8}
+                  style={styles.igStorySideIcon}
+                >
+                  <Heart
+                    size={24}
+                    color={activeStory.myReaction === "HEART" ? "#F43F5E" : "#FFFFFF"}
+                    fill={activeStory.myReaction === "HEART" ? "#F43F5E" : "transparent"}
+                  />
+                </Pressable>
+
+                <Pressable
+                  onPress={() => void openCommentsForPost(activeStory, storySession)}
+                  hitSlop={8}
+                  style={styles.igStorySideIcon}
+                >
+                  <MessageCircle size={23} color="#FFFFFF" />
+                  {(activeStory.commentCount ?? 0) > 0 ? (
+                    <View style={styles.igStoryCommentBadge}>
+                      <Text style={{ color: "#FFFFFF", fontSize: 9.5, fontWeight: "900" }}>
+                        {activeStory.commentCount}
+                      </Text>
+                    </View>
+                  ) : null}
+                </Pressable>
+              </View>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         ) : null}
       </Modal>
 
@@ -2532,23 +3229,68 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   storiesRow: { gap: 14, paddingVertical: 4 },
-  storyItem: { width: 68, alignItems: "center", gap: 6 },
+  storyItem: { width: 72, alignItems: "center", gap: 5 },
   addStoryWrap: { position: "relative" },
+  igStoryRingOuter: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    padding: 2.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  igStoryRingGap: {
+    width: 63,
+    height: 63,
+    borderRadius: 31.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  igStoryRingSeen: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  igStoryNoRing: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  igMiniRingOuter: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    padding: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  igMiniRingGap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   addPlusBadge: {
     position: "absolute",
     bottom: 0,
     right: 0,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     borderWidth: 2,
     alignItems: "center",
     justifyContent: "center",
   },
   storyCountBadge: {
     position: "absolute",
-    top: -2,
-    right: -2,
+    top: -1,
+    right: -1,
     minWidth: 20,
     height: 20,
     borderRadius: 10,
@@ -2557,7 +3299,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  storyName: { fontSize: 11, fontWeight: "700" },
+  storyName: { fontSize: 11.5, fontWeight: "700" },
   jointCard: { borderRadius: 18, borderWidth: 1, padding: 14, gap: 8 },
   composerCard: {
     flexDirection: "row",
@@ -2590,7 +3332,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
   feedAuthor: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1 },
   streakTag: {
@@ -2601,12 +3344,65 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 999,
   },
+  feedPhotoWrap: {
+    width: "100%",
+    position: "relative",
+    backgroundColor: "#111114",
+  },
   feedPhoto: {
     width: "100%",
     aspectRatio: 4 / 5,
     backgroundColor: "#111114",
   },
-  feedFooter: { padding: 14, gap: 10 },
+  feedHeartBurst: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  feedFooter: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 13, gap: 8 },
+  igActionBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  igActionLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    flex: 1,
+  },
+  igIconAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  igQuickReactions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginLeft: 2,
+  },
+  igQuickReactBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: "transparent",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  igLikesSummaryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  igQuickCommentRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingTop: 2,
+  },
   reactionRow: { flexDirection: "row", gap: 8 },
   reactionScrollRow: { gap: 7, paddingVertical: 1 },
   unisexReactRow: {
@@ -2790,28 +3586,95 @@ const styles = StyleSheet.create({
   duelBox: { borderRadius: 14, borderWidth: 1, padding: 12, gap: 6 },
   duelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   storyModalSafe: { flex: 1, backgroundColor: "#000000" },
+  storyTopOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    paddingTop: 10,
+    paddingBottom: 22,
+    zIndex: 4,
+  },
   storyBars: {
     flexDirection: "row",
     gap: 4,
-    paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingHorizontal: 10,
   },
-  storyBarSeg: { flex: 1, height: 3, borderRadius: 2 },
+  storyBarTrack: {
+    flex: 1,
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: "rgba(255,255,255,0.34)",
+    overflow: "hidden",
+  },
+  storyBarFill: {
+    height: "100%",
+    borderRadius: 2,
+    backgroundColor: "#FFFFFF",
+  },
   storyTop: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+  },
+  storyHeaderName: {
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    fontWeight: "800",
+    textShadowColor: "rgba(0,0,0,0.45)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  storyHeaderTime: {
+    color: "rgba(255,255,255,0.78)",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  storyHeaderSub: {
+    color: "rgba(255,255,255,0.82)",
+    fontSize: 11,
+    marginTop: 1,
   },
   storyMediaWrap: {
     flex: 1,
-    borderRadius: 18,
+    borderRadius: 16,
     overflow: "hidden",
-    marginHorizontal: 8,
+    marginHorizontal: 6,
     backgroundColor: "#111114",
+    position: "relative",
   },
-  tapZones: { ...StyleSheet.absoluteFillObject, flexDirection: "row" },
+  storyCaptionOverlay: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 14,
+    paddingTop: 28,
+    paddingBottom: 14,
+  },
+  storyCaptionText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: "600",
+    textShadowColor: "rgba(0,0,0,0.5)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  storyToastPill: {
+    position: "absolute",
+    alignSelf: "center",
+    bottom: 22,
+    backgroundColor: "rgba(24,24,27,0.88)",
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+  },
+  tapZones: { ...StyleSheet.absoluteFillObject, flexDirection: "row", zIndex: 2 },
   storyBurstOverlay: {
     position: "absolute",
     left: 0,
@@ -2820,13 +3683,56 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
+    zIndex: 5,
   },
   storyBurstPill: {
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 999,
   },
-  storyBottom: { padding: 14 },
+  storyBottom: { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 4, gap: 10 },
+  igStoryReplyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  igStoryInputPill: {
+    flex: 1,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.42)",
+    backgroundColor: "rgba(255,255,255,0.08)",
+    paddingHorizontal: 15,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  igStoryTextInput: {
+    flex: 1,
+    color: "#FFFFFF",
+    fontSize: 13.5,
+    paddingVertical: 0,
+  },
+  igStorySideIcon: {
+    width: 34,
+    height: 34,
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  igStoryCommentBadge: {
+    position: "absolute",
+    top: -3,
+    right: -5,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: "#F43F5E",
+    paddingHorizontal: 3,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   storyReactPill: {
     height: 40,
     paddingHorizontal: 13,

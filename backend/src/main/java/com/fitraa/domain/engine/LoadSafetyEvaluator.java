@@ -2,6 +2,9 @@ package com.fitraa.domain.engine;
 
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.BiomechanicsProfile;
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.MovementPattern;
+import com.fitraa.domain.engine.HumanKinesiologyAndExerciseBrain.KinesiologyProfile;
+import com.fitraa.domain.engine.HumanKinesiologyAndExerciseBrain.PrepModality;
+import com.fitraa.domain.engine.SportsMedicineKnowledgeEngine.MedicalTrainingProfile;
 import com.fitraa.domain.model.Exercise;
 import com.fitraa.domain.model.FitnessLevel;
 import com.fitraa.domain.model.Sex;
@@ -64,19 +67,22 @@ public final class LoadSafetyEvaluator {
         Integer age = user != null ? user.getAge() : null;
         List<String> injuries = user != null ? user.getInjuriesLimitations() : List.of();
 
-        double bodyweightKg = resolveBodyweightKg(user != null ? user.getWeightKg() : null, sex);
+        double bodyweightKg = resolveEffectiveLoadBodyweightKg(user, sex);
         BiomechanicsProfile bio = ExerciseBiomechanicsClassifier.classify(exercise);
-        String role = classifyRole(exercise, bio);
+        KinesiologyProfile kin = HumanKinesiologyAndExerciseBrain.analyze(exercise);
+        MedicalTrainingProfile med = SportsMedicineKnowledgeEngine.evaluateForUser(user);
+        String role = classifyRole(exercise, bio, kin);
 
         double baseMultiplier = resolveBaseMultiplier(exercise, bio, role);
         double levelFactor = resolveLevelFactor(level);
         double sexFactor = resolveSexFactor(sex, isLowerBody(exercise, bio));
         double ageFactor = resolveAgeFactor(age);
         double injuryFactor = hasRelevantInjury(injuries, exercise, bio) ? 0.80 : 1.00;
+        double clinicalFactor = resolveClinicalFactor(med, bio);
 
         double recommendedMaxKg = Math.max(
-                5.0,
-                roundToHalf(bodyweightKg * baseMultiplier * levelFactor * sexFactor * ageFactor * injuryFactor)
+                role.equals("MOBILITY_PREP") ? 2.0 : 5.0,
+                roundToHalf(bodyweightKg * baseMultiplier * levelFactor * sexFactor * ageFactor * injuryFactor * clinicalFactor)
         );
 
         // User's logged weights are stored in the user's configured unit; convert to KG for uniform math
@@ -132,7 +138,12 @@ public final class LoadSafetyEvaluator {
         );
     }
 
-    private static String classifyRole(Exercise exercise, BiomechanicsProfile bio) {
+    private static String classifyRole(Exercise exercise, BiomechanicsProfile bio, KinesiologyProfile kin) {
+        if (kin != null && (kin.prepModality() == PrepModality.ACTIVE_MOBILITY
+                || kin.prepModality() == PrepModality.STATIC_FLEXIBILITY
+                || kin.prepModality() == PrepModality.DYNAMIC_ACTIVATION)) {
+            return "MOBILITY_PREP";
+        }
         String equipment = safeLower(exercise.getEquipment());
         String nameEn = safeLower(exercise.getNameEn());
         String bodyPart = safeLower(exercise.getBodyPart());
@@ -200,6 +211,7 @@ public final class LoadSafetyEvaluator {
             }
             case "SMALL_ISOLATION" -> 0.25;
             case "BODYWEIGHT" -> 0.35;
+            case "MOBILITY_PREP" -> 0.12;
             default -> 0.50;
         };
     }
@@ -209,6 +221,7 @@ public final class LoadSafetyEvaluator {
             case "LOWER_COMPOUND" -> 10.0;
             case "UPPER_COMPOUND", "UNILATERAL", "BODYWEIGHT" -> 5.0;
             case "ISOLATION", "SMALL_ISOLATION" -> 2.5;
+            case "MOBILITY_PREP" -> 1.0;
             default -> 2.5;
         };
     }
@@ -220,8 +233,43 @@ public final class LoadSafetyEvaluator {
             case "UNILATERAL" -> 10.0;
             case "ISOLATION" -> 7.5;
             case "SMALL_ISOLATION" -> 5.0;
+            case "MOBILITY_PREP" -> 2.5;
             default -> 7.5;
         };
+    }
+
+    /**
+     * Prevents inflating absolute load ceilings for high-BMI athletes (BMI >= 30):
+     * uses lean-adjusted reference bodyweight so cartilage & tendons are never overloaded.
+     */
+    private static double resolveEffectiveLoadBodyweightKg(User user, Sex sex) {
+        double rawKg = resolveBodyweightKg(user != null ? user.getWeightKg() : null, sex);
+        if (user != null && user.getHeightCm() != null && user.getHeightCm().doubleValue() >= 120.0) {
+            double hMeters = user.getHeightCm().doubleValue() / 100.0;
+            double bmi = rawKg / (hMeters * hMeters);
+            if (bmi >= 30.0) {
+                double idealUpperKg = 26.5 * hMeters * hMeters;
+                return idealUpperKg + (rawKg - idealUpperKg) * 0.35;
+            }
+        }
+        return rawKg;
+    }
+
+    private static double resolveClinicalFactor(MedicalTrainingProfile med, BiomechanicsProfile bio) {
+        if (med == null) {
+            return 1.0;
+        }
+        double factor = 1.0;
+        if (med.hypertensionGuard() || med.cardiorespiratoryCaution()) {
+            factor *= bio.heavyAxialBarbell() ? 0.80 : 0.88;
+        }
+        if (med.cnsEndocrineRecoveryGuard()) {
+            factor *= 0.92;
+        }
+        if (med.anatomicalAdaptationDetraining()) {
+            factor *= 0.88;
+        }
+        return Math.max(0.65, factor);
     }
 
     private static double resolveBodyweightKg(BigDecimal weightKg, Sex sex) {

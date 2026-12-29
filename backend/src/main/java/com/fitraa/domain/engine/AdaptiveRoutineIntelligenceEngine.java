@@ -294,15 +294,28 @@ public final class AdaptiveRoutineIntelligenceEngine {
         List<String> homeGear = user != null && user.getHomeEquipment() != null
                 ? user.getHomeEquipment()
                 : List.of();
+        MedicalTrainingProfile medicalProfile = SportsMedicineKnowledgeEngine.evaluateForUser(user);
+        List<SportProfile> userSports = SportsPerformanceCatalog.parseSports(
+                user != null ? user.getPracticedSports() : List.of()
+        );
+        String userSportFocus = SportsPerformanceCatalog.normalizeSportFocus(
+                user != null ? user.getSportFocus() : null
+        );
         List<ExerciseSwapSuggestion> swapSuggestions = new ArrayList<>();
         Set<UUID> alreadySuggested = new HashSet<>();
         int injuryConflictCount = 0;
         int missingEquipmentConflictCount = 0;
+        int homeEquipmentConflictCount = 0;
+        int medicalConflictCount = 0;
 
         if (activeSplitDays != null) {
             for (SplitDay sd : activeSplitDays) {
                 if (sd.isRestDay()) continue;
                 for (WorkoutItem item : itemsBySplitDayId.getOrDefault(sd.getId(), List.of())) {
+                    // Never falsely flag explicit Mobility or Warm-Up drills for load plateau or rotation
+                    if (item.getItemRole() == WorkoutItemRole.MOBILITY || item.getItemRole() == WorkoutItemRole.WARMUP) {
+                        continue;
+                    }
                     Exercise current = exercisesById.get(item.getExerciseId());
                     if (current == null) continue;
                     ExerciseCoachRecommendation rec = recByExId.get(item.getExerciseId());
@@ -313,23 +326,28 @@ public final class AdaptiveRoutineIntelligenceEngine {
                     boolean isMissingEquipConflict = access == EquipmentAccess.FULL_GYM
                             && !missingGym.isEmpty()
                             && !EquipmentCatalog.isAllowedInGym(current, missingGym);
+                    boolean isHomeEquipConflict = access != EquipmentAccess.FULL_GYM
+                            && !homeGear.isEmpty()
+                            && !EquipmentCatalog.isAllowedAtHome(current, homeGear);
+                    boolean isMedicalConflict = SportsMedicineKnowledgeEngine.scoreMedicalSuitability(
+                            current, currentBio, medicalProfile) <= -50;
                     boolean isPlateau = rec != null && rec.action() == CoachAction.PLATEAU_BREAK;
                     boolean isChronicFatigue = rec != null && rec.action() == CoachAction.DELOAD_FATIGUE && rec.sessionsAnalyzed() >= 3;
                     boolean isRepeatedOverload = rec != null && rec.action() == CoachAction.REDUCE_LOAD_TOO_HEAVY && rec.sessionsAnalyzed() >= 3;
                     boolean isStaleMesocycle = weeksOnRoutine >= 8 && rec != null && rec.sessionsAnalyzed() >= 6
                             && rec.action() != CoachAction.INCREASE_LOAD;
 
-                    if (isInjuryConflict) {
-                        injuryConflictCount++;
-                    }
-                    if (isMissingEquipConflict) {
-                        missingEquipmentConflictCount++;
-                    }
+                    if (isInjuryConflict) injuryConflictCount++;
+                    if (isMissingEquipConflict) missingEquipmentConflictCount++;
+                    if (isHomeEquipConflict) homeEquipmentConflictCount++;
+                    if (isMedicalConflict) medicalConflictCount++;
 
-                    if (isInjuryConflict || isMissingEquipConflict || isPlateau || isChronicFatigue || isRepeatedOverload || isStaleMesocycle) {
+                    if (isInjuryConflict || isMissingEquipConflict || isHomeEquipConflict || isMedicalConflict
+                            || isPlateau || isChronicFatigue || isRepeatedOverload || isStaleMesocycle) {
                         Exercise substitute = findBestSubstitute(
                                 current, fullCatalog, allCurrentSplitExIds, alreadySuggested, access,
-                                missingGym, homeGear, userInjuries, isInjuryConflict || isMissingEquipConflict
+                                missingGym, homeGear, userInjuries, medicalProfile, userSports, userSportFocus,
+                                isInjuryConflict || isMissingEquipConflict || isHomeEquipConflict || isMedicalConflict
                         );
                         if (substitute != null) {
                             alreadySuggested.add(substitute.getId());
@@ -337,9 +355,13 @@ public final class AdaptiveRoutineIntelligenceEngine {
                                     ? "INJURY_PROTECTION"
                                     : (isMissingEquipConflict
                                             ? "MISSING_EQUIPMENT"
-                                            : (isPlateau ? "PLATEAU"
-                                                    : (isChronicFatigue ? "HIGH_FATIGUE"
-                                                            : (isRepeatedOverload ? "STABILITY_UPGRADE" : "MESOCYCLE_ROTATION"))));
+                                            : (isHomeEquipConflict
+                                                    ? "HOME_EQUIPMENT_MISMATCH"
+                                                    : (isMedicalConflict
+                                                            ? "MEDICAL_SAFETY_UPGRADE"
+                                                            : (isPlateau ? "PLATEAU"
+                                                                    : (isChronicFatigue ? "HIGH_FATIGUE"
+                                                                            : (isRepeatedOverload ? "STABILITY_UPGRADE" : "MESOCYCLE_ROTATION"))))));
                             String reasonText = buildSwapReason(lang, reasonCode, pickName(current, lang), pickName(substitute, lang), weeksOnRoutine);
                             swapSuggestions.add(new ExerciseSwapSuggestion(
                                     sd.getId(),
@@ -360,6 +382,44 @@ public final class AdaptiveRoutineIntelligenceEngine {
 
         // 5. Routine-level assistance alerts
         List<RoutineAssistanceAlert> alerts = new ArrayList<>();
+
+        if (homeEquipmentConflictCount > 0) {
+            alerts.add(new RoutineAssistanceAlert(
+                    "HOME_EQUIPMENT_CONFLICT",
+                    "WARNING",
+                    tr(lang,
+                            homeEquipmentConflictCount + " exercício(s) pedem equipamento ausente na sua casa",
+                            homeEquipmentConflictCount + " exercise(s) require equipment missing from your home setup",
+                            homeEquipmentConflictCount + " ejercicio(s) requieren equipo ausente en tu casa"),
+                    tr(lang,
+                            "Sua ficha atual inclui movimentos que dependem de equipamentos não marcados em Configurar Casa.",
+                            "Your active routine includes movements requiring gear not enabled in Home Setup.",
+                            "Tu rutina incluye movimientos con equipo no configurado en tu casa."),
+                    tr(lang,
+                            "Use as sugestões de troca acima para ajustar para o que você tem disponível em casa.",
+                            "Apply the smart swaps above to match your configured home gear.",
+                            "Usa las sugerencias de cambio arriba para adaptarlo a tu equipo.")
+            ));
+        }
+
+        if (medicalConflictCount > 0) {
+            alerts.add(new RoutineAssistanceAlert(
+                    "MEDICAL_CLINICAL_GUARD",
+                    "WARNING",
+                    tr(lang,
+                            medicalConflictCount + " exercício(s) podem ser mais confortáveis e seguros para o seu perfil",
+                            medicalConflictCount + " exercise(s) can be swapped for safer clinical alternatives",
+                            medicalConflictCount + " ejercicio(s) pueden cambiarse por opciones más seguras"),
+                    tr(lang,
+                            "Considerando seu perfil clínico, idade, IMC e articulações, encontramos variações mais estáveis com o mesmo ganho muscular e menor risco.",
+                            "Based on your clinical profile, age, BMI, and joint health, we found more stable variations delivering the same muscular stimulus with lower strain.",
+                            "Según tu perfil clínico, edad e IMC, encontramos variaciones más estables con menor riesgo."),
+                    tr(lang,
+                            "Confira as substituições sugeridas acima para proteger articulações e sistema cardiovascular.",
+                            "Review the suggested swaps above to protect joints and cardiovascular load.",
+                            "Revisa las sustituciones sugeridas arriba.")
+            ));
+        }
 
         if (missingEquipmentConflictCount > 0) {
             alerts.add(new RoutineAssistanceAlert(
@@ -533,26 +593,7 @@ public final class AdaptiveRoutineIntelligenceEngine {
 
         // Clinical / Medical Sports Physiology Guardrail Audit (High BMI, Masters 50+, Sleep/CNS recovery)
         if (user != null) {
-            BigDecimal userBmi = null;
-            if (user.getWeightKg() != null && user.getHeightCm() != null && user.getHeightCm().doubleValue() > 80) {
-                double hm = user.getHeightCm().doubleValue() / 100.0;
-                userBmi = BigDecimal.valueOf(user.getWeightKg().doubleValue() / (hm * hm)).setScale(1, RoundingMode.HALF_UP);
-            }
-            int userAge = user.getAge() != null ? user.getAge() : 28;
-            MedicalTrainingProfile med = SportsMedicineKnowledgeEngine.evaluate(
-                    userBmi,
-                    userAge,
-                    user.getSex(),
-                    user.getSleepHoursAvg(),
-                    user.getStressLevel(),
-                    user.getRecoveryCapacity(),
-                    userInjuries,
-                    false,
-                    false,
-                    false,
-                    !userInjuries.isEmpty()
-            );
-            if (med.cnsEndocrineRecoveryGuard() && overMrvMuscles.isEmpty() && completed28 >= 4) {
+            if (medicalProfile.cnsEndocrineRecoveryGuard() && overMrvMuscles.isEmpty() && completed28 >= 4) {
                 alerts.add(new RoutineAssistanceAlert(
                         "MEDICAL_CNS_SLEEP_GUARD",
                         "INFO",
@@ -570,9 +611,6 @@ public final class AdaptiveRoutineIntelligenceEngine {
         }
 
         // Sport-specific routine coverage & mobility audit for Brazil's 12 sports
-        List<SportProfile> userSports = SportsPerformanceCatalog.parseSports(
-                user != null ? user.getPracticedSports() : List.of()
-        );
         if (!userSports.isEmpty() && activeSplitDays != null && !activeSplitDays.isEmpty()) {
             boolean hasMobilityOrWarmup = false;
             for (List<WorkoutItem> dayItems : itemsBySplitDayId.values()) {
@@ -1106,17 +1144,22 @@ public final class AdaptiveRoutineIntelligenceEngine {
             List<String> missingGymEquipment,
             List<String> homeEquipment,
             Set<InjuryArea> userInjuries,
+            MedicalTrainingProfile med,
+            List<SportProfile> userSports,
+            String sportFocus,
             boolean allowSafeFallback
     ) {
         Exercise strict = searchSubstitute(
-                current, catalog, existingSplitIds, alreadySuggested, access, missingGymEquipment, homeEquipment, userInjuries, true
+                current, catalog, existingSplitIds, alreadySuggested, access, missingGymEquipment,
+                homeEquipment, userInjuries, med, userSports, sportFocus, true
         );
         if (strict != null || !allowSafeFallback) {
             return strict;
         }
-        // For injury protection or missing gym machines, safely fall back to a joint-friendly equivalent targeting the exact same muscle group.
+        // For injury protection, clinical safety, or missing equipment, safely fall back to an equivalent targeting the exact same muscle group.
         return searchSubstitute(
-                current, catalog, existingSplitIds, alreadySuggested, access, missingGymEquipment, homeEquipment, userInjuries, false
+                current, catalog, existingSplitIds, alreadySuggested, access, missingGymEquipment,
+                homeEquipment, userInjuries, med, userSports, sportFocus, false
         );
     }
 
@@ -1129,6 +1172,9 @@ public final class AdaptiveRoutineIntelligenceEngine {
             List<String> missingGymEquipment,
             List<String> homeEquipment,
             Set<InjuryArea> userInjuries,
+            MedicalTrainingProfile med,
+            List<SportProfile> userSports,
+            String sportFocus,
             boolean strictPatternMatch
     ) {
         BiomechanicsProfile curBio = ExerciseBiomechanicsClassifier.classify(current);
@@ -1170,9 +1216,13 @@ public final class AdaptiveRoutineIntelligenceEngine {
             }
 
             BiomechanicsProfile candBio = ExerciseBiomechanicsClassifier.classify(cand);
-            // Never suggest a substitute that conflicts with the athlete's recorded injuries!
+            // Never suggest a substitute that conflicts with the athlete's recorded injuries or severe medical guardrails!
             if (userInjuries != null && !userInjuries.isEmpty()
                     && InjuryGuardrailEngine.isContraindicated(cand, candBio, userInjuries, false)) {
+                continue;
+            }
+            int medScore = SportsMedicineKnowledgeEngine.scoreMedicalSuitability(cand, candBio, med);
+            if (medScore <= -50) {
                 continue;
             }
             if (strictPatternMatch) {
@@ -1191,7 +1241,7 @@ public final class AdaptiveRoutineIntelligenceEngine {
                 }
             }
 
-            int score = 100;
+            int score = 100 + medScore;
             if (candBio.movementPattern() == curBio.movementPattern()) score += 30;
             // Prefer a different resistance profile / equipment to renew mechanical stimulus cleanly
             if (!normalize(cand.getEquipment()).equals(curEquip)) score += 35;
@@ -1203,6 +1253,9 @@ public final class AdaptiveRoutineIntelligenceEngine {
             if (userInjuries != null && !userInjuries.isEmpty()
                     && Set.of("cable", "leverage machine", "sled machine", "smith machine").contains(normalize(cand.getEquipment()))) {
                 score += 25;
+            }
+            if (userSports != null && !userSports.isEmpty()) {
+                score += SportsPerformanceCatalog.scoreExerciseForSports(cand, userSports, sportFocus) / 2;
             }
             if (candName.length() <= 34) score += 15;
             if (candName.contains("one arm") || candName.contains("single arm") || candName.contains("alternating")) {
@@ -1250,6 +1303,14 @@ public final class AdaptiveRoutineIntelligenceEngine {
                     cur + " depende de um aparelho marcado como indisponível em Configurar Academia. " + next + " entrega o mesmo estímulo com o equipamento que você tem.",
                     cur + " requires a machine marked unavailable in Gym Setup. " + next + " delivers equivalent tension with your available gear.",
                     cur + " requiere un aparato ausente en tu gimnasio. " + next + " ofrece el mismo estímulo con tu equipo disponible.");
+            case "HOME_EQUIPMENT_MISMATCH" -> tr(lang,
+                    cur + " pede equipamento não marcado em Configurar Casa. " + next + " mantém o mesmo trabalho muscular com o que você tem em casa.",
+                    cur + " requires equipment not enabled in Home Setup. " + next + " matches the muscle stimulus using your home gear.",
+                    cur + " requiere equipo no configurado en casa. " + next + " trabaja el mismo músculo con tu equipo disponible.");
+            case "MEDICAL_SAFETY_UPGRADE" -> tr(lang,
+                    "Para o seu perfil físico e clínico atual, " + next + " oferece o mesmo ganho de " + cur + " com mais estabilidade articular e menor risco.",
+                    "For your current clinical profile, " + next + " delivers the stimulus of " + cur + " with greater joint and hemodynamic safety.",
+                    "Para tu perfil clínico actual, " + next + " ofrece el estímulo de " + cur + " con mayor seguridad articular.");
             case "INJURY_PROTECTION" -> tr(lang,
                     cur + " gera alta sobrecarga em uma região sensível da sua ficha. " + next + " trabalha o mesmo grupo muscular com muito mais segurança articular.",
                     cur + " places high stress on a sensitive area in your profile. " + next + " trains the same muscle group with far lower joint strain.",

@@ -48,10 +48,10 @@ import {
 import {
   getLocalSplitDetail,
   markLocalWindowDirty,
-  syncFourMonthBundle,
 } from "../src/lib/localWorkoutStore";
 import {
   searchLocalCatalog,
+  subscribeCatalogReady,
   syncLocalCatalogIfNeeded,
 } from "../src/lib/localCatalog";
 import {
@@ -61,11 +61,13 @@ import {
   formatTechniqueShort,
   formatWeekdayLong,
   formatWeekdayShort,
+  type ThemePalette,
 } from "../src/lib/format";
 import {
   getCached,
   getCachedSync,
   invalidateCachePrefix,
+  isCacheFresh,
   setCached,
 } from "../src/lib/sqliteCache";
 import { fitraaNative } from "../src/lib/nativeBridge";
@@ -113,6 +115,135 @@ const ITEM_ROLE_OPTIONS: {
   },
 ];
 
+function resolveRoleBadgePalette(tone: ExerciseRoleTone, colors: ThemePalette) {
+  switch (tone) {
+    case "mobility":
+      return { bg: `${colors.success}1C`, border: `${colors.success}55`, fg: colors.success };
+    case "athlete":
+      return { bg: `${colors.warning}1E`, border: `${colors.warning}55`, fg: colors.warning };
+    case "stability":
+      return { bg: "#0EA5E91E", border: "#0EA5E955", fg: "#0EA5E9" };
+    case "strength":
+      return { bg: colors.accentSoft, border: `${colors.accent}55`, fg: colors.accent };
+    case "cardio":
+      return { bg: "#EC48991E", border: "#EC489955", fg: "#EC4899" };
+    default:
+      return { bg: colors.surfaceAlt, border: colors.border, fg: colors.inkSecondary };
+  }
+}
+
+interface PickerExerciseRowProps {
+  ex: ExerciseSummary;
+  userSportsSet: Set<string>;
+  colors: ThemePalette;
+  onSelect: (ex: ExerciseSummary) => void;
+}
+
+const PickerExerciseRow = React.memo(function PickerExerciseRow({
+  ex,
+  userSportsSet,
+  colors,
+  onSelect,
+}: PickerExerciseRowProps) {
+  const spec = classifyExerciseSpec(ex);
+  const pal = resolveRoleBadgePalette(spec.roleTone, colors);
+  const matchedUserSportCode =
+    userSportsSet.size > 0
+      ? spec.sportCodes.find((c) => userSportsSet.has(c))
+      : undefined;
+  const matchedSportShort = matchedUserSportCode
+    ? SPORTS_BY_CODE[matchedUserSportCode]?.shortName
+    : null;
+
+  return (
+    <Pressable
+      onPress={() => onSelect(ex)}
+      style={[
+        styles.exRow,
+        {
+          backgroundColor: colors.card,
+          borderColor: matchedSportShort
+            ? `${colors.accent}55`
+            : spec.isRealMobility
+              ? `${colors.success}44`
+              : colors.border,
+        },
+      ]}
+    >
+      <ExerciseGif externalId={ex.externalId} mediaUrl={ex.mediaUrl} size={54} />
+      <View style={{ flex: 1, gap: 4 }}>
+        <Text
+          style={{ color: colors.ink, fontSize: 13.5, fontWeight: "800" }}
+          numberOfLines={2}
+        >
+          {ex.namePt}
+        </Text>
+        <Text style={{ color: colors.inkMuted, fontSize: 11.5 }} numberOfLines={1}>
+          {spec.granularGroupLabel} · {formatEquipment(ex.equipment)}
+        </Text>
+
+        {/* Especificações visuais: tipo + para que é bom + esporte */}
+        <View style={styles.specPillRow}>
+          <View
+            style={[
+              styles.specPill,
+              { backgroundColor: pal.bg, borderColor: pal.border },
+            ]}
+          >
+            <Text style={{ color: pal.fg, fontSize: 10, fontWeight: "800" }}>
+              {spec.roleBadgeLabel}
+            </Text>
+          </View>
+          {matchedSportShort ? (
+            <View
+              style={[
+                styles.specPill,
+                {
+                  backgroundColor: colors.accentSoft,
+                  borderColor: `${colors.accent}55`,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: colors.accent,
+                  fontSize: 10,
+                  fontWeight: "800",
+                }}
+              >
+                ★ {matchedSportShort}
+              </Text>
+            </View>
+          ) : null}
+          {spec.benefitHints.slice(0, 2).map((hint, idx) => (
+            <View
+              key={idx}
+              style={[
+                styles.specPill,
+                {
+                  backgroundColor: colors.canvas,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: colors.inkSecondary,
+                  fontSize: 10,
+                  fontWeight: "700",
+                }}
+              >
+                {hint}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </View>
+      <Plus size={18} color={colors.accent} />
+    </Pressable>
+  );
+});
+
 export default function RoutineEditorScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ splitId?: string }>();
@@ -147,6 +278,7 @@ export default function RoutineEditorScreen() {
   const [exHasNext, setExHasNext] = useState(false);
   const [exSearching, setExSearching] = useState(false);
   const [exLoadingMore, setExLoadingMore] = useState(false);
+  const [catalogTick, setCatalogTick] = useState(0);
 
   // Formulário de item (agora com classificação manual Principal / Aquecimento / Mobilidade!)
   const [selectedExercise, setSelectedExercise] = useState<ExerciseSummary | null>(null);
@@ -175,24 +307,17 @@ export default function RoutineEditorScreen() {
   }, [userSports]);
 
   const roleBadgePalette = useCallback(
-    (tone: ExerciseRoleTone) => {
-      switch (tone) {
-        case "mobility":
-          return { bg: `${colors.success}1C`, border: `${colors.success}55`, fg: colors.success };
-        case "athlete":
-          return { bg: `${colors.warning}1E`, border: `${colors.warning}55`, fg: colors.warning };
-        case "stability":
-          return { bg: "#0EA5E91E", border: "#0EA5E955", fg: "#0EA5E9" };
-        case "strength":
-          return { bg: colors.accentSoft, border: `${colors.accent}55`, fg: colors.accent };
-        case "cardio":
-          return { bg: "#EC48991E", border: "#EC489955", fg: "#EC4899" };
-        default:
-          return { bg: colors.surfaceAlt, border: colors.border, fg: colors.inkSecondary };
-      }
-    },
+    (tone: ExerciseRoleTone) => resolveRoleBadgePalette(tone, colors),
     [colors]
   );
+
+  // Pré-aquece o catálogo local assim que o editor abre (antes mesmo de tocar em "Adicionar exercício")
+  useEffect(() => {
+    void syncLocalCatalogIfNeeded(false);
+    return subscribeCatalogReady(() => {
+      setCatalogTick((t) => t + 1);
+    });
+  }, []);
 
   const syncDraftForDay = useCallback(
     (detail: WorkoutSplitDetailView, dow: number) => {
@@ -234,6 +359,9 @@ export default function RoutineEditorScreen() {
         setLoading(false);
       }
     }
+    if (hadLocal && isCacheFresh(cacheKey, 60_000)) {
+      return;
+    }
     try {
       const detail = await splitsApi.getById(splitId);
       setSplit(detail);
@@ -257,7 +385,7 @@ export default function RoutineEditorScreen() {
     void loadSplit();
   }, [loadSplit]);
 
-  // Busca instantânea (~4ms) no catálogo local SQLite v4 com filtros musculares granulares
+  // Busca instantânea (~2–4ms) no catálogo local SQLite v5 indexado
   useEffect(() => {
     if (mode !== "PICKER") return;
     let active = true;
@@ -267,7 +395,7 @@ export default function RoutineEditorScreen() {
         granularGroup: exMuscleFilter || undefined,
         userSports,
         equipment: exEquipment || undefined,
-        size: 60,
+        size: 50,
         page: 0,
       });
       if (localPage && active) {
@@ -290,7 +418,7 @@ export default function RoutineEditorScreen() {
           name: exSearch.trim() || undefined,
           targetMuscle: remoteTarget,
           equipment: exEquipment || undefined,
-          size: 60,
+          size: 30,
           page: 0,
         });
         if (active) {
@@ -308,12 +436,12 @@ export default function RoutineEditorScreen() {
       } finally {
         if (active) setExSearching(false);
       }
-    }, 55);
+    }, 35);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [mode, exSearch, exMuscleFilter, exEquipment, userSports]);
+  }, [mode, exSearch, exMuscleFilter, exEquipment, userSports, catalogTick]);
 
   const handleLoadMoreExercises = async () => {
     if (exLoadingMore || !exHasNext) return;
@@ -330,14 +458,14 @@ export default function RoutineEditorScreen() {
           granularGroup: exMuscleFilter || undefined,
           userSports,
           equipment: exEquipment || undefined,
-          size: 60,
+          size: 50,
           page: nextPage,
         })) ??
         (await exercisesApi.search({
           name: exSearch.trim() || undefined,
           targetMuscle: remoteTarget,
           equipment: exEquipment || undefined,
-          size: 60,
+          size: 30,
           page: nextPage,
         }));
       setExResults((prev) => {
@@ -419,10 +547,8 @@ export default function RoutineEditorScreen() {
       invalidateCachePrefix("workout_day_"),
       invalidateCachePrefix("calendar_"),
       invalidateCachePrefix("splits_"),
-      invalidateCachePrefix("split_detail_"),
       invalidateCachePrefix("athlete_intel"),
     ]);
-    void syncFourMonthBundle(true);
   };
 
   const handleSaveDayMeta = async (overrideRest?: boolean) => {
@@ -595,14 +721,52 @@ export default function RoutineEditorScreen() {
 
   const headerTitle =
     mode === "PICKER"
-      ? exMuscleFilter === "MOBILITY"
-        ? "Escolher mobilidade"
-        : exMuscleFilter === "WARMUP"
-          ? "Escolher aquecimento"
-          : "Escolher exercício"
+      ? "Escolher exercício"
       : mode === "ITEM_FORM"
         ? editingItem?.exercise?.namePt || selectedExercise?.namePt || "Configurar exercício"
         : split?.name || "Editar rotina";
+
+  const handleSelectPickerExercise = useCallback(
+    (ex: ExerciseSummary) => {
+      if (hapticsEnabled) fitraaNative.vibrate("tick");
+      const spec = classifyExerciseSpec(ex);
+      setEditingItem(null);
+      setSelectedExercise(ex);
+      const autoRole: WorkoutItemRole =
+        exMuscleFilter === "MOBILITY" || spec.isRealMobility
+          ? "MOBILITY"
+          : exMuscleFilter === "WARMUP"
+            ? "WARMUP"
+            : "MAIN";
+      setItemRoleDraft(autoRole);
+      setSetsDraft(autoRole === "MAIN" ? "3" : "2");
+      setRepsDraft(
+        autoRole === "MOBILITY"
+          ? "30s"
+          : autoRole === "WARMUP"
+            ? "12-15"
+            : "8-12"
+      );
+      setRestDraft(autoRole === "MAIN" ? "90" : "30");
+      setTechDraft("STRAIGHT_SETS");
+      setCadenceDraft("");
+      setNotesDraft("");
+      setMode("ITEM_FORM");
+    },
+    [hapticsEnabled, exMuscleFilter]
+  );
+
+  const renderPickerItem = useCallback(
+    ({ item: ex }: { item: ExerciseSummary }) => (
+      <PickerExerciseRow
+        ex={ex}
+        userSportsSet={userSportsSet}
+        colors={colors}
+        onSelect={handleSelectPickerExercise}
+      />
+    ),
+    [userSportsSet, colors, handleSelectPickerExercise]
+  );
 
   const formExerciseSpec = useMemo(
     () => classifyExerciseSpec(editingItem?.exercise ?? selectedExercise),
@@ -814,132 +978,7 @@ export default function RoutineEditorScreen() {
               </Pressable>
             ) : null
           }
-          renderItem={({ item: ex }) => {
-            const spec = classifyExerciseSpec(ex);
-            const pal = roleBadgePalette(spec.roleTone);
-            const matchedUserSportCode = spec.sportCodes.find((c) =>
-              userSportsSet.has(c)
-            );
-            const matchedSportShort = matchedUserSportCode
-              ? SPORTS_BY_CODE[matchedUserSportCode]?.shortName
-              : null;
-
-            return (
-              <Pressable
-                onPress={() => {
-                  if (hapticsEnabled) fitraaNative.vibrate("tick");
-                  setEditingItem(null);
-                  setSelectedExercise(ex);
-                  const autoRole: WorkoutItemRole =
-                    exMuscleFilter === "MOBILITY" || spec.isRealMobility
-                      ? "MOBILITY"
-                      : exMuscleFilter === "WARMUP"
-                        ? "WARMUP"
-                        : "MAIN";
-                  setItemRoleDraft(autoRole);
-                  setSetsDraft(autoRole === "MAIN" ? "3" : "2");
-                  setRepsDraft(
-                    autoRole === "MOBILITY"
-                      ? "30s"
-                      : autoRole === "WARMUP"
-                        ? "12-15"
-                        : "8-12"
-                  );
-                  setRestDraft(autoRole === "MAIN" ? "90" : "30");
-                  setTechDraft("STRAIGHT_SETS");
-                  setCadenceDraft("");
-                  setNotesDraft("");
-                  setMode("ITEM_FORM");
-                }}
-                style={[
-                  styles.exRow,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: matchedSportShort
-                      ? `${colors.accent}55`
-                      : spec.isRealMobility
-                        ? `${colors.success}44`
-                        : colors.border,
-                  },
-                ]}
-              >
-                <ExerciseGif
-                  externalId={ex.externalId}
-                  mediaUrl={ex.mediaUrl}
-                  size={54}
-                />
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text
-                    style={{ color: colors.ink, fontSize: 13.5, fontWeight: "800" }}
-                    numberOfLines={2}
-                  >
-                    {ex.namePt}
-                  </Text>
-                  <Text style={{ color: colors.inkMuted, fontSize: 11.5 }} numberOfLines={1}>
-                    {spec.granularGroupLabel} · {formatEquipment(ex.equipment)}
-                  </Text>
-
-                  {/* Especificações visuais: tipo + para que é bom + esporte */}
-                  <View style={styles.specPillRow}>
-                    <View
-                      style={[
-                        styles.specPill,
-                        { backgroundColor: pal.bg, borderColor: pal.border },
-                      ]}
-                    >
-                      <Text style={{ color: pal.fg, fontSize: 10, fontWeight: "800" }}>
-                        {spec.roleBadgeLabel}
-                      </Text>
-                    </View>
-                    {matchedSportShort ? (
-                      <View
-                        style={[
-                          styles.specPill,
-                          {
-                            backgroundColor: colors.accentSoft,
-                            borderColor: `${colors.accent}55`,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={{
-                            color: colors.accent,
-                            fontSize: 10,
-                            fontWeight: "800",
-                          }}
-                        >
-                          ★ {matchedSportShort}
-                        </Text>
-                      </View>
-                    ) : null}
-                    {spec.benefitHints.slice(0, 2).map((hint, idx) => (
-                      <View
-                        key={idx}
-                        style={[
-                          styles.specPill,
-                          {
-                            backgroundColor: colors.canvas,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={{
-                            color: colors.inkSecondary,
-                            fontSize: 10,
-                            fontWeight: "700",
-                          }}
-                        >
-                          {hint}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-                <Plus size={18} color={colors.accent} />
-              </Pressable>
-            );
-          }}
+          renderItem={renderPickerItem}
         />
       ) : (
         <ScrollView

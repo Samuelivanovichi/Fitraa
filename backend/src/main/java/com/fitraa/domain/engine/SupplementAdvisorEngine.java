@@ -1,6 +1,7 @@
 package com.fitraa.domain.engine;
 
 import com.fitraa.domain.engine.InjuryGuardrailEngine.InjuryArea;
+import com.fitraa.domain.engine.SportsMedicineKnowledgeEngine.MedicalTrainingProfile;
 import com.fitraa.domain.engine.SportsPerformanceCatalog.SportProfile;
 import com.fitraa.domain.model.AppLanguage;
 import com.fitraa.domain.model.FitnessLevel;
@@ -91,6 +92,8 @@ public final class SupplementAdvisorEngine {
         Set<InjuryArea> injuries = InjuryGuardrailEngine.parseFlags(
                 user != null ? user.getInjuriesLimitations() : List.of()
         );
+        MedicalTrainingProfile med = SportsMedicineKnowledgeEngine.evaluateForUser(user);
+        boolean medicalStimulantBlocked = med.hypertensionGuard() || med.cardiorespiratoryCaution();
         List<SportProfile> practicedSports = SportsPerformanceCatalog.parseSports(
                 user != null ? user.getPracticedSports() : List.of()
         );
@@ -227,13 +230,16 @@ public final class SupplementAdvisorEngine {
         if (sleepSensitive) {
             avoidedGuards.add("CAP_HIGH_STIMULANTS: Evitar pré-treinos e termogênicos com alta cafeína (>150mg) devido a sono curto, estresse ou fadiga acumulada.");
         }
+        if (medicalStimulantBlocked) {
+            avoidedGuards.add("HYPERTENSION_CARDIO_STIMULANT_BLOCK: Bloquear pré-treinos estimulantes, termogênicos e altas doses de cafeína por cautela cardiovascular/pressórica.");
+        }
         if (age < 18) {
             avoidedGuards.add("UNDERAGE_GUARD: Restringir recomendação comercial de estimulantes e termogênicos para menores de 18 anos.");
         }
 
         // A. Creatine Monohydrate (Tier A — 0.07 g/kg, practical 3g-5g daily)
         int creatineGrams = weightKg < 62.0 ? 3 : (weightKg > 92.0 ? 5 : (int) Math.max(3, Math.min(5, Math.round(weightKg * 0.07))));
-        int creatineScore = (strengthZone || perf.strengthPlateauDetected()) ? 99
+        int creatineScore = (strengthZone || perf.strengthPlateauDetected() || combatOrExplosiveSport) ? 99
                 : (goal == TrainingGoal.HYPERTROPHY || cuttingFocus) ? 97 : 94;
         String creatineBenefit = perf.strengthPlateauDetected()
                 ? tr(resolvedLang,
@@ -340,8 +346,25 @@ public final class SupplementAdvisorEngine {
             ));
         }
 
-        // C. Pre-workout / Caffeine (Weight-calibrated, guarded for poor sleep / high stress / high fatigue / <18)
-        if (sleepSensitive || age < 18) {
+        // C. Pre-workout / Caffeine (Weight-calibrated, strictly guarded for hypertension/cardio, poor sleep, high stress, fatigue, or <18)
+        if (medicalStimulantBlocked) {
+            items.add(new SupplementItemView(
+                    "PRE_WORKOUT_STIM_FREE",
+                    tr(resolvedLang, "Pré-treino Sem Cafeína (Foco Hidratação e Pump)", "Stim-Free Pre-workout (Caffeine-Free)", "Pre-entreno Sin Cafeína"),
+                    tr(resolvedLang, "Performance Segura", "Safe Performance", "Rendimiento Seguro"),
+                    "B",
+                    "6g Citrulina Malato (0 mg cafeína)",
+                    tr(resolvedLang, "30–45 min antes do treino", "30–45 min pre-workout", "30–45 min antes"),
+                    tr(resolvedLang,
+                            "Opção sem estimulantes para melhorar o fluxo muscular sem elevar pressão arterial ou frequência cardíaca em repouso.",
+                            "Caffeine-free option to support blood flow without elevating blood pressure or heart rate.",
+                            "Opción sin estimulantes que apoya el rendimiento sin elevar la presión arterial."),
+                    "pre_workout_stim_free",
+                    List.of("pre treino sem cafeina stim free", "citrulina malato 200g"),
+                    tr(resolvedLang, "Pó 100% sem estimulantes (200–300g)", "100% stim-free powder (200–300g)", "Polvo sin estimulantes"),
+                    80
+            ));
+        } else if (sleepSensitive || age < 18) {
             items.add(new SupplementItemView(
                     "CAFFEINE_LOW",
                     tr(resolvedLang, "Cafeína (dose leve)", "Caffeine (low dose)", "Cafeína (dosis baja)"),
@@ -427,9 +450,9 @@ public final class SupplementAdvisorEngine {
             ));
         }
 
-        // D. Electrolytes & Hydration (Sessions >= 60 min, 4+ days/wk, fat-loss, or endurance)
-        if (effectiveSessionMin >= 60 || daysPerWeek >= 4 || goal == TrainingGoal.ENDURANCE || cuttingFocus) {
-            int elecScore = goal == TrainingGoal.ENDURANCE ? 95 : (longSessions || cuttingFocus ? 84 : 78);
+        // D. Electrolytes & Hydration (Sessions >= 60 min, 4+ days/wk, fat-loss, endurance, or high-sweat sports)
+        if (effectiveSessionMin >= 60 || daysPerWeek >= 4 || goal == TrainingGoal.ENDURANCE || cuttingFocus || highSweatSport) {
+            int elecScore = (goal == TrainingGoal.ENDURANCE || highSweatSport) ? 94 : (longSessions || cuttingFocus ? 84 : 78);
             items.add(new SupplementItemView(
                     "ELECTROLYTES",
                     tr(resolvedLang, "Eletrólitos (Sódio + Potássio)", "Electrolytes (Sodium + Potassium)", "Electrolitos"),

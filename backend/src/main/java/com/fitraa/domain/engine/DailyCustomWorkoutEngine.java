@@ -1,7 +1,11 @@
 package com.fitraa.domain.engine;
 
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.BiomechanicsProfile;
+import com.fitraa.domain.engine.HumanKinesiologyAndExerciseBrain.KinesiologyProfile;
+import com.fitraa.domain.engine.HumanKinesiologyAndExerciseBrain.PrepModality;
 import com.fitraa.domain.engine.InjuryGuardrailEngine.InjuryArea;
+import com.fitraa.domain.engine.SportsMedicineKnowledgeEngine.MedicalTrainingProfile;
+import com.fitraa.domain.engine.SportsPerformanceCatalog.SportProfile;
 import com.fitraa.domain.model.AppLanguage;
 import com.fitraa.domain.model.CustomWorkoutItemSpec;
 import com.fitraa.domain.model.EquipmentAccess;
@@ -186,6 +190,24 @@ public final class DailyCustomWorkoutEngine {
         protectedMuscles.addAll(upcomingScheduledMuscles);
 
         // 2. Score every muscle bucket to choose the best 3–4 targets for today
+        //    Integrating user priorities, 12 Brazilian sports + sport focus, and clinical medicine profile!
+        MedicalTrainingProfile med = SportsMedicineKnowledgeEngine.evaluateForUser(user);
+        List<SportProfile> practicedSports = SportsPerformanceCatalog.parseSports(
+                user != null ? user.getPracticedSports() : List.of()
+        );
+        String sportFocus = SportsPerformanceCatalog.normalizeSportFocus(
+                user != null ? user.getSportFocus() : null
+        );
+        boolean inSeasonSport = !practicedSports.isEmpty()
+                && SportsPerformanceCatalog.FOCUS_IN_SEASON_MAINTENANCE.equals(sportFocus);
+
+        Set<String> sportProtectiveBuckets = new HashSet<>();
+        for (SportProfile sp : practicedSports) {
+            for (String pb : sp.protectiveMuscleBuckets()) {
+                sportProtectiveBuckets.add(canonicalBucket(pb));
+            }
+        }
+
         Set<String> userPriorities = new HashSet<>();
         if (user != null && user.getPriorityMuscleGroups() != null) {
             for (String p : user.getPriorityMuscleGroups()) {
@@ -212,6 +234,14 @@ public final class DailyCustomWorkoutEngine {
             // Bonus if user priority muscle
             if (userPriorities.contains(bucket)) {
                 score += 30;
+            }
+            // Bonus for muscles that directly protect or power the athlete's practiced sports
+            if (sportProtectiveBuckets.contains(bucket)) {
+                score += SportsPerformanceCatalog.FOCUS_INJURY_PREVENTION.equals(sportFocus) ? 26 : 16;
+            }
+            // In-season match protection: avoid blasting quads/hamstrings on extra rest-day workouts
+            if (inSeasonSport && (bucket.equals("quads") || bucket.equals("hamstrings"))) {
+                score -= 28;
             }
             // Strong recovery protection for muscles trained in last 48h or scheduled in next 48h
             if (fatiguedRecentMuscles.contains(bucket)) {
@@ -295,44 +325,69 @@ public final class DailyCustomWorkoutEngine {
 
         TrainingGoal goal = user != null && user.getPrimaryGoal() != null ? user.getPrimaryGoal() : TrainingGoal.HYPERTROPHY;
         String baseReps = homeOnly ? "12-18" : switch (goal) {
-            case STRENGTH -> "5-8";
+            case STRENGTH -> med.minSafeRepsFloor() >= 8 ? "8-10" : "5-8";
             case FAT_LOSS, ENDURANCE -> "12-15";
-            default -> "8-12";
+            default -> med.minSafeRepsFloor() >= 10 ? "10-14" : "8-12";
         };
-        int baseRest = homeOnly ? 60 : (goal == TrainingGoal.STRENGTH ? 120 : (user != null && user.getSex() == Sex.FEMALE ? 65 : 75));
+        int rawBaseRest = homeOnly ? 60 : (goal == TrainingGoal.STRENGTH ? 120 : (user != null && user.getSex() == Sex.FEMALE ? 65 : 75));
+        int baseRest = Math.max(45, Math.min(180, rawBaseRest + med.extraInterSetRestSeconds()));
 
         Set<UUID> pickedIds = new HashSet<>();
         List<CustomWorkoutItemSpec> items = new ArrayList<>();
         int orderIndex = 0;
 
-        // If user has active injuries relevant to today's target muscles, prepend 1 physiotherapy warm-up drill
-        if (!injuryAreas.isEmpty()) {
+        // Prepend 1 active mobility / prehab opener whenever the athlete has injuries OR practices sports
+        boolean prepAdded = false;
+        if (!injuryAreas.isEmpty() || !practicedSports.isEmpty()) {
             boolean dayLower = chosenMuscles.stream().anyMatch(m -> m.equals("quads") || m.equals("hamstrings") || m.equals("glutes") || m.equals("calves"));
             boolean dayUpper = chosenMuscles.stream().anyMatch(m -> m.equals("pectorals") || m.equals("lats") || m.equals("upper back") || m.equals("delts") || m.equals("biceps") || m.equals("triceps"));
-            Exercise rehabOpener = null;
-            int bestRehabScore = 0;
+            Exercise prepOpener = null;
+            int bestPrepScore = 0;
             for (Exercise ex : fullCatalog) {
                 boolean eqOk = homeOnly
                         ? EquipmentCatalog.isAllowedAtHome(ex, homeGear)
                         : EquipmentCatalog.isAllowedInGym(ex, missingGym);
                 if (!eqOk || violatesInjury(ex, injuries)) continue;
-                int s = InjuryRehabCatalog.scoreRehabWarmupMatch(ex, injuryAreas, dayLower, dayUpper);
-                if (s > bestRehabScore) {
-                    bestRehabScore = s;
-                    rehabOpener = ex;
+                KinesiologyProfile kin = HumanKinesiologyAndExerciseBrain.analyze(ex);
+                int s = 0;
+                if (!injuryAreas.isEmpty()) {
+                    s += InjuryRehabCatalog.scoreRehabWarmupMatch(ex, injuryAreas, dayLower, dayUpper);
+                }
+                if (!practicedSports.isEmpty()) {
+                    s += SportsPerformanceCatalog.scoreMobilityForSports(ex, practicedSports, dayLower, dayUpper);
+                }
+                // Strongly prefer active mobility & dynamic activation pre-workout over passive static stretching
+                if (kin.prepModality() == PrepModality.ACTIVE_MOBILITY) {
+                    s += 18;
+                } else if (kin.prepModality() == PrepModality.DYNAMIC_ACTIVATION) {
+                    s += 14;
+                } else if (kin.prepModality() == PrepModality.STATIC_FLEXIBILITY && (goal == TrainingGoal.STRENGTH || goal == TrainingGoal.ATHLETIC_PERFORMANCE)) {
+                    s -= 16;
+                }
+                if (s > bestPrepScore) {
+                    bestPrepScore = s;
+                    prepOpener = ex;
                 }
             }
-            if (rehabOpener != null) {
-                pickedIds.add(rehabOpener.getId());
-                boolean isHold = normalize(rehabOpener.getNameEn()).contains("stretch") || normalize(rehabOpener.getNameEn()).contains("plank");
-                String rehabNote = lang == AppLanguage.EN
-                        ? "Warm-up & joint mobility adapted to your profile (keep discomfort ≤ 3/10)."
-                        : (lang == AppLanguage.ES
-                            ? "Calentamiento y movilidad articular según tu perfil (molestia ≤ 3/10)."
-                            : "Aquecimento e mobilidade adaptados ao seu perfil articular (mantenha desconforto ≤ 3/10).");
+            if (prepOpener != null && bestPrepScore >= 18) {
+                pickedIds.add(prepOpener.getId());
+                prepAdded = true;
+                boolean isHold = normalize(prepOpener.getNameEn()).contains("stretch") || normalize(prepOpener.getNameEn()).contains("plank");
+                String sportNames = SportsPerformanceCatalog.joinSportNames(practicedSports, lang);
+                String prepNote = !injuryAreas.isEmpty()
+                        ? (lang == AppLanguage.EN
+                            ? "Warm-up & active mobility adapted to your joint profile (keep discomfort ≤ 3/10)."
+                            : (lang == AppLanguage.ES
+                                ? "Calentamiento y movilidad articular según tu perfil (molestia ≤ 3/10)."
+                                : "Mobilidade e aquecimento adaptados ao seu perfil articular (mantenha desconforto ≤ 3/10)."))
+                        : (lang == AppLanguage.EN
+                            ? "Active mobility opener tailored for " + sportNames + "."
+                            : (lang == AppLanguage.ES
+                                ? "Movilidad activa inicial adaptada para " + sportNames + "."
+                                : "Mobilidade ativa inicial direcionada para seu esporte (" + sportNames + ")."));
                 items.add(new CustomWorkoutItemSpec(
                         UUID.randomUUID(),
-                        rehabOpener.getId(),
+                        prepOpener.getId(),
                         orderIndex++,
                         SetMode.STANDARD,
                         isHold ? TrainingTechnique.STRAIGHT_SETS : TrainingTechnique.TEMPO_TRAINING,
@@ -345,7 +400,7 @@ public final class DailyCustomWorkoutEngine {
                         null,
                         null,
                         null,
-                        rehabNote,
+                        prepNote,
                         null
                 ));
             }
@@ -356,19 +411,23 @@ public final class DailyCustomWorkoutEngine {
                 : exerciseTargetCount == 5 ? new int[]{2, 1, 1, 1}
                 : new int[]{2, 1, 1, 0};
 
-        for (int i = 0; i < chosenMuscles.size() && items.size() < exerciseTargetCount + (injuryAreas.isEmpty() ? 0 : 1); i++) {
+        int maxTotalItems = exerciseTargetCount + (prepAdded ? 1 : 0);
+        for (int i = 0; i < chosenMuscles.size() && items.size() < maxTotalItems; i++) {
             String bucket = chosenMuscles.get(i);
             int want = i < slotsPerMuscle.length ? slotsPerMuscle[i] : 1;
-            for (int k = 0; k < want && items.size() < exerciseTargetCount + (injuryAreas.isEmpty() ? 0 : 1); k++) {
+            for (int k = 0; k < want && items.size() < maxTotalItems; k++) {
                 boolean preferCompound = (k == 0);
-                Exercise picked = pickBestExerciseForMuscle(bucket, eligibleCatalog, pickedIds, preferCompound, homeOnly, homeGear, injuryAreas);
+                Exercise picked = pickBestExerciseForMuscle(
+                        bucket, eligibleCatalog, pickedIds, preferCompound, homeOnly,
+                        homeGear, injuryAreas, practicedSports, sportFocus, goal, med
+                );
                 if (picked == null) continue;
                 pickedIds.add(picked.getId());
 
                 boolean isCore = "abs".equals(bucket);
                 boolean isIso = isCore && normalize(picked.getNameEn()).contains("plank");
                 String reps = isIso ? "40-50s" : (isCore || "calves".equals(bucket) ? "12-16" : baseReps);
-                int sets = (k == 0 && !isCore) ? 4 : 3;
+                int sets = (k == 0 && !isCore && !med.cnsEndocrineRecoveryGuard() && !inSeasonSport) ? 4 : 3;
                 int rest = isCore || "calves".equals(bucket) ? 60 : baseRest;
                 BigDecimal calibratedWeight = homeOnly ? null : calibratedWeightsByExercise.get(picked.getId());
 
@@ -378,7 +437,12 @@ public final class DailyCustomWorkoutEngine {
                     case PT_BR -> "Foco em " + bucketLabel(bucket, lang) + ", respeitando a recuperação da sua semana.";
                 };
                 String jointCue = InjuryGuardrailEngine.jointCareCue(injuryAreas, resolveSimpleSubPattern(picked), lang);
-                String note = baseNote + jointCue;
+                String clinicalCue = med.hypertensionGuard()
+                        ? (lang == AppLanguage.PT_BR ? " Respire continuamente (sem prender o ar na força)." : " Breathe continuously (avoid Valsalva).")
+                        : (med.mcGillSpineHygieneNeeded() && "abs".equals(bucket)
+                            ? (lang == AppLanguage.PT_BR ? " Mantenha a coluna neutra e o abdômen firme." : " Keep spine neutral and braced.")
+                            : "");
+                String note = baseNote + jointCue + clinicalCue;
 
                 String cadence = homeOnly ? "3-1-1-0" : "2-0-1-0";
                 BiomechanicsProfile pickedBio = ExerciseBiomechanicsClassifier.classify(picked);
@@ -444,7 +508,11 @@ public final class DailyCustomWorkoutEngine {
             boolean preferCompound,
             boolean homeOnly,
             List<String> homeGear,
-            Set<InjuryArea> injuryAreas
+            Set<InjuryArea> injuryAreas,
+            List<SportProfile> practicedSports,
+            String sportFocus,
+            TrainingGoal goal,
+            MedicalTrainingProfile med
     ) {
         Exercise best = null;
         int bestScore = Integer.MIN_VALUE;
@@ -472,10 +540,18 @@ public final class DailyCustomWorkoutEngine {
                 score += 120;
             }
             BiomechanicsProfile bio = ExerciseBiomechanicsClassifier.classify(ex);
+            KinesiologyProfile kin = HumanKinesiologyAndExerciseBrain.analyze(ex);
             if (preferCompound && bio.compound()) {
                 score += 45;
             } else if (!preferCompound && !bio.compound()) {
                 score += 25;
+            }
+            score += HumanKinesiologyAndExerciseBrain.scoreForGoalAndStimulus(
+                    kin, goal, goal == TrainingGoal.HYPERTROPHY, false
+            );
+            score += SportsMedicineKnowledgeEngine.scoreMedicalSuitability(ex, bio, med);
+            if (practicedSports != null && !practicedSports.isEmpty()) {
+                score += SportsPerformanceCatalog.scoreExerciseForSports(ex, practicedSports, sportFocus);
             }
             if (injuryAreas != null && !injuryAreas.isEmpty()) {
                 if (InjuryGuardrailEngine.isContraindicated(ex, bio, injuryAreas, false)) {

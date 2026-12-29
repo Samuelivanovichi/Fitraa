@@ -21,7 +21,10 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -38,10 +41,14 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -54,6 +61,9 @@ class FitraaNativeModule(private val ctx: ReactApplicationContext) :
     private val audioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val audioLock = Any()
+    private val playbackSeq = AtomicInteger(0)
+    @Volatile
+    private var activePlayer: MediaPlayer? = null
     @Volatile
     private var activeTrack: AudioTrack? = null
 
@@ -61,11 +71,31 @@ class FitraaNativeModule(private val ctx: ReactApplicationContext) :
 
     override fun invalidate() {
         super.invalidate()
+        stopActivePlayback()
+    }
+
+    private fun stopActivePlayback() {
         synchronized(audioLock) {
-            try {
-                activeTrack?.stop()
-                activeTrack?.release()
-            } catch (_: Exception) {
+            activePlayer?.let { mp ->
+                try {
+                    if (mp.isPlaying) mp.stop()
+                } catch (_: Exception) {
+                }
+                try {
+                    mp.release()
+                } catch (_: Exception) {
+                }
+            }
+            activePlayer = null
+            activeTrack?.let { tr ->
+                try {
+                    tr.stop()
+                } catch (_: Exception) {
+                }
+                try {
+                    tr.release()
+                } catch (_: Exception) {
+                }
             }
             activeTrack = null
         }
@@ -103,59 +133,241 @@ class FitraaNativeModule(private val ctx: ReactApplicationContext) :
 
     @ReactMethod
     fun playGymCue(kind: String, profile: String?) {
-        val resolvedProfile = (profile ?: "TACTICAL_BEEP").trim().uppercase()
+        val resolvedKind = when (kind.trim().lowercase()) {
+            "countdown", "rest_end", "workout_done", "prompt" -> kind.trim().lowercase()
+            else -> "rest_end"
+        }
+        val resolvedProfile = (profile ?: "TACTICAL_BEEP")
+            .trim()
+            .uppercase()
+            .replace(Regex("[^A-Z0-9_]"), "")
+            .ifEmpty { "TACTICAL_BEEP" }
+        val token = playbackSeq.incrementAndGet()
+
         audioExecutor.execute {
+            if (playbackSeq.get() != token) return@execute
             try {
                 val sampleRate = 44100
-                val pcm = synthesizeCue(kind, resolvedProfile, sampleRate)
-                if (pcm.isEmpty()) return@execute
-                val bufferBytes = pcm.size * 2
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                val format = AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(attrs)
-                    .setAudioFormat(format)
-                    .setBufferSizeInBytes(bufferBytes)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
-
-                if (track.state != AudioTrack.STATE_INITIALIZED) {
-                    track.release()
+                val wavFile = ensureCachedWav(resolvedKind, resolvedProfile, sampleRate)
+                if (wavFile != null && playWithMediaPlayer(wavFile, token)) {
                     return@execute
                 }
+                val monoPcm = synthesizeCue(resolvedKind, resolvedProfile, sampleRate)
+                if (monoPcm.isNotEmpty() && playWithStreamAudioTrack(monoPcm, sampleRate, token)) {
+                    return@execute
+                }
+                playToneFallback(resolvedKind, resolvedProfile)
+            } catch (_: Exception) {
+                playToneFallback(resolvedKind, resolvedProfile)
+            }
+        }
+    }
 
-                track.write(pcm, 0, pcm.size)
+    private fun ensureCachedWav(kind: String, profile: String, sampleRate: Int): File? {
+        return try {
+            val dir = File(ctx.cacheDir, "fitraa_cues_v3")
+            if (!dir.exists()) dir.mkdirs()
+            val wavFile = File(dir, "\${profile}_\${kind}.wav")
+            if (wavFile.exists() && wavFile.length() > 128L) {
+                return wavFile
+            }
+            val mono = synthesizeCue(kind, profile, sampleRate)
+            if (mono.isEmpty()) return null
+            val tmpFile = File(dir, "\${profile}_\${kind}.tmp")
+            writeStereoWav(tmpFile, mono, sampleRate)
+            if (wavFile.exists()) wavFile.delete()
+            if (!tmpFile.renameTo(wavFile)) {
+                writeStereoWav(wavFile, mono, sampleRate)
+                tmpFile.delete()
+            }
+            wavFile
+        } catch (_: Exception) {
+            null
+        }
+    }
 
+    private fun writeStereoWav(dest: File, mono: ShortArray, sampleRate: Int) {
+        val channels = 2
+        val bitsPerSample = 16
+        val dataBytes = mono.size * channels * (bitsPerSample / 8)
+        val byteRate = sampleRate * channels * (bitsPerSample / 8)
+        val blockAlign = channels * (bitsPerSample / 8)
+        val chunkSize = 36 + dataBytes
+
+        fun writeIntLE(out: BufferedOutputStream, v: Int) {
+            out.write(v and 0xff)
+            out.write((v shr 8) and 0xff)
+            out.write((v shr 16) and 0xff)
+            out.write((v shr 24) and 0xff)
+        }
+        fun writeShortLE(out: BufferedOutputStream, v: Int) {
+            out.write(v and 0xff)
+            out.write((v shr 8) and 0xff)
+        }
+
+        BufferedOutputStream(FileOutputStream(dest), 16384).use { out ->
+            out.write(byteArrayOf('R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte()))
+            writeIntLE(out, chunkSize)
+            out.write(byteArrayOf('W'.code.toByte(), 'A'.code.toByte(), 'V'.code.toByte(), 'E'.code.toByte()))
+            out.write(byteArrayOf('f'.code.toByte(), 'm'.code.toByte(), 't'.code.toByte(), ' '.code.toByte()))
+            writeIntLE(out, 16)
+            writeShortLE(out, 1) // PCM
+            writeShortLE(out, channels)
+            writeIntLE(out, sampleRate)
+            writeIntLE(out, byteRate)
+            writeShortLE(out, blockAlign)
+            writeShortLE(out, bitsPerSample)
+            out.write(byteArrayOf('d'.code.toByte(), 'a'.code.toByte(), 't'.code.toByte(), 'a'.code.toByte()))
+            writeIntLE(out, dataBytes)
+
+            for (s in mono) {
+                val lo = s.toInt() and 0xff
+                val hi = (s.toInt() shr 8) and 0xff
+                // Left channel
+                out.write(lo)
+                out.write(hi)
+                // Right channel
+                out.write(lo)
+                out.write(hi)
+            }
+            out.flush()
+        }
+    }
+
+    private fun playWithMediaPlayer(wavFile: File, token: Int): Boolean {
+        if (playbackSeq.get() != token) return true
+        val mp = MediaPlayer()
+        return try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            mp.setAudioAttributes(attrs)
+            mp.setDataSource(wavFile.absolutePath)
+            mp.setVolume(1.0f, 1.0f)
+            mp.setOnCompletionListener { player ->
                 synchronized(audioLock) {
-                    val prev = activeTrack
-                    activeTrack = track
-                    if (prev != null) {
-                        try { prev.stop() } catch (_: Exception) {}
-                        try { prev.release() } catch (_: Exception) {}
+                    if (activePlayer === player) {
+                        activePlayer = null
                     }
                 }
-
-                track.play()
-
-                val durationMs = (pcm.size * 1000L) / sampleRate
-                mainHandler.postDelayed({
-                    synchronized(audioLock) {
-                        if (activeTrack === track) {
-                            activeTrack = null
-                        }
-                    }
-                    try { track.stop() } catch (_: Exception) {}
-                    try { track.release() } catch (_: Exception) {}
-                }, durationMs + 260L)
-            } catch (_: Exception) {
+                try { player.release() } catch (_: Exception) {}
             }
+            mp.setOnErrorListener { player, _, _ ->
+                synchronized(audioLock) {
+                    if (activePlayer === player) {
+                        activePlayer = null
+                    }
+                }
+                try { player.release() } catch (_: Exception) {}
+                true
+            }
+            mp.prepare()
+            if (playbackSeq.get() != token) {
+                try { mp.release() } catch (_: Exception) {}
+                return true
+            }
+            stopActivePlayback()
+            synchronized(audioLock) {
+                activePlayer = mp
+            }
+            mp.start()
+            true
+        } catch (_: Exception) {
+            try { mp.release() } catch (_: Exception) {}
+            false
+        }
+    }
+
+    private fun playWithStreamAudioTrack(monoPcm: ShortArray, sampleRate: Int, token: Int): Boolean {
+        if (playbackSeq.get() != token) return true
+        val stereoPcm = ShortArray(monoPcm.size * 2)
+        for (i in monoPcm.indices) {
+            val sample = monoPcm[i]
+            stereoPcm[i * 2] = sample
+            stereoPcm[i * 2 + 1] = sample
+        }
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_STEREO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        val bufferBytes = max(if (minBuf > 0) minBuf * 2 else 16384, 16384)
+        var track: AudioTrack? = null
+        return try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                .build()
+            val built = AudioTrack.Builder()
+                .setAudioAttributes(attrs)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            track = built
+
+            if (built.state != AudioTrack.STATE_INITIALIZED) {
+                built.release()
+                return false
+            }
+            built.setVolume(1.0f)
+            stopActivePlayback()
+            synchronized(audioLock) {
+                activeTrack = built
+            }
+            built.play()
+            var offset = 0
+            while (offset < stereoPcm.size && playbackSeq.get() == token) {
+                val chunk = min(2048, stereoPcm.size - offset)
+                val written = built.write(stereoPcm, offset, chunk, AudioTrack.WRITE_BLOCKING)
+                if (written <= 0) break
+                offset += written
+            }
+            mainHandler.postDelayed({
+                synchronized(audioLock) {
+                    if (activeTrack === built) {
+                        activeTrack = null
+                    }
+                }
+                try { built.stop() } catch (_: Exception) {}
+                try { built.release() } catch (_: Exception) {}
+            }, 180L)
+            true
+        } catch (_: Exception) {
+            try { track?.release() } catch (_: Exception) {}
+            false
+        }
+    }
+
+    private fun playToneFallback(kind: String, profile: String) {
+        try {
+            val tone = when (profile) {
+                "BOXING_BELL" -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD
+                "CLEAN_DIGITAL" -> ToneGenerator.TONE_PROP_BEEP2
+                "DEEP_PULSE" -> ToneGenerator.TONE_SUP_CONFIRM
+                "SOFT_CHIME" -> ToneGenerator.TONE_PROP_ACK
+                "GYM_WHISTLE" -> ToneGenerator.TONE_CDMA_HIGH_SS
+                "CYBER_SYNTH" -> ToneGenerator.TONE_CDMA_ABBR_ALERT
+                "ZEN_GONG" -> ToneGenerator.TONE_SUP_PIP
+                else -> ToneGenerator.TONE_PROP_BEEP
+            }
+            val durMs = when (kind) {
+                "workout_done" -> 320
+                "countdown" -> 110
+                else -> 220
+            }
+            val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 92)
+            tg.startTone(tone, durMs)
+            mainHandler.postDelayed({
+                try { tg.release() } catch (_: Exception) {}
+            }, durMs + 220L)
+        } catch (_: Exception) {
         }
     }
 
@@ -308,26 +520,28 @@ class FitraaNativeModule(private val ctx: ReactApplicationContext) :
                     var phase1 = 0.0
                     var phase2 = 0.0
                     var phase3 = 0.0
-                    mixSegment(buf, sr, startMs, durMs, amp, 5.0, 24.0) { t, p ->
-                        val freq = fEnd + (fStart - fEnd) * exp(-t * 16.0)
+                    var phase4 = 0.0
+                    mixSegment(buf, sr, startMs, durMs, amp, 4.0, 24.0) { t, p ->
+                        val freq = fEnd + (fStart - fEnd) * exp(-t * 14.0)
                         phase1 += twoPi * freq / sr
                         phase2 += twoPi * (freq * 2.0) / sr
                         phase3 += twoPi * (freq * 3.0) / sr
-                        val body = exp(-t * 7.2) * (1.0 - 0.15 * p)
-                        (sin(phase1) * 0.56 + sin(phase2) * 0.30 + sin(phase3) * 0.14) * body
+                        phase4 += twoPi * (freq * 4.0) / sr
+                        val body = exp(-t * 6.0) * (1.0 - 0.12 * p)
+                        (sin(phase1) * 0.38 + sin(phase2) * 0.34 + sin(phase3) * 0.20 + sin(phase4) * 0.12) * body
                     }
                 }
                 when (kind) {
-                    "countdown" -> pulse(0, 155, 150.0, 82.0, 0.85)
+                    "countdown" -> pulse(0, 165, 195.0, 110.0, 0.92)
                     "workout_done" -> {
-                        pulse(0, 210, 155.0, 78.0, 0.88)
-                        pulse(185, 210, 185.0, 98.0, 0.90)
-                        pulse(370, 340, 225.0, 118.0, 0.94)
+                        pulse(0, 220, 200.0, 105.0, 0.94)
+                        pulse(190, 220, 240.0, 130.0, 0.96)
+                        pulse(380, 350, 290.0, 155.0, 0.98)
                     }
-                    "prompt" -> pulse(0, 220, 165.0, 88.0, 0.85)
+                    "prompt" -> pulse(0, 230, 210.0, 115.0, 0.92)
                     else -> {
-                        pulse(0, 220, 160.0, 76.0, 0.90)
-                        pulse(210, 285, 185.0, 88.0, 0.94)
+                        pulse(0, 230, 210.0, 105.0, 0.95)
+                        pulse(215, 295, 250.0, 125.0, 0.98)
                     }
                 }
             }
@@ -426,23 +640,23 @@ class FitraaNativeModule(private val ctx: ReactApplicationContext) :
 
             "ZEN_GONG" -> {
                 fun gong(startMs: Int, durMs: Int, baseFreq: Double, amp: Double) {
-                    mixSegment(buf, sr, startMs, durMs, amp, 32.0, 85.0) { t, _ ->
-                        val shimmer = 0.84 + 0.16 * sin(twoPi * 3.5 * t)
-                        val h1 = sin(twoPi * baseFreq * t) * exp(-t * 2.2) * 0.50
-                        val h2 = sin(twoPi * baseFreq * 2.0 * t) * exp(-t * 2.9) * 0.26
-                        val h3 = sin(twoPi * baseFreq * 2.78 * t) * exp(-t * 3.8) * 0.16
-                        val h4 = sin(twoPi * baseFreq * 4.02 * t) * exp(-t * 5.2) * 0.10
+                    mixSegment(buf, sr, startMs, durMs, amp, 18.0, 85.0) { t, _ ->
+                        val shimmer = 0.84 + 0.16 * sin(twoPi * 3.8 * t)
+                        val h1 = sin(twoPi * baseFreq * t) * exp(-t * 2.1) * 0.42
+                        val h2 = sin(twoPi * baseFreq * 2.0 * t) * exp(-t * 2.7) * 0.30
+                        val h3 = sin(twoPi * baseFreq * 2.78 * t) * exp(-t * 3.5) * 0.20
+                        val h4 = sin(twoPi * baseFreq * 4.02 * t) * exp(-t * 4.8) * 0.14
                         (h1 + h2 + h3 + h4) * shimmer
                     }
                 }
                 when (kind) {
-                    "countdown" -> gong(0, 240, 293.66, 0.72)
+                    "countdown" -> gong(0, 260, 330.0, 0.82)
                     "workout_done" -> {
-                        gong(0, 900, 196.0, 0.78)
-                        gong(320, 1020, 293.66, 0.80)
+                        gong(0, 900, 246.94, 0.88)
+                        gong(320, 1020, 329.63, 0.92)
                     }
-                    "prompt" -> gong(0, 580, 246.94, 0.76)
-                    else -> gong(0, 1040, 220.0, 0.86)
+                    "prompt" -> gong(0, 580, 293.66, 0.85)
+                    else -> gong(0, 1040, 261.63, 0.94)
                 }
             }
 
@@ -468,9 +682,16 @@ class FitraaNativeModule(private val ctx: ReactApplicationContext) :
             }
         }
 
+        // Peak-normalize cleanly so every sound profile is loud and crisp on phone speakers
+        var peak = 0.0
+        for (v in buf) {
+            val av = abs(v)
+            if (av > peak) peak = av
+        }
+        val normScale = if (peak > 0.001) min(2.4, 0.94 / peak) else 1.0
         val out = ShortArray(buf.size)
         for (i in buf.indices) {
-            val clamped = max(-0.95, min(0.95, buf[i]))
+            val clamped = max(-0.96, min(0.96, buf[i] * normScale))
             out[i] = (clamped * 32767.0).toInt().toShort()
         }
         return out

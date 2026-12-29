@@ -69,8 +69,11 @@ jobs:
           TAG="v${APP_VERSION}"
           # Padrão fixo de notas de atualização: lista curta, direta e humanizada
           NOTES=$(printf '%s\n' \
-            "- Melhoria: reações dos stories e feed redesenhadas como ícones básicos e unissex (somente desenho, sem texto);" \
-            "- Melhoria: motor de treinos aprofundado com medicina do exercício, anatomia/cinesiologia, mobilidade ativa vs flexibilidade e fisiologia dos 12 esportes.")
+            "- Bug corrigido: os 8 sons de alarme agora tocam com volume alto e timbres distintos em qualquer Android;" \
+            "- Bug corrigido: imagens dos exercícios na busca e nas rotinas carregando rapidamente sem falhas;" \
+            "- Melhoria: aba de Rotinas e tela Escolher exercício muito mais rápidas com catálogo local indexado;" \
+            "- Melhoria: indicações de benefícios exibidas apenas em Escolher exercício, mantendo a aba Treino mais limpa;" \
+            "- Melhoria: motor de treinos, casa, progressão e segurança clínica unificados para acompanhar toda a ficha.")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" FITRAA.apk --clobber
           else

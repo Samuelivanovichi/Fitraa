@@ -568,19 +568,30 @@ export type ExerciseLike = Pick<
   "nameEn" | "namePt" | "bodyPart" | "targetMuscle" | "equipment"
 > & { externalId?: string | null };
 
+const EMPTY_SPEC: ExerciseVisualSpec = {
+  granularGroupKey: "",
+  granularGroupLabel: "Geral",
+  roleBadgeLabel: "Hipertrofia",
+  roleTone: "hypertrophy",
+  isRealMobility: false,
+  isWarmupFriendly: false,
+  athleteSpecific: false,
+  benefitHints: [],
+  sportCodes: [],
+};
+
+const SPEC_CACHE_LIMIT = 2400;
+const specCache = new Map<string, ExerciseVisualSpec>();
+
 export function classifyExerciseSpec(ex?: ExerciseLike | null): ExerciseVisualSpec {
   if (!ex) {
-    return {
-      granularGroupKey: "",
-      granularGroupLabel: "Geral",
-      roleBadgeLabel: "Hipertrofia",
-      roleTone: "hypertrophy",
-      isRealMobility: false,
-      isWarmupFriendly: false,
-      athleteSpecific: false,
-      benefitHints: [],
-      sportCodes: [],
-    };
+    return EMPTY_SPEC;
+  }
+
+  const cacheKey = `${ex.externalId || ""}|${ex.nameEn || ""}|${ex.targetMuscle || ""}|${ex.equipment || ""}`;
+  const cached = specCache.get(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   const extId = (ex.externalId || "").toLowerCase();
@@ -918,7 +929,7 @@ export function classifyExerciseSpec(ex?: ExerciseLike | null): ExerciseVisualSp
     }
   }
 
-  return {
+  const result: ExerciseVisualSpec = {
     granularGroupKey,
     granularGroupLabel,
     roleBadgeLabel,
@@ -929,6 +940,11 @@ export function classifyExerciseSpec(ex?: ExerciseLike | null): ExerciseVisualSp
     benefitHints: hints,
     sportCodes,
   };
+  if (specCache.size >= SPEC_CACHE_LIMIT) {
+    specCache.clear();
+  }
+  specCache.set(cacheKey, result);
+  return result;
 }
 
 export function matchesGranularFilter(

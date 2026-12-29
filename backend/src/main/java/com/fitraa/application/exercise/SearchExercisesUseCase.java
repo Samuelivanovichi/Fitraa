@@ -19,6 +19,8 @@ public class SearchExercisesUseCase {
     private final MediaStoragePort mediaStorage;
     private final ExerciseCatalogCachePort catalogCache;
     private final TransactionTemplate readOnlyTransaction;
+    private volatile List<Exercise> cachedSourceRef;
+    private volatile List<CompactExerciseItem> cachedCompactList;
 
     public SearchExercisesUseCase(
             ExerciseRepository exerciseRepository,
@@ -75,7 +77,10 @@ public class SearchExercisesUseCase {
         if (all == null || all.isEmpty()) {
             return List.of();
         }
-        return all.stream()
+        if (all == this.cachedSourceRef && this.cachedCompactList != null) {
+            return this.cachedCompactList;
+        }
+        List<CompactExerciseItem> computed = all.stream()
                 .map(ex -> new CompactExerciseItem(
                         ex.getId(),
                         ex.getExternalId(),
@@ -94,6 +99,9 @@ public class SearchExercisesUseCase {
                         )
                 ))
                 .toList();
+        this.cachedCompactList = List.copyOf(computed);
+        this.cachedSourceRef = all;
+        return this.cachedCompactList;
     }
 
     private ExerciseSummaryResult toSummary(Exercise exercise) {

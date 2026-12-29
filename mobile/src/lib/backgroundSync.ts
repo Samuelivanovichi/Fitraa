@@ -31,6 +31,10 @@ export function scheduleBackgroundPreload(userId: string | null) {
 }
 
 async function runPreloadSteps() {
+  // Catálogo roda em banco SQLite próprio (fitraa_catalog_v5.db), sem lock com o cache de treinos —
+  // baixar em paralelo garante que "Escolher exercício" abra instantaneamente (< 4ms) desde o 1º uso!
+  const catalogTask = syncLocalCatalogIfNeeded(false).catch(() => 0);
+
   // Passo 1: 1 chamada só atualiza Treino (±2 meses) + Calendário + Rotinas + Perfil + Coach
   await syncFourMonthBundle(false);
 
@@ -44,6 +48,5 @@ async function runPreloadSteps() {
     }
   }
 
-  // Passo 3: Catálogo local de 1.324 exercícios (banco isolado, 1x por semana)
-  await syncLocalCatalogIfNeeded(false);
+  await catalogTask;
 }

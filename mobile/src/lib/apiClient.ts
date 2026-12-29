@@ -181,21 +181,52 @@ export function resolveMediaUrl(rawUrl: string | null | undefined): string | nul
   return `${API_BASE_URL}${trimmed.startsWith("/") ? "" : "/"}${trimmed}`;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MEDIA_EXERCISE_CODE_RE = /\/exercises\/([^/?#.]+)\.(?:gif|png|webp|jpg|jpeg)(?:$|\?)/i;
+
 export function resolveExerciseGifUrls(
   externalId: string | null | undefined,
   mediaUrl: string | null | undefined
 ): string[] {
   const urls: string[] = [];
-  if (externalId && externalId.trim()) {
-    urls.push(`https://static.exercisedb.dev/media/${externalId.trim()}.gif`);
-    urls.push(
-      `${API_BASE_URL}/api/v1/media/exercises/${encodeURIComponent(externalId.trim())}.gif`
+  const pushUnique = (u: string | null | undefined) => {
+    if (u && !urls.includes(u)) urls.push(u);
+  };
+
+  let ext = externalId ? externalId.trim() : "";
+  if (ext.toLowerCase().startsWith("mob-")) {
+    return [];
+  }
+  if (ext && UUID_RE.test(ext)) {
+    ext = "";
+  }
+
+  // Extract real ExerciseDB code from mediaUrl if externalId was missing or UUID
+  if (!ext && mediaUrl) {
+    const m = mediaUrl.match(MEDIA_EXERCISE_CODE_RE);
+    if (m && m[1] && !UUID_RE.test(m[1]) && !m[1].toLowerCase().startsWith("mob-")) {
+      ext = m[1].trim();
+    }
+  }
+
+  // 1. Cloudflare ExerciseDB edge CDN (~40ms, zero Render proxy overhead)
+  if (ext) {
+    pushUnique(`https://static.exercisedb.dev/media/${encodeURIComponent(ext)}.gif`);
+  }
+
+  // 2. Explicit mediaUrl (external CDN or backend storage proxy)
+  const resolved = resolveMediaUrl(mediaUrl);
+  if (resolved && !resolved.toLowerCase().includes("/mob-")) {
+    pushUnique(resolved);
+  }
+
+  // 3. Backend proxy fallback only if we have a valid non-UUID externalId
+  if (ext) {
+    pushUnique(
+      `${API_BASE_URL}/api/v1/media/exercises/${encodeURIComponent(ext)}.gif`
     );
   }
-  const resolved = resolveMediaUrl(mediaUrl);
-  if (resolved && !urls.includes(resolved)) {
-    urls.push(resolved);
-  }
+
   return urls;
 }
 

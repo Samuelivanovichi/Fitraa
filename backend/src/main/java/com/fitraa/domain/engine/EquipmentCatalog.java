@@ -517,8 +517,10 @@ public final class EquipmentCatalog {
             return true;
         }
 
-        // Pure bodyweight mobility/stretching drills without commercial machines
-        if (eq.equals("body weight") && (name.contains("stretch") || name.contains("ankle circles")
+        // Pure bodyweight mobility/stretching drills without commercial machines (including all curated mob-* drills)
+        String extId = ex.getExternalId() != null ? ex.getExternalId().trim().toLowerCase(Locale.ROOT) : "";
+        if (eq.equals("body weight") && (extId.startsWith("mob-") || name.contains("mobility")
+                || name.contains("stretch") || name.contains("ankle circles")
                 || name.contains("wrist circles") || name.contains("pelvic tilt") || name.contains("dead bug")
                 || name.contains("scapula push") || name.contains("side hip abduction") || name.contains("side lying hip adduction")
                 || name.contains("side plank"))) {

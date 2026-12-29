@@ -7,7 +7,9 @@ import com.fitraa.domain.model.Exercise;
 import com.fitraa.domain.model.RecoveryCapacity;
 import com.fitraa.domain.model.Sex;
 import com.fitraa.domain.model.StressLevel;
+import com.fitraa.domain.model.User;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -82,6 +84,62 @@ public final class SportsMedicineKnowledgeEngine {
     }
 
     private SportsMedicineKnowledgeEngine() {
+    }
+
+    /**
+     * Convenience entrypoint so every Fitraa AI engine (Daily Custom, Home Calisthenics,
+     * Progression Coach, Load Safety, Adaptive Routine Auditor, Supplement Advisor) evaluates
+     * the exact same holistic clinical & sports-medicine profile for a user.
+     */
+    public static MedicalTrainingProfile evaluateForUser(User user) {
+        if (user == null) {
+            return evaluate(null, 28, null, null, null, null, Set.of(), false, false, false, false);
+        }
+        BigDecimal bmi = null;
+        if (user.getWeightKg() != null && user.getHeightCm() != null && user.getHeightCm().doubleValue() >= 100.0) {
+            double hMeters = user.getHeightCm().doubleValue() / 100.0;
+            bmi = BigDecimal.valueOf(user.getWeightKg().doubleValue() / (hMeters * hMeters))
+                    .setScale(1, RoundingMode.HALF_UP);
+        }
+        int age = user.getAge() != null ? user.getAge() : 28;
+        List<String> rawFlags = user.getInjuriesLimitations() != null ? user.getInjuriesLimitations() : List.of();
+        Set<InjuryArea> injuries = InjuryGuardrailEngine.parseFlags(rawFlags);
+
+        boolean hypertensionFlag = false;
+        boolean cardioFlag = false;
+        boolean postInjuryRehabFlag = !injuries.isEmpty();
+        boolean recentSedentaryFlag = user.getTrainingExperienceMonths() != null
+                && user.getTrainingExperienceMonths() <= 2;
+
+        for (String raw : rawFlags) {
+            String f = safeLower(raw);
+            if (f.contains("hypertension") || f.contains("hipertens") || f.contains("pressao") || f.contains("pressão")) {
+                hypertensionFlag = true;
+            }
+            if (f.contains("cardio") || f.contains("heart") || f.contains("corac") || f.contains("asma") || f.contains("asthma")) {
+                cardioFlag = true;
+            }
+            if (f.contains("rehab") || f.contains("pos_cirurg") || f.contains("pós") || f.contains("cirurg")) {
+                postInjuryRehabFlag = true;
+            }
+            if (f.contains("sedentar") || f.contains("retorn")) {
+                recentSedentaryFlag = true;
+            }
+        }
+
+        return evaluate(
+                bmi,
+                age,
+                user.getSex(),
+                user.getSleepHoursAvg(),
+                user.getStressLevel(),
+                user.getRecoveryCapacity(),
+                injuries,
+                hypertensionFlag,
+                cardioFlag,
+                recentSedentaryFlag,
+                postInjuryRehabFlag
+        );
     }
 
     public static MedicalTrainingProfile evaluate(

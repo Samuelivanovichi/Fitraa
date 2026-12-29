@@ -115,6 +115,121 @@ const CalendarDayCell = React.memo(function CalendarDayCell({
   );
 });
 
+const SplitRoutineCard = React.memo(function SplitRoutineCard({
+  sp,
+  isBusy,
+  anyBusy,
+  colors,
+  onActivate,
+  onEdit,
+  onShare,
+  onDelete,
+}: {
+  sp: WorkoutSplitSummaryView;
+  isBusy: boolean;
+  anyBusy: boolean;
+  colors: ThemePalette;
+  onActivate: (id: string) => void;
+  onEdit: (id: string) => void;
+  onShare: (sp: WorkoutSplitSummaryView) => void;
+  onDelete: (sp: WorkoutSplitSummaryView) => void;
+}) {
+  return (
+    <View
+      style={[
+        styles.card,
+        {
+          backgroundColor: colors.card,
+          borderColor: sp.active ? colors.accent : colors.border,
+        },
+      ]}
+    >
+      <View style={styles.splitTop}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.ink, fontSize: 16, fontWeight: "800" }}>
+            {sp.name}
+          </Text>
+          <Text style={{ color: colors.inkMuted, fontSize: 12, marginTop: 2 }}>
+            {formatSplitType(sp.splitType)} · {sp.daysPerWeek}x/semana
+          </Text>
+        </View>
+        {sp.active ? (
+          <View style={[styles.activeBadge, { backgroundColor: colors.accentSoft }]}>
+            <Check size={12} color={colors.accent} />
+            <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "800" }}>
+              Ativa
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      <View style={styles.splitActions}>
+        {!sp.active ? (
+          <Pressable
+            onPress={() => onActivate(sp.id)}
+            disabled={anyBusy}
+            style={[styles.splitBtn, { backgroundColor: colors.accent }]}
+          >
+            {isBusy ? (
+              <ActivityIndicator size="small" color={colors.onAccent} />
+            ) : (
+              <Text style={{ color: colors.onAccent, fontSize: 12, fontWeight: "800" }}>
+                Ativar
+              </Text>
+            )}
+          </Pressable>
+        ) : null}
+        <Pressable
+          onPress={() => onEdit(sp.id)}
+          style={[
+            styles.splitBtn,
+            {
+              backgroundColor: colors.surfaceAlt,
+              borderWidth: 1,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Edit3 size={13} color={colors.ink} />
+          <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>
+            Editar
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => onShare(sp)}
+          disabled={anyBusy}
+          style={[
+            styles.splitBtn,
+            {
+              backgroundColor: colors.surfaceAlt,
+              borderWidth: 1,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Share2 size={13} color={colors.ink} />
+          <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>
+            Código
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => onDelete(sp)}
+          disabled={anyBusy}
+          style={[
+            styles.splitIconBtn,
+            {
+              backgroundColor: `${colors.danger}16`,
+              borderColor: `${colors.danger}44`,
+            },
+          ]}
+        >
+          <Trash2 size={15} color={colors.danger} />
+        </Pressable>
+      </View>
+    </View>
+  );
+});
+
 function swapReasonLabel(code: string | undefined): {
   text: string;
   tone: "danger" | "success" | "accent";
@@ -188,8 +303,10 @@ export default function CalendarScreen() {
 
       const syncCal = getCachedSync<AnnualCalendarView>(calKey);
       const syncSp = getCachedSync<WorkoutSplitSummaryView[]>(spKey);
+      const syncIntel = getCachedSync<AthleteIntelligenceReport>("athlete_intel");
       if (syncCal) setCalendar(syncCal);
       if (syncSp) setSplits(syncSp);
+      if (syncIntel) setIntelligence(syncIntel);
       if (syncCal || syncSp) {
         setLoading(false);
         if (!force && isCacheFresh(calKey, 180_000) && isCacheFresh(spKey, 180_000)) {
@@ -197,12 +314,14 @@ export default function CalendarScreen() {
           return;
         }
       } else {
-        const [cCal, cSp] = await Promise.all([
+        const [cCal, cSp, cIntel] = await Promise.all([
           getCached<AnnualCalendarView>(calKey),
           getCached<WorkoutSplitSummaryView[]>(spKey),
+          getCached<AthleteIntelligenceReport>("athlete_intel"),
         ]);
         if (cCal) setCalendar(cCal);
         if (cSp) setSplits(cSp);
+        if (cIntel) setIntelligence(cIntel);
         if (cCal || cSp) {
           setLoading(false);
           if (!force && isCacheFresh(calKey, 180_000) && isCacheFresh(spKey, 180_000)) {
@@ -213,17 +332,20 @@ export default function CalendarScreen() {
       }
 
       try {
-        // Nunca trava calendário/rotinas esperando o relatório de inteligência!
-        const [freshCal, freshSplits] = await Promise.all([
-          calendarApi.getYear(year),
-          splitsApi.list(),
-        ]);
-        setCalendar(freshCal);
-        setSplits(freshSplits);
-        await Promise.all([
-          setCached(calKey, freshCal),
-          setCached(spKey, freshSplits),
-        ]);
+        // Desacopla splits e calendário para a aba Rotinas responder instantaneamente sem esperar 365 dias
+        const splitsReq = splitsApi
+          .list()
+          .then(async (freshSplits) => {
+            setSplits(freshSplits);
+            await setCached(spKey, freshSplits);
+          });
+        const calReq = calendarApi
+          .getYear(year)
+          .then(async (freshCal) => {
+            setCalendar(freshCal);
+            await setCached(calKey, freshCal);
+          });
+        await Promise.all([splitsReq, calReq]);
 
         // Busca sugestões pontuais em paralelo e desacoplada sem bloquear a aba
         if (force || !isCacheFresh("athlete_intel", 600_000)) {
@@ -340,6 +462,13 @@ export default function CalendarScreen() {
       setSheetBusy(false);
     }
   };
+
+  const handleEditSplit = useCallback(
+    (splitId: string) => {
+      router.push({ pathname: "/routine-editor", params: { splitId } });
+    },
+    [router]
+  );
 
   const handleActivateSplit = async (splitId: string) => {
     setStatusMsg(null);
@@ -876,111 +1005,19 @@ export default function CalendarScreen() {
                 </Text>
               </View>
             ) : (
-              splits.map((sp) => {
-                const isBusy = actionBusyId === sp.id;
-                return (
-                  <View
-                    key={sp.id}
-                    style={[
-                      styles.card,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: sp.active ? colors.accent : colors.border,
-                      },
-                    ]}
-                  >
-                    <View style={styles.splitTop}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ color: colors.ink, fontSize: 16, fontWeight: "800" }}>
-                          {sp.name}
-                        </Text>
-                        <Text style={{ color: colors.inkMuted, fontSize: 12, marginTop: 2 }}>
-                          {formatSplitType(sp.splitType)} · {sp.daysPerWeek}x/semana
-                        </Text>
-                      </View>
-                      {sp.active ? (
-                        <View
-                          style={[styles.activeBadge, { backgroundColor: colors.accentSoft }]}
-                        >
-                          <Check size={12} color={colors.accent} />
-                          <Text style={{ color: colors.accent, fontSize: 11, fontWeight: "800" }}>
-                            Ativa
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-
-                    <View style={styles.splitActions}>
-                      {!sp.active ? (
-                        <Pressable
-                          onPress={() => void handleActivateSplit(sp.id)}
-                          disabled={Boolean(actionBusyId)}
-                          style={[styles.splitBtn, { backgroundColor: colors.accent }]}
-                        >
-                          {isBusy ? (
-                            <ActivityIndicator size="small" color={colors.onAccent} />
-                          ) : (
-                            <Text style={{ color: colors.onAccent, fontSize: 12, fontWeight: "800" }}>
-                              Ativar
-                            </Text>
-                          )}
-                        </Pressable>
-                      ) : null}
-                      <Pressable
-                        onPress={() =>
-                          router.push({
-                            pathname: "/routine-editor",
-                            params: { splitId: sp.id },
-                          })
-                        }
-                        style={[
-                          styles.splitBtn,
-                          {
-                            backgroundColor: colors.surfaceAlt,
-                            borderWidth: 1,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <Edit3 size={13} color={colors.ink} />
-                        <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>
-                          Editar
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => void handleShareSplit(sp)}
-                        disabled={Boolean(actionBusyId)}
-                        style={[
-                          styles.splitBtn,
-                          {
-                            backgroundColor: colors.surfaceAlt,
-                            borderWidth: 1,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <Share2 size={13} color={colors.ink} />
-                        <Text style={{ color: colors.ink, fontSize: 12, fontWeight: "700" }}>
-                          Código
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => setDeleteTarget(sp)}
-                        disabled={Boolean(actionBusyId)}
-                        style={[
-                          styles.splitIconBtn,
-                          {
-                            backgroundColor: `${colors.danger}16`,
-                            borderColor: `${colors.danger}44`,
-                          },
-                        ]}
-                      >
-                        <Trash2 size={15} color={colors.danger} />
-                      </Pressable>
-                    </View>
-                  </View>
-                );
-              })
+              splits.map((sp) => (
+                <SplitRoutineCard
+                  key={sp.id}
+                  sp={sp}
+                  isBusy={actionBusyId === sp.id}
+                  anyBusy={Boolean(actionBusyId)}
+                  colors={colors}
+                  onActivate={(id) => void handleActivateSplit(id)}
+                  onEdit={handleEditSplit}
+                  onShare={(target) => void handleShareSplit(target)}
+                  onDelete={setDeleteTarget}
+                />
+              ))
             )}
           </View>
         )}

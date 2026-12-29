@@ -52,10 +52,7 @@ import { AdaptiveTimerModal } from "../../src/components/AdaptiveTimerModal";
 import { TrainingToolsModal } from "../../src/components/TrainingToolsModal";
 import { splitsApi, workoutsApi } from "../../src/lib/endpoints";
 import { summarizeHomeGearShort } from "../../src/lib/clinicalCatalogs";
-import {
-  classifyExerciseSpec,
-  resolveItemRoleClient,
-} from "../../src/lib/exerciseIntelligence";
+import { resolveItemRoleClient } from "../../src/lib/exerciseIntelligence";
 import {
   decodeCadence,
   formatBodyPart,
@@ -147,7 +144,6 @@ const WorkoutExerciseCard = React.memo(function WorkoutExerciseCard({
   const done = loggedCount >= item.setsCount;
   const ex = item.exercise;
   const itemRole = resolveItemRoleClient(item);
-  const spec = useMemo(() => classifyExerciseSpec(ex), [ex]);
   const isJointCareWarmup = itemRole === "MOBILITY";
   const isWarmup = itemRole === "WARMUP";
   const shownWeight = isNonLoadedExercise(item) ? null : displayWeight;
@@ -302,31 +298,6 @@ const WorkoutExerciseCard = React.memo(function WorkoutExerciseCard({
                   }}
                 >
                   {item.cadence}
-                </Text>
-              </View>
-            ) : null}
-            {spec.benefitHints[0] && !isJointCareWarmup && !isWarmup ? (
-              <View
-                style={[
-                  styles.techPill,
-                  {
-                    backgroundColor: spec.athleteSpecific
-                      ? `${colors.warning}1A`
-                      : colors.surfaceAlt,
-                    borderColor: spec.athleteSpecific
-                      ? `${colors.warning}55`
-                      : colors.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: spec.athleteSpecific ? colors.warning : colors.inkSecondary,
-                    fontSize: 9.5,
-                    fontWeight: "700",
-                  }}
-                >
-                  {spec.benefitHints[0]}
                 </Text>
               </View>
             ) : null}

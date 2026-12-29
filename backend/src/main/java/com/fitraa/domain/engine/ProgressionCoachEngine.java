@@ -2,7 +2,10 @@ package com.fitraa.domain.engine;
 
 import com.fitraa.domain.engine.LoadSafetyEvaluator.LoadSafetyProfile;
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.BiomechanicsProfile;
+import com.fitraa.domain.engine.HumanKinesiologyAndExerciseBrain.KinesiologyProfile;
+import com.fitraa.domain.engine.HumanKinesiologyAndExerciseBrain.PrepModality;
 import com.fitraa.domain.engine.InjuryGuardrailEngine.InjuryArea;
+import com.fitraa.domain.engine.SportsMedicineKnowledgeEngine.MedicalTrainingProfile;
 import com.fitraa.domain.model.AppLanguage;
 import com.fitraa.domain.model.Exercise;
 import com.fitraa.domain.model.TrainingGoal;
@@ -225,6 +228,43 @@ public final class ProgressionCoachEngine {
             }
         }
         LoadSafetyProfile safety = LoadSafetyEvaluator.evaluateProfile(user, exercise, lastWeight, bestWeight, sessionsCount);
+        KinesiologyProfile kin = HumanKinesiologyAndExerciseBrain.analyze(exercise);
+        MedicalTrainingProfile med = SportsMedicineKnowledgeEngine.evaluateForUser(user);
+
+        // Mobility / Flexibility / Dynamic Activation drills are NEVER prescribed heavy load progression
+        if (kin.prepModality() == PrepModality.ACTIVE_MOBILITY
+                || kin.prepModality() == PrepModality.STATIC_FLEXIBILITY
+                || kin.prepModality() == PrepModality.DYNAMIC_ACTIVATION) {
+            return new ExerciseCoachRecommendation(
+                    exercise.getId(),
+                    exName,
+                    CoachAction.ACCUMULATE_REPS,
+                    CoachSeverity.INFO,
+                    lastWeight,
+                    null,
+                    BigDecimal.ZERO,
+                    unitLabel,
+                    rangeLabel,
+                    null,
+                    null,
+                    sessionsCount,
+                    0,
+                    -1,
+                    localize(lang, "Controle e amplitude", "Control & ROM", "Control y amplitud"),
+                    localize(lang,
+                            "Foque em amplitude limpa, respiração e controle articular",
+                            "Focus on smooth range of motion, breathing, and joint control",
+                            "Enfócate en amplitud limpia, respiración y control articular"),
+                    localize(lang,
+                            kin.deepPurposeSummaryPt(),
+                            "Mobility and activation exercises work through neuromuscular control and joint amplitude rather than maximal weight overload.",
+                            "Los ejercicios de movilidad y activación priorizan control articular y amplitud antes que carga máxima."),
+                    localize(lang,
+                            "Execute sem pressa, sem dor aguda e mantenha a respiração fluida.",
+                            "Move unhurriedly without sharp pain and keep breathing steady.",
+                            "Ejecuta sin prisa, sin dolor agudo y manteniendo respiración continua.")
+            );
+        }
 
         // 0. No history yet -> calibrate initial weight safely (skip bodyweight/bands/isometric holds)
         if (sessions.isEmpty() || lastWeight == null) {
@@ -439,27 +479,51 @@ public final class ProgressionCoachEngine {
         }
 
         // 4. Priority Rule: DOUBLE PROGRESSION — READY TO INCREASE LOAD!
-        boolean fastTrackEasy = latest.avgReps() != null
+        boolean clinicalRpeExceeded = latest.avgRpe() != null
+                && (med.hypertensionGuard() || med.cardiorespiratoryCaution() || med.seniorFallPreventionMode())
+                && latest.avgRpe().doubleValue() > med.maxRecommendedRpe() + 0.6;
+
+        boolean fastTrackEasy = !clinicalRpeExceeded
+                && latest.avgReps() != null
                 && latest.completedToEndRatio() >= 0.85
                 && (latest.avgReps().doubleValue() >= repRange.maxReps() + 2
                     || (latest.avgReps().doubleValue() >= repRange.maxReps() && latest.avgRpe() != null && latest.avgRpe().doubleValue() <= 7.5));
 
-        if (!repRange.timeBased() && (ceilingStreak >= 2 || fastTrackEasy)) {
+        if (!repRange.timeBased() && !clinicalRpeExceeded && (ceilingStreak >= 2 || fastTrackEasy)) {
             Set<InjuryArea> userInjuries = InjuryGuardrailEngine.parseFlags(
                     user != null ? user.getInjuriesLimitations() : List.of()
             );
             BiomechanicsProfile bio = ExerciseBiomechanicsClassifier.classify(exercise);
             boolean jointSensitive = !userInjuries.isEmpty()
                     && InjuryGuardrailEngine.affectsJoint(exercise, bio, userInjuries);
+            boolean inSeasonLowerGuard = user != null
+                    && SportsPerformanceCatalog.FOCUS_IN_SEASON_MAINTENANCE.equals(SportsPerformanceCatalog.normalizeSportFocus(user.getSportFocus()))
+                    && !SportsPerformanceCatalog.parseSports(user.getPracticedSports()).isEmpty()
+                    && ("upper legs".equalsIgnoreCase(exercise.getBodyPart()) || "lower legs".equalsIgnoreCase(exercise.getBodyPart()));
+            boolean clinicalConservativeJump = med.hypertensionGuard()
+                    || med.cardiorespiratoryCaution()
+                    || med.seniorFallPreventionMode()
+                    || med.cnsEndocrineRecoveryGuard()
+                    || inSeasonLowerGuard;
 
-            BigDecimal nextWeight = jointSensitive
+            BigDecimal nextWeight = (jointSensitive || clinicalConservativeJump)
                     ? computeMicroLoadWeight(lastWeight, safety, weightUnit)
                     : computeSafeProgressionWeight(lastWeight, safety, weightUnit);
             BigDecimal delta = nextWeight.subtract(lastWeight);
             if (delta.compareTo(BigDecimal.ZERO) > 0) {
-                String jointNotePt = jointSensitive ? " Aumento suave selecionado para proteger sua região sensível da ficha." : "";
-                String jointNoteEn = jointSensitive ? " Conservative jump applied to protect your sensitive joint." : "";
-                String jointNoteEs = jointSensitive ? " Subida gradual aplicada para proteger tu articulación sensible." : "";
+                String jointNotePt = jointSensitive
+                        ? " Aumento suave selecionado para proteger sua região sensível da ficha."
+                        : (inSeasonLowerGuard
+                            ? " Progressão moderada para manter suas pernas leves nos jogos da semana."
+                            : (clinicalConservativeJump ? " Aumento gradual calibrado ao seu perfil de saúde e recuperação." : ""));
+                String jointNoteEn = jointSensitive
+                        ? " Conservative jump applied to protect your sensitive joint."
+                        : (inSeasonLowerGuard
+                            ? " Moderate jump applied to keep legs fresh for games."
+                            : (clinicalConservativeJump ? " Gradual step calibrated to your clinical recovery profile." : ""));
+                String jointNoteEs = jointSensitive
+                        ? " Subida gradual aplicada para proteger tu articulación sensible."
+                        : (clinicalConservativeJump ? " Subida gradual calibrada a tu perfil de salud y recuperación." : "");
 
                 String triggerPt = (ceilingStreak >= 2
                         ? "Você dominou o teto de " + repRange.maxReps() + " repetições com controle por " + ceilingStreak + " sessões seguidas com " + formatWeight(lastWeight, unitLabel) + "."
@@ -605,6 +669,26 @@ public final class ProgressionCoachEngine {
         BigDecimal weight = recordedSet.getWeightUsed();
         Integer reps = recordedSet.getRepsCompleted();
         BigDecimal currentE1Rm = calculateE1Rm(weight, reps);
+        MedicalTrainingProfile med = SportsMedicineKnowledgeEngine.evaluateForUser(user);
+
+        // 0. Clinical / Medical Hemodynamic & Joint Safety Guardrail during live set
+        if (recordedSet.getRpe() != null && recordedSet.getRpe() >= 9
+                && (med.hypertensionGuard() || med.cardiorespiratoryCaution() || med.seniorFallPreventionMode())) {
+            BigDecimal lighter = (weight != null && weight.compareTo(BigDecimal.ZERO) > 0)
+                    ? adjustWeight(weight, -0.08, "UPPER_COMPOUND", weightUnit, false)
+                    : null;
+            return new InstantSetFeedback(
+                    InstantFeedbackType.WATCH_FORM_OR_REDUCE,
+                    CoachSeverity.WARNING,
+                    lighter,
+                    unitLabel,
+                    localize(lang, "Controle o esforço e a respiração", "Control effort and breathing", "Controla esfuerzo y respiración"),
+                    localize(lang,
+                            "Esforço muito próximo do máximo (RPE " + recordedSet.getRpe() + "). Mantenha 2–3 repetições na reserva, expire na subida sem prender o ar e descanse bem antes da próxima série.",
+                            "Effort was near maximal (RPE " + recordedSet.getRpe() + "). Keep 2–3 reps in reserve, exhale during effort without breath-holding, and rest fully.",
+                            "Esfuerzo cerca del máximo (RPE " + recordedSet.getRpe() + "). Deja 2–3 repeticiones en reserva y respira de forma continua.")
+            );
+        }
 
         // 1. Acute Rep Drop (Way too heavy right now!)
         if (!repRange.timeBased() && reps != null && reps > 0) {

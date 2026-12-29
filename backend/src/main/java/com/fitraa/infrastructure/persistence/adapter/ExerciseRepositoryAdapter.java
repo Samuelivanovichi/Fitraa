@@ -31,7 +31,8 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
     private record IndexedExercise(
             Exercise exercise,
             String normalizedNamePt,
-            String searchDocument
+            String searchDocument,
+            ExerciseSpec spec
     ) {
     }
 
@@ -123,10 +124,10 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
             List<ScoredMatch> matched = new ArrayList<>();
             for (IndexedExercise idx : indexedSnapshot) {
                 Exercise ex = idx.exercise();
-                if (bpFilter != null && !matchesBodyPartOrGranularGroup(ex, bpFilter)) {
+                if (bpFilter != null && !matchesBodyPartOrGranularGroup(ex, idx.spec(), bpFilter)) {
                     continue;
                 }
-                if (tmFilter != null && !matchesTargetOrGranularGroup(ex, tmFilter)) {
+                if (tmFilter != null && !matchesTargetOrGranularGroup(ex, idx.spec(), tmFilter)) {
                     continue;
                 }
                 if (eqFilter != null && (ex.getEquipment() == null || !ex.getEquipment().equalsIgnoreCase(eqFilter))) {
@@ -213,7 +214,8 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
                                 ex.getBodyPart(),
                                 ex.getTargetMuscle(),
                                 ex.getEquipment()
-                        )
+                        ),
+                        ExerciseSpecificationEngine.classify(ex)
                 ));
             }
             this.cachedById = Collections.unmodifiableMap(index);
@@ -248,23 +250,22 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
         return loaded;
     }
 
-    private static boolean matchesBodyPartOrGranularGroup(Exercise ex, String filterLower) {
+    private static boolean matchesBodyPartOrGranularGroup(Exercise ex, ExerciseSpec spec, String filterLower) {
         if (ex.getBodyPart() != null && ex.getBodyPart().equalsIgnoreCase(filterLower)) {
             return true;
         }
-        return matchesGranularGroup(ex, filterLower);
+        return matchesGranularGroup(spec, filterLower);
     }
 
-    private static boolean matchesTargetOrGranularGroup(Exercise ex, String filterLower) {
+    private static boolean matchesTargetOrGranularGroup(Exercise ex, ExerciseSpec spec, String filterLower) {
         if (ex.getTargetMuscle() != null && ex.getTargetMuscle().equalsIgnoreCase(filterLower)) {
             return true;
         }
-        return matchesGranularGroup(ex, filterLower);
+        return matchesGranularGroup(spec, filterLower);
     }
 
-    private static boolean matchesGranularGroup(Exercise ex, String filterLower) {
+    private static boolean matchesGranularGroup(ExerciseSpec spec, String filterLower) {
         String key = filterLower.toUpperCase(Locale.ROOT);
-        ExerciseSpec spec = ExerciseSpecificationEngine.classify(ex);
         return switch (key) {
             case "MOBILITY" -> spec.realMobility();
             case "WARMUP" -> spec.warmupFriendly();

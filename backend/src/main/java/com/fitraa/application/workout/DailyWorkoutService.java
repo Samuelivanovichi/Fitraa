@@ -492,8 +492,7 @@ public class DailyWorkoutService {
                 byId,
                 fullCatalog,
                 lang,
-                user != null ? user.getInjuriesLimitations() : List.of(),
-                user != null ? user.getHomeEquipment() : List.of()
+                user
         );
     }
 

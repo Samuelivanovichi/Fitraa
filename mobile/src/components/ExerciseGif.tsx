@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { StyleSheet, View, type ViewStyle } from "react-native";
 import { Image } from "expo-image";
-import { Dumbbell } from "lucide-react-native";
+import { Activity, Dumbbell } from "lucide-react-native";
 import { resolveExerciseGifUrls } from "../lib/apiClient";
 import { useTheme } from "../contexts/ThemeContext";
 
@@ -25,7 +25,8 @@ export const ExerciseGif = React.memo(function ExerciseGif({
   );
   const [idx, setIdx] = useState(0);
 
-  const uri = sources[idx];
+  const isCuratedMobility = Boolean(externalId && externalId.startsWith("mob-"));
+  const uri = isCuratedMobility ? undefined : sources[idx];
 
   if (!uri) {
     return (
@@ -35,13 +36,21 @@ export const ExerciseGif = React.memo(function ExerciseGif({
           {
             width: size,
             height: size,
-            backgroundColor: colors.surfaceAlt,
-            borderColor: colors.border,
+            backgroundColor: isCuratedMobility
+              ? `${colors.success}1C`
+              : colors.surfaceAlt,
+            borderColor: isCuratedMobility
+              ? `${colors.success}66`
+              : colors.border,
           },
           style,
         ]}
       >
-        <Dumbbell size={Math.round(size * 0.36)} color={colors.inkMuted} />
+        {isCuratedMobility ? (
+          <Activity size={Math.round(size * 0.42)} color={colors.success} />
+        ) : (
+          <Dumbbell size={Math.round(size * 0.36)} color={colors.inkMuted} />
+        )}
       </View>
     );
   }

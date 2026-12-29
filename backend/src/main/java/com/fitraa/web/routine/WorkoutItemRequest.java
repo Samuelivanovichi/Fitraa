@@ -2,6 +2,7 @@ package com.fitraa.web.routine;
 
 import com.fitraa.domain.model.SetMode;
 import com.fitraa.domain.model.TrainingTechnique;
+import com.fitraa.domain.model.WorkoutItemRole;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
@@ -20,6 +21,8 @@ public record WorkoutItemRequest(
         SetMode setMode,
 
         TrainingTechnique trainingTechnique,
+
+        WorkoutItemRole itemRole,
 
         @Size(max = 20, message = "cadence deve ter no máximo 20 caracteres.")
         String cadence,
@@ -60,5 +63,9 @@ public record WorkoutItemRequest(
 ) {
     public TrainingTechnique resolveTrainingTechnique() {
         return trainingTechnique != null ? trainingTechnique : TrainingTechnique.STRAIGHT_SETS;
+    }
+
+    public WorkoutItemRole resolveItemRole() {
+        return WorkoutItemRole.resolve(itemRole, notes);
     }
 }

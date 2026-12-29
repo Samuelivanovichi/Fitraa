@@ -76,7 +76,9 @@ public class SocialService {
 
     private static final Set<String> VALID_JOINT_MODES = Set.of("SENDER_WORKOUT", "RECEIVER_WORKOUT", "HYBRID");
     private static final Set<String> VALID_POST_TYPES = Set.of("STORY", "FEED");
-    private static final Set<String> VALID_EMOJIS = Set.of("FIRE", "MUSCLE", "CLAP", "HEART", "TROPHY", "SHOCK");
+    private static final Set<String> VALID_EMOJIS = Set.of(
+            "FIRE", "MUSCLE", "ROCKET", "TROPHY", "SHOCK", "CROWN", "CLAP", "HEART"
+    );
     private static final Set<String> VALID_REPORT_REASONS = Set.of(
             "SEXUAL_CONTENT", "VIOLENCE_AGGRESSION", "HARASSMENT_HATE", "OBSCENE_TEXT", "SPAM_SCAM", "OTHER"
     );
@@ -321,9 +323,10 @@ public class SocialService {
                 })
                 .toList();
 
-        // Stories (active 24h) & Feed posts (active 7 days), excluding posts reported & hidden by me
+        // Stories (strictly active <= 24h) & Feed posts (active 7 days), excluding posts reported & hidden by me
+        Instant storyCutoff = now.minus(STORY_TTL);
         Set<UUID> hiddenPostIds = new HashSet<>(moderationTicketRepository.findHiddenPostIdsForReporter(meId));
-        List<WorkoutPostJpaEntity> storyEntities = postRepository.findActiveStories(circleIds, now).stream()
+        List<WorkoutPostJpaEntity> storyEntities = postRepository.findActiveStories(circleIds, now, storyCutoff).stream()
                 .filter(p -> !hiddenPostIds.contains(p.getId()))
                 .toList();
         List<WorkoutPostJpaEntity> feedEntities = postRepository.findActiveFeedPosts(circleIds, now).stream()
@@ -518,9 +521,10 @@ public class SocialService {
         String activeSplitType = activeSplitOpt.map(s -> s.getSplitType() != null ? s.getSplitType().name() : null).orElse(null);
         Integer daysPerWeek = activeSplitOpt.map(WorkoutSplit::getDaysPerWeek).orElse(null);
 
+        Instant storyCutoff = now.minus(STORY_TTL);
         Set<UUID> hiddenPostIds = new HashSet<>(moderationTicketRepository.findHiddenPostIdsForReporter(meId));
         List<WorkoutPostJpaEntity> friendPosts = new ArrayList<>();
-        friendPosts.addAll(postRepository.findActiveStories(List.of(friendUserId), now).stream()
+        friendPosts.addAll(postRepository.findActiveStories(List.of(friendUserId), now, storyCutoff).stream()
                 .filter(p -> !hiddenPostIds.contains(p.getId()))
                 .toList());
         friendPosts.addAll(postRepository.findActiveFeedPosts(List.of(friendUserId), now).stream()
@@ -1092,7 +1096,11 @@ public class SocialService {
     private WorkoutPostJpaEntity assertCanAccessPost(UUID meId, UUID postId) {
         WorkoutPostJpaEntity post = postRepository.findById(postId)
                 .orElseThrow(() -> new ResourceNotFoundException("Publicação não encontrada."));
-        if (post.getExpiresAt() != null && post.getExpiresAt().isBefore(Instant.now())) {
+        Instant now = Instant.now();
+        boolean storyExpiredByCreation = "STORY".equals(post.getPostType())
+                && post.getCreatedAt() != null
+                && !post.getCreatedAt().isAfter(now.minus(STORY_TTL));
+        if (storyExpiredByCreation || (post.getExpiresAt() != null && !post.getExpiresAt().isAfter(now))) {
             throw new ResourceNotFoundException("Esta publicação já expirou.");
         }
         if (!post.getUserId().equals(meId)) {

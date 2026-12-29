@@ -40,6 +40,7 @@ import com.fitraa.domain.model.TrainingGoal;
 import com.fitraa.domain.model.TrainingLog;
 import com.fitraa.domain.model.User;
 import com.fitraa.domain.model.WorkoutItem;
+import com.fitraa.domain.model.WorkoutItemRole;
 import com.fitraa.domain.model.WorkoutSetLog;
 import com.fitraa.domain.model.WorkoutSplit;
 import com.fitraa.domain.repository.ExerciseRepository;
@@ -139,6 +140,8 @@ public class LocalAiWorkoutService {
                 command.priorityMuscleGroups(),
                 command.missingGymEquipment(),
                 command.homeEquipment(),
+                command.practicedSports(),
+                command.sportFocus(),
                 command.preferredSplitType(),
                 command.questionnaireMode(),
                 command.questionnaireAnswers()
@@ -192,6 +195,8 @@ public class LocalAiWorkoutService {
                 command.priorityMuscleGroups(),
                 command.missingGymEquipment(),
                 command.homeEquipment(),
+                command.practicedSports(),
+                command.sportFocus(),
                 command.preferredSplitType(),
                 command.questionnaireMode(),
                 command.questionnaireAnswers()
@@ -277,6 +282,8 @@ public class LocalAiWorkoutService {
         );
 
         if (command.syncProfileToUser()) {
+            List<String> syncedSports = resolveSportsFromAnswersOrCommand(command.practicedSports(), command.questionnaireAnswers());
+            String syncedSportFocus = resolveSportFocusFromAnswersOrCommand(command.sportFocus(), command.questionnaireAnswers());
             updateUserProfileUseCase.execute(
                     authenticatedUserId,
                     new UpdateUserProfileUseCase.UpdateUserProfileCommand(
@@ -308,7 +315,9 @@ public class LocalAiWorkoutService {
                             command.priorityMuscleGroups(),
                             command.preferredSplitType(),
                             command.missingGymEquipment(),
-                            command.homeEquipment()
+                            command.homeEquipment(),
+                            syncedSports,
+                            syncedSportFocus
                     )
             );
         }
@@ -570,14 +579,16 @@ public class LocalAiWorkoutService {
                 QuestionnaireMode.SHORT,
                 Map.of("q_exercise_variety", "VARIED_MESOCYCLE"),
                 user.getMissingGymEquipment() != null ? user.getMissingGymEquipment() : List.of(),
-                user.getHomeEquipment() != null ? user.getHomeEquipment() : List.of()
+                user.getHomeEquipment() != null ? user.getHomeEquipment() : List.of(),
+                user.getPracticedSports() != null ? user.getPracticedSports() : List.of(),
+                user.getSportFocus()
         );
 
         Map<UUID, BigDecimal> calibrated = userProgressService.computeCalibratedWeightsByExercise(authenticatedUserId);
         GeneratedWorkoutPlan generated = localWorkoutEngine.generate(profile, rotatedCatalog, lang, calibrated);
 
         String evolvedName = generated.name() + " · Mesociclo " + Math.max(2, (report.weeksOnCurrentRoutine() / 6) + 2);
-        String evolvedRationale = "Rotina evoluída automaticamente pela IA após " + Math.max(1, report.weeksOnCurrentRoutine())
+        String evolvedRationale = "Rotina evoluída automaticamente após " + Math.max(1, report.weeksOnCurrentRoutine())
                 + " semana(s) · " + staleIds.size() + " exercício(s) rotacionado(s) para quebrar platôs · "
                 + generated.rationale();
 
@@ -655,10 +666,20 @@ public class LocalAiWorkoutService {
             List<String> priorityMuscleGroups,
             List<String> missingGymEquipment,
             List<String> homeEquipment,
+            List<String> practicedSports,
+            String sportFocus,
             SplitType preferredSplitType,
             QuestionnaireMode questionnaireMode,
             Map<String, String> questionnaireAnswers
     ) {
+        List<String> resolvedSports = resolveSportsFromAnswersOrCommand(
+                practicedSports != null ? practicedSports : (savedUser != null ? savedUser.getPracticedSports() : List.of()),
+                questionnaireAnswers
+        );
+        String resolvedSportFocus = resolveSportFocusFromAnswersOrCommand(
+                sportFocus != null ? sportFocus : (savedUser != null ? savedUser.getSportFocus() : null),
+                questionnaireAnswers
+        );
         return new BiometricProfileInput(
                 weightKg,
                 heightCm,
@@ -681,8 +702,44 @@ public class LocalAiWorkoutService {
                 questionnaireMode,
                 questionnaireAnswers,
                 missingGymEquipment != null ? missingGymEquipment : (savedUser != null ? savedUser.getMissingGymEquipment() : List.of()),
-                homeEquipment != null ? homeEquipment : (savedUser != null ? savedUser.getHomeEquipment() : List.of())
+                homeEquipment != null ? homeEquipment : (savedUser != null ? savedUser.getHomeEquipment() : List.of()),
+                resolvedSports != null ? resolvedSports : List.of(),
+                resolvedSportFocus
         );
+    }
+
+    private static List<String> resolveSportsFromAnswersOrCommand(
+            List<String> baseSports,
+            Map<String, String> answers
+    ) {
+        if (answers != null && answers.containsKey("q_practiced_sports")) {
+            String raw = answers.get("q_practiced_sports");
+            if (raw == null || raw.isBlank() || raw.equalsIgnoreCase("NONE")) {
+                return List.of();
+            }
+            List<String> parsed = new ArrayList<>();
+            for (String token : raw.split(",")) {
+                String clean = token.trim().toUpperCase();
+                if (!clean.isEmpty() && !"NONE".equals(clean)) {
+                    parsed.add(clean);
+                }
+            }
+            return parsed;
+        }
+        return baseSports;
+    }
+
+    private static String resolveSportFocusFromAnswersOrCommand(
+            String baseFocus,
+            Map<String, String> answers
+    ) {
+        if (answers != null && answers.containsKey("q_sport_focus")) {
+            String raw = answers.get("q_sport_focus");
+            if (raw != null && !raw.isBlank()) {
+                return raw.trim().toUpperCase();
+            }
+        }
+        return baseFocus;
     }
 
     private LocalAiPlanPreviewView.PreviewDayView toPreviewDayView(
@@ -731,6 +788,7 @@ public class LocalAiWorkoutService {
                 item.orderIndex(),
                 item.setMode(),
                 item.trainingTechnique(),
+                WorkoutItemRole.resolve(null, item.notes()),
                 item.cadence(),
                 item.supersetGroup(),
                 item.setsCount(),
@@ -751,6 +809,7 @@ public class LocalAiWorkoutService {
                         item.exerciseId(),
                         item.setMode(),
                         item.trainingTechnique(),
+                        WorkoutItemRole.resolve(null, item.notes()),
                         item.cadence(),
                         item.supersetGroup(),
                         item.setsCount(),
@@ -809,6 +868,8 @@ public class LocalAiWorkoutService {
             List<String> priorityMuscleGroups,
             List<String> missingGymEquipment,
             List<String> homeEquipment,
+            List<String> practicedSports,
+            String sportFocus,
             SplitType preferredSplitType,
             QuestionnaireMode questionnaireMode,
             Map<String, String> questionnaireAnswers,
@@ -837,6 +898,8 @@ public class LocalAiWorkoutService {
             List<String> priorityMuscleGroups,
             List<String> missingGymEquipment,
             List<String> homeEquipment,
+            List<String> practicedSports,
+            String sportFocus,
             SplitType preferredSplitType,
             QuestionnaireMode questionnaireMode,
             Map<String, String> questionnaireAnswers,

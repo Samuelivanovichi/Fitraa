@@ -13,15 +13,21 @@ import { ScrollView } from "react-native-gesture-handler";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
+  Activity,
   ArrowLeft,
   Check,
+  Dumbbell,
   Edit3,
+  Flame,
   GripVertical,
+  Lightbulb,
   Plus,
   Search,
   Trash2,
+  Trophy,
   X,
 } from "lucide-react-native";
+import { useAuth } from "../src/contexts/AuthContext";
 import { useTheme } from "../src/contexts/ThemeContext";
 import { ExerciseGif } from "../src/components/ExerciseGif";
 import { ExerciseInfoModal } from "../src/components/ExerciseInfoModal";
@@ -30,6 +36,15 @@ import {
   ReorderableExerciseList,
 } from "../src/components/ReorderableExerciseList";
 import { exercisesApi, splitsApi } from "../src/lib/endpoints";
+import {
+  analyzeManualDayCoaching,
+  classifyExerciseSpec,
+  GRANULAR_MUSCLE_FILTERS,
+  resolveItemRoleClient,
+  SPORTS_BY_CODE,
+  type ExerciseRoleTone,
+  type GranularMuscleFilterKey,
+} from "../src/lib/exerciseIntelligence";
 import {
   getLocalSplitDetail,
   markLocalWindowDirty,
@@ -41,10 +56,8 @@ import {
 } from "../src/lib/localCatalog";
 import {
   COMMON_TECHNIQUES,
-  formatBodyPart,
   formatEquipment,
   formatSeconds,
-  formatTargetMuscle,
   formatTechniqueShort,
   formatWeekdayLong,
   formatWeekdayShort,
@@ -60,25 +73,12 @@ import type {
   ExerciseSummary,
   SplitDayView,
   TrainingTechnique,
+  WorkoutItemRole,
   WorkoutItemView,
   WorkoutSplitDetailView,
 } from "../src/lib/types";
 
 type EditorScreenMode = "DAYS" | "PICKER" | "ITEM_FORM";
-
-const BODY_PART_FILTERS: { key: string; label: string }[] = [
-  { key: "", label: "Todos" },
-  { key: "chest", label: "Peitoral" },
-  { key: "back", label: "Costas" },
-  { key: "shoulders", label: "Ombros" },
-  { key: "upper arms", label: "Braços" },
-  { key: "lower arms", label: "Antebraços" },
-  { key: "upper legs", label: "Pernas" },
-  { key: "lower legs", label: "Panturrilhas" },
-  { key: "waist", label: "Abdômen" },
-  { key: "cardio", label: "Cardio" },
-  { key: "neck", label: "Pescoço" },
-];
 
 const EQUIPMENT_FILTERS: { key: string; label: string }[] = [
   { key: "", label: "Qualquer equip." },
@@ -88,13 +88,43 @@ const EQUIPMENT_FILTERS: { key: string; label: string }[] = [
   { key: "leverage machine", label: "Máquina" },
   { key: "smith machine", label: "Smith" },
   { key: "body weight", label: "Peso corporal" },
+  { key: "band", label: "Elástico" },
+];
+
+const ITEM_ROLE_OPTIONS: {
+  key: WorkoutItemRole;
+  label: string;
+  desc: string;
+}[] = [
+  {
+    key: "MAIN",
+    label: "Principal",
+    desc: "Série de trabalho do treino",
+  },
+  {
+    key: "WARMUP",
+    label: "Aquecimento",
+    desc: "Preparo leve antes das cargas",
+  },
+  {
+    key: "MOBILITY",
+    label: "Mobilidade",
+    desc: "Amplitude e saúde articular",
+  },
 ];
 
 export default function RoutineEditorScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ splitId?: string }>();
+  const { user } = useAuth();
   const { colors, hapticsEnabled } = useTheme();
   const splitId = typeof params.splitId === "string" ? params.splitId : "";
+
+  const userSports = useMemo(() => user?.practicedSports ?? [], [user?.practicedSports]);
+  const userSportsSet = useMemo(
+    () => new Set(userSports.map((s) => s.toUpperCase())),
+    [userSports]
+  );
 
   const [split, setSplit] = useState<WorkoutSplitDetailView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -107,9 +137,9 @@ export default function RoutineEditorScreen() {
   const [dayNameDraft, setDayNameDraft] = useState("");
   const [dayRestDraft, setDayRestDraft] = useState(false);
 
-  // Catálogo completo de 1.324 exercícios com paginação
+  // Catálogo completo (1.342+ exercícios incluindo mobilidades reais) com filtros musculares granulares
   const [exSearch, setExSearch] = useState("");
-  const [exBodyPart, setExBodyPart] = useState("");
+  const [exMuscleFilter, setExMuscleFilter] = useState<GranularMuscleFilterKey>("");
   const [exEquipment, setExEquipment] = useState("");
   const [exResults, setExResults] = useState<ExerciseSummary[]>([]);
   const [exPage, setExPage] = useState(0);
@@ -118,16 +148,51 @@ export default function RoutineEditorScreen() {
   const [exSearching, setExSearching] = useState(false);
   const [exLoadingMore, setExLoadingMore] = useState(false);
 
-  // Formulário de item
+  // Formulário de item (agora com classificação manual Principal / Aquecimento / Mobilidade!)
   const [selectedExercise, setSelectedExercise] = useState<ExerciseSummary | null>(null);
   const [editingItem, setEditingItem] = useState<WorkoutItemView | null>(null);
   const [infoItem, setInfoItem] = useState<WorkoutItemView | null>(null);
   const [isDraggingOrder, setIsDraggingOrder] = useState(false);
+  const [itemRoleDraft, setItemRoleDraft] = useState<WorkoutItemRole>("MAIN");
   const [setsDraft, setSetsDraft] = useState("3");
   const [repsDraft, setRepsDraft] = useState("8-12");
   const [restDraft, setRestDraft] = useState("90");
   const [techDraft, setTechDraft] = useState<TrainingTechnique>("STRAIGHT_SETS");
   const [cadenceDraft, setCadenceDraft] = useState("");
+  const [notesDraft, setNotesDraft] = useState("");
+
+  const muscleFilterChips = useMemo(() => {
+    if (userSports.length === 0) {
+      return GRANULAR_MUSCLE_FILTERS;
+    }
+    const firstSportName =
+      SPORTS_BY_CODE[userSports[0].toUpperCase()]?.shortName ?? "Meu Esporte";
+    return [
+      GRANULAR_MUSCLE_FILTERS[0],
+      { key: "MY_SPORT" as GranularMuscleFilterKey, label: `★ ${firstSportName}` },
+      ...GRANULAR_MUSCLE_FILTERS.slice(1),
+    ];
+  }, [userSports]);
+
+  const roleBadgePalette = useCallback(
+    (tone: ExerciseRoleTone) => {
+      switch (tone) {
+        case "mobility":
+          return { bg: `${colors.success}1C`, border: `${colors.success}55`, fg: colors.success };
+        case "athlete":
+          return { bg: `${colors.warning}1E`, border: `${colors.warning}55`, fg: colors.warning };
+        case "stability":
+          return { bg: "#0EA5E91E", border: "#0EA5E955", fg: "#0EA5E9" };
+        case "strength":
+          return { bg: colors.accentSoft, border: `${colors.accent}55`, fg: colors.accent };
+        case "cardio":
+          return { bg: "#EC48991E", border: "#EC489955", fg: "#EC4899" };
+        default:
+          return { bg: colors.surfaceAlt, border: colors.border, fg: colors.inkSecondary };
+      }
+    },
+    [colors]
+  );
 
   const syncDraftForDay = useCallback(
     (detail: WorkoutSplitDetailView, dow: number) => {
@@ -192,19 +257,19 @@ export default function RoutineEditorScreen() {
     void loadSplit();
   }, [loadSplit]);
 
-  // Busca instantânea (~3ms) no catálogo local em SQLite (1.324 exercícios) com fallback para API
+  // Busca instantânea (~4ms) no catálogo local SQLite v4 com filtros musculares granulares
   useEffect(() => {
     if (mode !== "PICKER") return;
     let active = true;
     const timer = setTimeout(async () => {
-      const queryParams = {
+      const localPage = await searchLocalCatalog({
         name: exSearch.trim() || undefined,
-        bodyPart: exBodyPart || undefined,
+        granularGroup: exMuscleFilter || undefined,
+        userSports,
         equipment: exEquipment || undefined,
         size: 60,
         page: 0,
-      };
-      const localPage = await searchLocalCatalog(queryParams);
+      });
       if (localPage && active) {
         setExResults(localPage.content);
         setExPage(0);
@@ -217,7 +282,17 @@ export default function RoutineEditorScreen() {
       void syncLocalCatalogIfNeeded(false);
       if (active) setExSearching(true);
       try {
-        const page = await exercisesApi.search(queryParams);
+        const remoteTarget =
+          exMuscleFilter && exMuscleFilter !== "MY_SPORT"
+            ? exMuscleFilter
+            : undefined;
+        const page = await exercisesApi.search({
+          name: exSearch.trim() || undefined,
+          targetMuscle: remoteTarget,
+          equipment: exEquipment || undefined,
+          size: 60,
+          page: 0,
+        });
         if (active) {
           setExResults(page.content);
           setExPage(0);
@@ -238,23 +313,33 @@ export default function RoutineEditorScreen() {
       active = false;
       clearTimeout(timer);
     };
-  }, [mode, exSearch, exBodyPart, exEquipment]);
+  }, [mode, exSearch, exMuscleFilter, exEquipment, userSports]);
 
   const handleLoadMoreExercises = async () => {
     if (exLoadingMore || !exHasNext) return;
     const nextPage = exPage + 1;
     setExLoadingMore(true);
     try {
-      const queryParams = {
-        name: exSearch.trim() || undefined,
-        bodyPart: exBodyPart || undefined,
-        equipment: exEquipment || undefined,
-        size: 60,
-        page: nextPage,
-      };
+      const remoteTarget =
+        exMuscleFilter && exMuscleFilter !== "MY_SPORT"
+          ? exMuscleFilter
+          : undefined;
       const page =
-        (await searchLocalCatalog(queryParams)) ??
-        (await exercisesApi.search(queryParams));
+        (await searchLocalCatalog({
+          name: exSearch.trim() || undefined,
+          granularGroup: exMuscleFilter || undefined,
+          userSports,
+          equipment: exEquipment || undefined,
+          size: 60,
+          page: nextPage,
+        })) ??
+        (await exercisesApi.search({
+          name: exSearch.trim() || undefined,
+          targetMuscle: remoteTarget,
+          equipment: exEquipment || undefined,
+          size: 60,
+          page: nextPage,
+        }));
       setExResults((prev) => {
         const seen = new Set(prev.map((e) => e.id));
         return [...prev, ...page.content.filter((e) => !seen.has(e.id))];
@@ -279,16 +364,46 @@ export default function RoutineEditorScreen() {
       .sort((a, b) => a.orderIndex - b.orderIndex);
   }, [activeDay]);
 
+  const dayCoaching = useMemo(
+    () => analyzeManualDayCoaching(sortedActiveDayItems, userSports, user?.sportFocus),
+    [sortedActiveDayItems, userSports, user?.sportFocus]
+  );
+
   const openEditItem = useCallback((it: WorkoutItemView) => {
     setEditingItem(it);
     setSelectedExercise(null);
+    setItemRoleDraft(resolveItemRoleClient(it));
     setSetsDraft(String(it.setsCount));
     setRepsDraft(it.repsTarget);
     setRestDraft(String(it.restSeconds));
     setTechDraft(it.trainingTechnique);
     setCadenceDraft(it.cadence || "");
+    setNotesDraft(it.notes || "");
     setMode("ITEM_FORM");
   }, []);
+
+  const handleSelectRoleInForm = (nextRole: WorkoutItemRole) => {
+    if (hapticsEnabled) fitraaNative.vibrate("tick");
+    setItemRoleDraft(nextRole);
+    // Smart presets only when creating a new item (never overwrite existing customized sets unexpectedly)
+    if (!editingItem) {
+      if (nextRole === "MOBILITY") {
+        setSetsDraft("2");
+        setRepsDraft("30s");
+        setRestDraft("30");
+        setTechDraft("STRAIGHT_SETS");
+      } else if (nextRole === "WARMUP") {
+        setSetsDraft("2");
+        setRepsDraft("12-15");
+        setRestDraft("30");
+        setTechDraft("STRAIGHT_SETS");
+      } else {
+        setSetsDraft("3");
+        setRepsDraft("8-12");
+        setRestDraft("90");
+      }
+    }
+  };
 
   const selectDow = (dow: number) => {
     if (hapticsEnabled) fitraaNative.vibrate("tick");
@@ -305,6 +420,7 @@ export default function RoutineEditorScreen() {
       invalidateCachePrefix("calendar_"),
       invalidateCachePrefix("splits_"),
       invalidateCachePrefix("split_detail_"),
+      invalidateCachePrefix("athlete_intel"),
     ]);
     void syncFourMonthBundle(true);
   };
@@ -336,11 +452,10 @@ export default function RoutineEditorScreen() {
     }
   };
 
-  const handleOpenPicker = async () => {
+  const handleOpenPicker = async (initialFilter: GranularMuscleFilterKey = "") => {
     if (!split) return;
     setError(null);
     setNotice(null);
-    // Garante que o dia existe e não é descanso antes de escolher exercício
     if (!activeDay || activeDay.restDay) {
       setBusy(true);
       try {
@@ -363,7 +478,7 @@ export default function RoutineEditorScreen() {
       }
     }
     setExSearch("");
-    setExBodyPart("");
+    setExMuscleFilter(initialFilter);
     setExEquipment("");
     setMode("PICKER");
   };
@@ -379,10 +494,12 @@ export default function RoutineEditorScreen() {
         exerciseId,
         setMode: "STANDARD" as const,
         trainingTechnique: techDraft,
+        itemRole: itemRoleDraft,
         cadence: cadenceDraft.trim() || null,
         setsCount: Math.max(1, Math.min(20, parseInt(setsDraft, 10) || 3)),
         repsTarget: repsDraft.trim() || "8-12",
         restSeconds: Math.max(15, Math.min(600, parseInt(restDraft, 10) || 90)),
+        notes: notesDraft.trim() || null,
       };
       if (editingItem) {
         await splitsApi.updateItem(split.id, activeDay.id, editingItem.id, payload);
@@ -397,7 +514,15 @@ export default function RoutineEditorScreen() {
       await invalidateWorkoutCaches();
       await setCached(`split_detail_${split.id}`, updated);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
-      setNotice(editingItem ? "Exercício atualizado." : "Exercício adicionado ao dia.");
+      setNotice(
+        editingItem
+          ? "Exercício atualizado."
+          : itemRoleDraft === "MOBILITY"
+            ? "Mobilidade adicionada ao treino."
+            : itemRoleDraft === "WARMUP"
+              ? "Aquecimento adicionado ao treino."
+              : "Exercício adicionado ao dia."
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao salvar exercício.");
     } finally {
@@ -470,10 +595,19 @@ export default function RoutineEditorScreen() {
 
   const headerTitle =
     mode === "PICKER"
-      ? "Escolher exercício"
+      ? exMuscleFilter === "MOBILITY"
+        ? "Escolher mobilidade"
+        : exMuscleFilter === "WARMUP"
+          ? "Escolher aquecimento"
+          : "Escolher exercício"
       : mode === "ITEM_FORM"
         ? editingItem?.exercise?.namePt || selectedExercise?.namePt || "Configurar exercício"
         : split?.name || "Editar rotina";
+
+  const formExerciseSpec = useMemo(
+    () => classifyExerciseSpec(editingItem?.exercise ?? selectedExercise),
+    [editingItem?.exercise, selectedExercise]
+  );
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.canvas }]}>
@@ -498,7 +632,7 @@ export default function RoutineEditorScreen() {
           <ActivityIndicator size="large" color={colors.accent} />
         </View>
       ) : mode === "PICKER" ? (
-        /* Base de 1.324 Exercícios virtualizada em FlatList 60fps */
+        /* Base de 1.340+ exercícios com abas musculares específicas e tags visuais para leigos e atletas */
         <FlatList
           data={exResults}
           keyExtractor={(item) => item.id}
@@ -514,7 +648,7 @@ export default function RoutineEditorScreen() {
           }}
           onEndReachedThreshold={0.45}
           ListHeaderComponent={
-            <View style={{ gap: 10, marginBottom: 4 }}>
+            <View style={{ gap: 9, marginBottom: 4 }}>
               <View
                 style={[
                   styles.searchWrap,
@@ -525,9 +659,9 @@ export default function RoutineEditorScreen() {
                 <TextInput
                   value={exSearch}
                   onChangeText={setExSearch}
-                  placeholder="Buscar exercício (ex: supino, agachamento...)"
+                  placeholder="Buscar por nome popular (ex: triceps frances, serrote, mobilidade...)"
                   placeholderTextColor={colors.inkMuted}
-                  style={{ flex: 1, color: colors.ink, fontSize: 14 }}
+                  style={{ flex: 1, color: colors.ink, fontSize: 13.5 }}
                 />
                 {exSearch.length > 0 ? (
                   <Pressable onPress={() => setExSearch("")}>
@@ -536,30 +670,60 @@ export default function RoutineEditorScreen() {
                 ) : null}
               </View>
 
+              {/* Abas musculares específicas (Bíceps, Tríceps, Antebraço, Ombros, Quadríceps, Posterior, Mobilidade...) */}
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
               >
-                {BODY_PART_FILTERS.map((f) => {
-                  const active = exBodyPart === f.key;
+                {muscleFilterChips.map((f) => {
+                  const active = exMuscleFilter === f.key;
+                  const isMob = f.key === "MOBILITY";
+                  const isSport = f.key === "MY_SPORT";
                   return (
                     <Pressable
                       key={f.key || "all"}
-                      onPress={() => setExBodyPart(f.key)}
+                      onPress={() => {
+                        if (hapticsEnabled) fitraaNative.vibrate("tick");
+                        setExMuscleFilter(f.key);
+                      }}
                       style={[
                         styles.filterChip,
                         {
-                          backgroundColor: active ? colors.accent : colors.surface,
-                          borderColor: active ? colors.accent : colors.border,
+                          backgroundColor: active
+                            ? isMob
+                              ? colors.success
+                              : colors.accent
+                            : isMob
+                              ? `${colors.success}14`
+                              : isSport
+                                ? colors.accentSoft
+                                : colors.surface,
+                          borderColor: active
+                            ? isMob
+                              ? colors.success
+                              : colors.accent
+                            : isMob
+                              ? `${colors.success}55`
+                              : isSport
+                                ? `${colors.accent}55`
+                                : colors.border,
                         },
                       ]}
                     >
                       <Text
                         style={{
-                          color: active ? colors.onAccent : colors.inkSecondary,
+                          color: active
+                            ? isMob
+                              ? "#FFFFFF"
+                              : colors.onAccent
+                            : isMob
+                              ? colors.success
+                              : isSport
+                                ? colors.accent
+                                : colors.inkSecondary,
                           fontSize: 12,
-                          fontWeight: "700",
+                          fontWeight: "800",
                         }}
                       >
                         {f.label}
@@ -572,7 +736,7 @@ export default function RoutineEditorScreen() {
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+                contentContainerStyle={{ gap: 6, paddingVertical: 1 }}
               >
                 {EQUIPMENT_FILTERS.map((f) => {
                   const active = exEquipment === f.key;
@@ -650,41 +814,132 @@ export default function RoutineEditorScreen() {
               </Pressable>
             ) : null
           }
-          renderItem={({ item: ex }) => (
-            <Pressable
-              onPress={() => {
-                if (hapticsEnabled) fitraaNative.vibrate("tick");
-                setEditingItem(null);
-                setSelectedExercise(ex);
-                setSetsDraft("3");
-                setRepsDraft("8-12");
-                setRestDraft("90");
-                setTechDraft("STRAIGHT_SETS");
-                setCadenceDraft("");
-                setMode("ITEM_FORM");
-              }}
-              style={[
-                styles.exRow,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <ExerciseGif
-                externalId={ex.externalId}
-                mediaUrl={ex.mediaUrl}
-                size={50}
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.ink, fontSize: 13.5, fontWeight: "800" }}>
-                  {ex.namePt}
-                </Text>
-                <Text style={{ color: colors.inkMuted, fontSize: 11.5, marginTop: 2 }}>
-                  {formatBodyPart(ex.bodyPart)} · {formatTargetMuscle(ex.targetMuscle)} ·{" "}
-                  {formatEquipment(ex.equipment)}
-                </Text>
-              </View>
-              <Plus size={18} color={colors.accent} />
-            </Pressable>
-          )}
+          renderItem={({ item: ex }) => {
+            const spec = classifyExerciseSpec(ex);
+            const pal = roleBadgePalette(spec.roleTone);
+            const matchedUserSportCode = spec.sportCodes.find((c) =>
+              userSportsSet.has(c)
+            );
+            const matchedSportShort = matchedUserSportCode
+              ? SPORTS_BY_CODE[matchedUserSportCode]?.shortName
+              : null;
+
+            return (
+              <Pressable
+                onPress={() => {
+                  if (hapticsEnabled) fitraaNative.vibrate("tick");
+                  setEditingItem(null);
+                  setSelectedExercise(ex);
+                  const autoRole: WorkoutItemRole =
+                    exMuscleFilter === "MOBILITY" || spec.isRealMobility
+                      ? "MOBILITY"
+                      : exMuscleFilter === "WARMUP"
+                        ? "WARMUP"
+                        : "MAIN";
+                  setItemRoleDraft(autoRole);
+                  setSetsDraft(autoRole === "MAIN" ? "3" : "2");
+                  setRepsDraft(
+                    autoRole === "MOBILITY"
+                      ? "30s"
+                      : autoRole === "WARMUP"
+                        ? "12-15"
+                        : "8-12"
+                  );
+                  setRestDraft(autoRole === "MAIN" ? "90" : "30");
+                  setTechDraft("STRAIGHT_SETS");
+                  setCadenceDraft("");
+                  setNotesDraft("");
+                  setMode("ITEM_FORM");
+                }}
+                style={[
+                  styles.exRow,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: matchedSportShort
+                      ? `${colors.accent}55`
+                      : spec.isRealMobility
+                        ? `${colors.success}44`
+                        : colors.border,
+                  },
+                ]}
+              >
+                <ExerciseGif
+                  externalId={ex.externalId}
+                  mediaUrl={ex.mediaUrl}
+                  size={54}
+                />
+                <View style={{ flex: 1, gap: 4 }}>
+                  <Text
+                    style={{ color: colors.ink, fontSize: 13.5, fontWeight: "800" }}
+                    numberOfLines={2}
+                  >
+                    {ex.namePt}
+                  </Text>
+                  <Text style={{ color: colors.inkMuted, fontSize: 11.5 }} numberOfLines={1}>
+                    {spec.granularGroupLabel} · {formatEquipment(ex.equipment)}
+                  </Text>
+
+                  {/* Especificações visuais: tipo + para que é bom + esporte */}
+                  <View style={styles.specPillRow}>
+                    <View
+                      style={[
+                        styles.specPill,
+                        { backgroundColor: pal.bg, borderColor: pal.border },
+                      ]}
+                    >
+                      <Text style={{ color: pal.fg, fontSize: 10, fontWeight: "800" }}>
+                        {spec.roleBadgeLabel}
+                      </Text>
+                    </View>
+                    {matchedSportShort ? (
+                      <View
+                        style={[
+                          styles.specPill,
+                          {
+                            backgroundColor: colors.accentSoft,
+                            borderColor: `${colors.accent}55`,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: colors.accent,
+                            fontSize: 10,
+                            fontWeight: "800",
+                          }}
+                        >
+                          ★ {matchedSportShort}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {spec.benefitHints.slice(0, 2).map((hint, idx) => (
+                      <View
+                        key={idx}
+                        style={[
+                          styles.specPill,
+                          {
+                            backgroundColor: colors.canvas,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: colors.inkSecondary,
+                            fontSize: 10,
+                            fontWeight: "700",
+                          }}
+                        >
+                          {hint}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+                <Plus size={18} color={colors.accent} />
+              </Pressable>
+            );
+          }}
         />
       ) : (
         <ScrollView
@@ -832,22 +1087,126 @@ export default function RoutineEditorScreen() {
                 </View>
               </View>
 
-              {/* Exercícios do dia */}
+              {/* Exercícios do dia + Dicas vivas de montagem */}
               {!dayRestDraft ? (
                 <View style={{ gap: 10 }}>
-                  <Pressable
-                    onPress={handleOpenPicker}
-                    disabled={busy}
+                  {/* Ações rápidas: Exercício principal OU Mobilidade/Aquecimento */}
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <Pressable
+                      onPress={() => void handleOpenPicker("")}
+                      disabled={busy}
+                      style={[
+                        styles.primaryBtn,
+                        {
+                          flex: 1.25,
+                          backgroundColor: colors.accent,
+                          opacity: busy ? 0.65 : 1,
+                        },
+                      ]}
+                    >
+                      <Plus size={16} color={colors.onAccent} />
+                      <Text
+                        style={{
+                          color: colors.onAccent,
+                          fontWeight: "800",
+                          fontSize: 13.5,
+                        }}
+                      >
+                        Adicionar exercício
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => void handleOpenPicker("MOBILITY")}
+                      disabled={busy}
+                      style={[
+                        styles.primaryBtn,
+                        {
+                          flex: 1,
+                          backgroundColor: `${colors.success}18`,
+                          borderWidth: 1,
+                          borderColor: `${colors.success}66`,
+                          opacity: busy ? 0.65 : 1,
+                        },
+                      ]}
+                    >
+                      <Activity size={15} color={colors.success} />
+                      <Text
+                        style={{
+                          color: colors.success,
+                          fontWeight: "800",
+                          fontSize: 12.5,
+                        }}
+                      >
+                        Mobilidade
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {/* Dicas práticas e visuais de montagem do dia */}
+                  <View
                     style={[
-                      styles.primaryBtn,
-                      { backgroundColor: colors.accent, opacity: busy ? 0.65 : 1 },
+                      styles.coachingCard,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
                     ]}
                   >
-                    <Plus size={17} color={colors.onAccent} />
-                    <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 14 }}>
-                      Adicionar exercício da base
-                    </Text>
-                  </Pressable>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                      <Lightbulb size={15} color={colors.accent} />
+                      <Text
+                        style={{
+                          color: colors.ink,
+                          fontSize: 13,
+                          fontWeight: "800",
+                          flex: 1,
+                        }}
+                      >
+                        {dayCoaching.headline}
+                      </Text>
+                    </View>
+
+                    {dayCoaching.traits.length > 0 ? (
+                      <View style={styles.specPillRow}>
+                        {dayCoaching.traits.map((trait, idx) => (
+                          <View
+                            key={idx}
+                            style={[
+                              styles.specPill,
+                              {
+                                backgroundColor: colors.accentSoft,
+                                borderColor: `${colors.accent}44`,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={{
+                                color: colors.accent,
+                                fontSize: 10.5,
+                                fontWeight: "800",
+                              }}
+                            >
+                              {trait}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+
+                    {dayCoaching.tips.map((tip, idx) => (
+                      <Text
+                        key={idx}
+                        style={{
+                          color: colors.inkSecondary,
+                          fontSize: 12,
+                          lineHeight: 17.5,
+                        }}
+                      >
+                        • {tip}
+                      </Text>
+                    ))}
+                  </View>
 
                   <View
                     style={{
@@ -881,11 +1240,22 @@ export default function RoutineEditorScreen() {
                     <View
                       style={[
                         styles.card,
-                        { backgroundColor: colors.card, borderColor: colors.border, alignItems: "center" },
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                          alignItems: "center",
+                        },
                       ]}
                     >
-                      <Text style={{ color: colors.inkSecondary, fontSize: 13, textAlign: "center" }}>
-                        Nenhum exercício neste dia ainda. Toque em "Adicionar exercício da base" acima.
+                      <Text
+                        style={{
+                          color: colors.inkSecondary,
+                          fontSize: 13,
+                          textAlign: "center",
+                        }}
+                      >
+                        Nenhum exercício neste dia ainda. Use os botões acima para
+                        adicionar exercícios principais ou mobilidades reais.
                       </Text>
                     </View>
                   ) : (
@@ -900,74 +1270,254 @@ export default function RoutineEditorScreen() {
                         setInfoItem(it);
                       }}
                       onReorderCommit={(next) => void handleReorderDayItems(next)}
-                      renderRow={({ item: it, isDragging, cardGesture }) => (
-                        <View
-                          style={[
-                            styles.exRow,
-                            {
-                              backgroundColor: isDragging ? colors.surfaceAlt : colors.card,
-                              borderColor: isDragging ? colors.accent : colors.border,
-                              borderWidth: isDragging ? 1.8 : 1,
-                            },
-                          ]}
-                        >
-                          <DraggableCardSurface
-                            gesture={cardGesture}
-                            style={styles.exMainTap}
+                      renderRow={({ item: it, isDragging, cardGesture }) => {
+                        const role = resolveItemRoleClient(it);
+                        const spec = classifyExerciseSpec(it.exercise);
+                        return (
+                          <View
+                            style={[
+                              styles.exRow,
+                              {
+                                backgroundColor: isDragging
+                                  ? colors.surfaceAlt
+                                  : colors.card,
+                                borderColor: isDragging
+                                  ? colors.accent
+                                  : role === "MOBILITY"
+                                    ? `${colors.success}55`
+                                    : role === "WARMUP"
+                                      ? `${colors.warning}55`
+                                      : colors.border,
+                                borderWidth: isDragging ? 1.8 : 1,
+                              },
+                            ]}
                           >
-                            {sortedActiveDayItems.length > 1 ? (
-                              <GripVertical
-                                size={15}
-                                color={isDragging ? colors.accent : colors.inkMuted}
-                                style={{ opacity: isDragging ? 1 : 0.45 }}
+                            <DraggableCardSurface
+                              gesture={cardGesture}
+                              style={styles.exMainTap}
+                            >
+                              {sortedActiveDayItems.length > 1 ? (
+                                <GripVertical
+                                  size={15}
+                                  color={isDragging ? colors.accent : colors.inkMuted}
+                                  style={{ opacity: isDragging ? 1 : 0.45 }}
+                                />
+                              ) : null}
+                              <ExerciseGif
+                                externalId={it.exercise?.externalId}
+                                mediaUrl={it.exercise?.mediaUrl}
+                                size={52}
                               />
-                            ) : null}
-                            <ExerciseGif
-                              externalId={it.exercise?.externalId}
-                              mediaUrl={it.exercise?.mediaUrl}
-                              size={52}
-                            />
-                            <View style={{ flex: 1 }}>
-                              <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
-                                {it.exercise?.namePt || "Exercício"}
-                              </Text>
-                              <Text style={{ color: colors.inkMuted, fontSize: 11.5, marginTop: 2 }}>
-                                {it.setsCount} × {it.repsTarget} ·{" "}
-                                {formatTechniqueShort(it.trainingTechnique)} ·{" "}
-                                {formatSeconds(it.restSeconds)}
-                              </Text>
-                            </View>
-                          </DraggableCardSurface>
-                          <Pressable
-                            onPress={() => openEditItem(it)}
-                            hitSlop={10}
-                            style={[styles.miniIcon, { backgroundColor: colors.surfaceAlt }]}
-                          >
-                            <Edit3 size={15} color={colors.ink} />
-                          </Pressable>
-                          <Pressable
-                            onPress={() => void handleDeleteItem(it.id)}
-                            disabled={busy}
-                            hitSlop={10}
-                            style={[styles.miniIcon, { backgroundColor: `${colors.danger}18` }]}
-                          >
-                            <Trash2 size={15} color={colors.danger} />
-                          </Pressable>
-                        </View>
-                      )}
+                              <View style={{ flex: 1, gap: 2 }}>
+                                {role !== "MAIN" ? (
+                                  <View
+                                    style={[
+                                      styles.roleMicroBadge,
+                                      {
+                                        backgroundColor:
+                                          role === "MOBILITY"
+                                            ? `${colors.success}20`
+                                            : `${colors.warning}20`,
+                                      },
+                                    ]}
+                                  >
+                                    {role === "MOBILITY" ? (
+                                      <Activity size={10} color={colors.success} />
+                                    ) : (
+                                      <Flame size={10} color={colors.warning} />
+                                    )}
+                                    <Text
+                                      style={{
+                                        color:
+                                          role === "MOBILITY"
+                                            ? colors.success
+                                            : colors.warning,
+                                        fontSize: 9.5,
+                                        fontWeight: "900",
+                                      }}
+                                    >
+                                      {role === "MOBILITY" ? "MOBILIDADE" : "AQUECIMENTO"}
+                                    </Text>
+                                  </View>
+                                ) : null}
+
+                                <Text
+                                  style={{
+                                    color: colors.ink,
+                                    fontSize: 13.8,
+                                    fontWeight: "800",
+                                  }}
+                                  numberOfLines={2}
+                                >
+                                  {it.exercise?.namePt || "Exercício"}
+                                </Text>
+                                <Text
+                                  style={{
+                                    color: colors.inkMuted,
+                                    fontSize: 11.5,
+                                  }}
+                                >
+                                  {it.setsCount} × {it.repsTarget} ·{" "}
+                                  {formatTechniqueShort(it.trainingTechnique)} ·{" "}
+                                  {formatSeconds(it.restSeconds)}
+                                </Text>
+                                {spec.benefitHints[0] ? (
+                                  <Text
+                                    style={{
+                                      color:
+                                        role === "MOBILITY"
+                                          ? colors.success
+                                          : colors.accent,
+                                      fontSize: 10.5,
+                                      fontWeight: "700",
+                                    }}
+                                    numberOfLines={1}
+                                  >
+                                    {spec.benefitHints[0]}
+                                  </Text>
+                                ) : null}
+                              </View>
+                            </DraggableCardSurface>
+                            <Pressable
+                              onPress={() => openEditItem(it)}
+                              hitSlop={10}
+                              style={[
+                                styles.miniIcon,
+                                { backgroundColor: colors.surfaceAlt },
+                              ]}
+                            >
+                              <Edit3 size={15} color={colors.ink} />
+                            </Pressable>
+                            <Pressable
+                              onPress={() => void handleDeleteItem(it.id)}
+                              disabled={busy}
+                              hitSlop={10}
+                              style={[
+                                styles.miniIcon,
+                                { backgroundColor: `${colors.danger}18` },
+                              ]}
+                            >
+                              <Trash2 size={15} color={colors.danger} />
+                            </Pressable>
+                          </View>
+                        );
+                      }}
                     />
                   )}
                 </View>
               ) : null}
             </>
           ) : (
-            /* Formulário de séries/reps/descanso/técnica */
+            /* Formulário de classificação (Principal / Aquecimento / Mobilidade) + séries/reps/técnica */
             <View
               style={[
                 styles.card,
                 { backgroundColor: colors.card, borderColor: colors.border },
               ]}
             >
+              {/* Resumo visual das especificações do exercício selecionado */}
+              <View style={styles.specPillRow}>
+                <View
+                  style={[
+                    styles.specPill,
+                    {
+                      backgroundColor: roleBadgePalette(formExerciseSpec.roleTone).bg,
+                      borderColor: roleBadgePalette(formExerciseSpec.roleTone).border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: roleBadgePalette(formExerciseSpec.roleTone).fg,
+                      fontSize: 10.5,
+                      fontWeight: "800",
+                    }}
+                  >
+                    {formExerciseSpec.roleBadgeLabel} · {formExerciseSpec.granularGroupLabel}
+                  </Text>
+                </View>
+                {formExerciseSpec.benefitHints.map((h, i) => (
+                  <View
+                    key={i}
+                    style={[
+                      styles.specPill,
+                      { backgroundColor: colors.canvas, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: colors.inkSecondary,
+                        fontSize: 10.5,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {h}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+
+              {formExerciseSpec.sportCodes.length > 0 ? (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Trophy size={13} color={colors.accent} />
+                  <Text style={{ color: colors.inkMuted, fontSize: 11.5 }}>
+                    Transferência esportiva:{" "}
+                    <Text style={{ color: colors.ink, fontWeight: "700" }}>
+                      {formExerciseSpec.sportCodes
+                        .map((c) => SPORTS_BY_CODE[c]?.shortName)
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Text>
+                  </Text>
+                </View>
+              ) : null}
+
+              {/* Classificação manual no treino: Principal / Aquecimento / Mobilidade */}
+              <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
+                CLASSIFICAÇÃO NO TREINO
+              </Text>
+              <View style={{ flexDirection: "row", gap: 7 }}>
+                {ITEM_ROLE_OPTIONS.map((opt) => {
+                  const active = itemRoleDraft === opt.key;
+                  const accentCol =
+                    opt.key === "MOBILITY"
+                      ? colors.success
+                      : opt.key === "WARMUP"
+                        ? colors.warning
+                        : colors.accent;
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      onPress={() => handleSelectRoleInForm(opt.key)}
+                      style={[
+                        styles.roleOptionBtn,
+                        {
+                          backgroundColor: active ? `${accentCol}1E` : colors.canvas,
+                          borderColor: active ? accentCol : colors.border,
+                        },
+                      ]}
+                    >
+                      {opt.key === "MOBILITY" ? (
+                        <Activity size={14} color={active ? accentCol : colors.inkMuted} />
+                      ) : opt.key === "WARMUP" ? (
+                        <Flame size={14} color={active ? accentCol : colors.inkMuted} />
+                      ) : (
+                        <Dumbbell size={14} color={active ? accentCol : colors.inkMuted} />
+                      )}
+                      <Text
+                        style={{
+                          color: active ? accentCol : colors.ink,
+                          fontSize: 12,
+                          fontWeight: "800",
+                        }}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <View style={{ flex: 1, gap: 4 }}>
                   <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>SÉRIES</Text>
@@ -987,10 +1537,14 @@ export default function RoutineEditorScreen() {
                   />
                 </View>
                 <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>REPETIÇÕES</Text>
+                  <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
+                    {itemRoleDraft === "MOBILITY" ? "REPS OU TEMPO" : "REPETIÇÕES"}
+                  </Text>
                   <TextInput
                     value={repsDraft}
                     onChangeText={setRepsDraft}
+                    placeholder={itemRoleDraft === "MOBILITY" ? "30s ou 10-12" : "8-12"}
+                    placeholderTextColor={colors.inkMuted}
                     style={[
                       styles.input,
                       {
@@ -1036,36 +1590,60 @@ export default function RoutineEditorScreen() {
               />
 
               <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
-                TÉCNICA DE TREINO
+                ANOTAÇÃO OPCIONAL
               </Text>
-              <View style={styles.chipWrap}>
-                {COMMON_TECHNIQUES.map((tech) => {
-                  const active = techDraft === tech;
-                  return (
-                    <Pressable
-                      key={tech}
-                      onPress={() => setTechDraft(tech)}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: active ? colors.accentSoft : colors.canvas,
-                          borderColor: active ? colors.accent : colors.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: active ? colors.accent : colors.ink,
-                          fontSize: 12,
-                          fontWeight: "700",
-                        }}
-                      >
-                        {formatTechniqueShort(tech)}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <TextInput
+                value={notesDraft}
+                onChangeText={setNotesDraft}
+                placeholder={
+                  itemRoleDraft === "MOBILITY"
+                    ? "Ex: fazer bem lento antes de agachar ou jogar"
+                    : itemRoleDraft === "WARMUP"
+                      ? "Ex: carga leve só para ativar a articulação"
+                      : "Ex: foco em explosão na subida"
+                }
+                placeholderTextColor={colors.inkMuted}
+                style={[
+                  styles.input,
+                  { backgroundColor: colors.canvas, borderColor: colors.border, color: colors.ink },
+                ]}
+              />
+
+              {itemRoleDraft === "MAIN" ? (
+                <>
+                  <Text style={[styles.eyebrow, { color: colors.inkMuted }]}>
+                    TÉCNICA DE TREINO
+                  </Text>
+                  <View style={styles.chipWrap}>
+                    {COMMON_TECHNIQUES.map((tech) => {
+                      const active = techDraft === tech;
+                      return (
+                        <Pressable
+                          key={tech}
+                          onPress={() => setTechDraft(tech)}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: active ? colors.accentSoft : colors.canvas,
+                              borderColor: active ? colors.accent : colors.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              color: active ? colors.accent : colors.ink,
+                              fontSize: 12,
+                              fontWeight: "700",
+                            }}
+                          >
+                            {formatTechniqueShort(tech)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </>
+              ) : null}
 
               <Pressable
                 onPress={handleSaveItem}
@@ -1162,6 +1740,12 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 11,
   },
+  coachingCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 12,
+    gap: 7,
+  },
   eyebrow: {
     fontSize: 10,
     fontWeight: "800",
@@ -1194,8 +1778,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    paddingHorizontal: 16,
+    gap: 7,
+    paddingHorizontal: 14,
   },
   exRow: {
     flexDirection: "row",
@@ -1210,6 +1794,38 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 9,
+  },
+  specPillRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 5,
+    marginTop: 2,
+  },
+  specPill: {
+    borderRadius: 7,
+    borderWidth: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+  },
+  roleMicroBadge: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    marginBottom: 1,
+  },
+  roleOptionBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
   },
   miniIcon: {
     width: 34,

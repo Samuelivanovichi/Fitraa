@@ -2,6 +2,7 @@ package com.fitraa.infrastructure.persistence.entity;
 
 import com.fitraa.domain.model.SetMode;
 import com.fitraa.domain.model.TrainingTechnique;
+import com.fitraa.domain.model.WorkoutItemRole;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -42,6 +43,10 @@ public class WorkoutItemJpaEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "training_technique", nullable = false, length = 40)
     private TrainingTechnique trainingTechnique = TrainingTechnique.STRAIGHT_SETS;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "item_role", nullable = false, length = 24)
+    private WorkoutItemRole itemRole = WorkoutItemRole.MAIN;
 
     @Column(name = "cadence", length = 20)
     private String cadence;

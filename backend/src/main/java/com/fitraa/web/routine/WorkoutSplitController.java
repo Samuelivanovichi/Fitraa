@@ -232,6 +232,7 @@ public class WorkoutSplitController {
                 request.exerciseId(),
                 request.setMode(),
                 request.resolveTrainingTechnique(),
+                request.resolveItemRole(),
                 request.cadence(),
                 request.supersetGroup(),
                 request.setsCount(),

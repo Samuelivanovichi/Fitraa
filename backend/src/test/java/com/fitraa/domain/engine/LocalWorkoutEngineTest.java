@@ -799,8 +799,8 @@ class LocalWorkoutEngineTest {
         for (AppLanguage lang : AppLanguage.values()) {
             List<QuestionnaireQuestion> shortQs = WorkoutQuestionnaireCatalog.getQuestions(QuestionnaireMode.SHORT, lang);
             List<QuestionnaireQuestion> longQs = WorkoutQuestionnaireCatalog.getQuestions(QuestionnaireMode.LONG, lang);
-            assertThat(shortQs).hasSize(8);
-            assertThat(longQs).hasSize(18);
+            assertThat(shortQs).hasSize(9);
+            assertThat(longQs).hasSize(20);
 
             for (QuestionnaireQuestion q : longQs) {
                 assertThat(q.category()).doesNotContain("_");

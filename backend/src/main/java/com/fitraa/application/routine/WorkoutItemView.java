@@ -2,6 +2,7 @@ package com.fitraa.application.routine;
 
 import com.fitraa.domain.model.SetMode;
 import com.fitraa.domain.model.TrainingTechnique;
+import com.fitraa.domain.model.WorkoutItemRole;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
@@ -13,6 +14,7 @@ public record WorkoutItemView(
         int orderIndex,
         SetMode setMode,
         TrainingTechnique trainingTechnique,
+        WorkoutItemRole itemRole,
         String cadence,
         String supersetGroup,
         int setsCount,

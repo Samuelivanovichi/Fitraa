@@ -3,6 +3,7 @@ package com.fitraa.domain.engine;
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.BiomechanicsProfile;
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.MovementPattern;
 import com.fitraa.domain.engine.InjuryGuardrailEngine.InjuryArea;
+import com.fitraa.domain.engine.SportsPerformanceCatalog.SportProfile;
 import com.fitraa.domain.exception.BusinessRuleException;
 import com.fitraa.domain.model.AppLanguage;
 import com.fitraa.domain.model.EquipmentAccess;
@@ -314,7 +315,9 @@ public class LocalWorkoutEngine {
                         profile.questionnaireMode(),
                         profile.questionnaireAnswers(),
                         profile.missingGymEquipment(),
-                        profile.homeEquipment()
+                        profile.homeEquipment(),
+                        profile.practicedSports(),
+                        profile.sportFocus()
                 )
                 : profile;
 
@@ -680,6 +683,27 @@ public class LocalWorkoutEngine {
         boolean gluteMediusValgus = v6WeakLinkTokens.contains("GLUTE_MEDIUS_VALGUS");
         boolean scapularWeakLink = v6WeakLinkTokens.contains("SCAPULAR_STABILITY");
         boolean hamstringTight = v6MobilityTokens.contains("HAMSTRING_POSTERIOR");
+
+        // 12 Brazilian Sports Profile (Ficha Técnica + Questionnaire q_practiced_sports / q_sport_focus)
+        List<String> rawSportCodes = new ArrayList<>();
+        if (answers.containsKey("q_practiced_sports")) {
+            Set<String> qSports = parseCsvTokens(answers.get("q_practiced_sports"));
+            if (!qSports.contains("NONE")) {
+                rawSportCodes.addAll(qSports);
+            }
+        } else if (profile.practicedSports() != null) {
+            rawSportCodes.addAll(profile.practicedSports());
+        }
+        List<SportProfile> practicedSports = SportsPerformanceCatalog.parseSports(rawSportCodes);
+        String sportFocus = SportsPerformanceCatalog.normalizeSportFocus(
+                answers.containsKey("q_sport_focus") ? answers.get("q_sport_focus") : profile.sportFocus()
+        );
+        if (!practicedSports.isEmpty() && SportsPerformanceCatalog.FOCUS_NONE.equals(sportFocus)) {
+            sportFocus = (goal == TrainingGoal.ATHLETIC_PERFORMANCE)
+                    ? SportsPerformanceCatalog.FOCUS_PERFORMANCE_EXPLOSION
+                    : SportsPerformanceCatalog.FOCUS_COMPLEMENT_HYPERTROPHY;
+        }
+        boolean sportLowerConcurrentGuard = SportsPerformanceCatalog.requiresLowerConcurrentFatigueGuard(practicedSports, sportFocus);
 
         // Legacy V3 Biomechanical questionnaire signals (backward compatible)
         String leverArms = upper(answers.get("bio_lever_arms"));
@@ -1059,7 +1083,10 @@ public class LocalWorkoutEngine {
                 postInjuryRehab,
                 gluteMediusValgus,
                 scapularWeakLink,
-                progressionModel
+                progressionModel,
+                practicedSports,
+                sportFocus,
+                sportLowerConcurrentGuard
         );
     }
 
@@ -2283,6 +2310,9 @@ public class LocalWorkoutEngine {
             AppLanguage lang
     ) {
         int needed = ctx.warmupDrillCount();
+        if (needed <= 0 && !ctx.practicedSports().isEmpty() && !"NONE".equals(ctx.warmupPref())) {
+            needed = 1;
+        }
         if (needed <= 0) {
             return List.of();
         }
@@ -2463,6 +2493,14 @@ public class LocalWorkoutEngine {
             // Clinical physiotherapy warm-up match takes top priority whenever user has an active injury!
             int rehabWarmupScore = InjuryRehabCatalog.scoreRehabWarmupMatch(c.exercise(), ctx.injuryFlags(), isLowerDay, isUpperDay);
             score += rehabWarmupScore;
+
+            // Real curated mobility exercises & sport-specific prehab drills
+            if (c.exercise().getExternalId() != null && c.exercise().getExternalId().startsWith("mob-")) {
+                score += 24;
+            }
+            if (!ctx.practicedSports().isEmpty()) {
+                score += SportsPerformanceCatalog.scoreMobilityForSports(c.exercise(), ctx.practicedSports(), isLowerDay, isUpperDay);
+            }
 
             // Match user's reported stiff joints ONLY when relevant to today's regional focus
             if (ctx.mobilityAreas().contains(MobilityArea.SHOULDERS) && !lowerOnlyDay
@@ -3803,6 +3841,18 @@ public class LocalWorkoutEngine {
             score -= 20;
         }
 
+        // Sport-specific S&C exercise carryover for Brazil's top 12 sports
+        if (!ctx.practicedSports().isEmpty()) {
+            score += SportsPerformanceCatalog.scoreExerciseForSports(
+                    candidate.exercise(),
+                    ctx.practicedSports(),
+                    ctx.sportFocus()
+            );
+            if (ctx.sportLowerConcurrentGuard() && candidate.heavyAxialBarbell()) {
+                score -= 10;
+            }
+        }
+
         // --- V4 Staple Exercise Quality Tier Scoring (Tier 1 Gold Standards >> Tier 2 Proven >> Tier 3 Obscure) ---
         score += scoreExerciseQualityTier(nameEn, equipment, ctx);
 
@@ -4833,6 +4883,11 @@ public class LocalWorkoutEngine {
             );
             sb.append("Cuidados articulares ativos: ").append(rehabSummary).append(". ");
         }
+        if (!ctx.practicedSports().isEmpty()) {
+            sb.append("Preparação esportiva para ")
+                    .append(SportsPerformanceCatalog.joinSportNames(ctx.practicedSports(), AppLanguage.PT_BR))
+                    .append(": exercícios de transferência, mobilidade e proteção articular incluídos. ");
+        }
         if (ctx.hypertensionCaution()) {
             sb.append("Atenção à respiração: mantenha fluxo contínuo sem prender o ar nas repetições. ");
         }
@@ -5195,7 +5250,10 @@ public class LocalWorkoutEngine {
             boolean postInjuryRehab,
             boolean gluteMediusValgus,
             boolean scapularWeakLink,
-            String progressionModel
+            String progressionModel,
+            List<SportProfile> practicedSports,
+            String sportFocus,
+            boolean sportLowerConcurrentGuard
     ) {
     }
 

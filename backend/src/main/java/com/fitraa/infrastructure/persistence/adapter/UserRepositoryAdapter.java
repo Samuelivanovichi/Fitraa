@@ -90,6 +90,8 @@ public class UserRepositoryAdapter implements UserRepository {
         entity.setPriorityMuscleGroups(new ArrayList<>(user.getPriorityMuscleGroups()));
         entity.setMissingGymEquipment(new ArrayList<>(user.getMissingGymEquipment()));
         entity.setHomeEquipment(new ArrayList<>(user.getHomeEquipment()));
+        entity.setPracticedSports(new ArrayList<>(user.getPracticedSports()));
+        entity.setSportFocus(user.getSportFocus());
         entity.setPreferredSplitType(user.getPreferredSplitType());
         entity.setLgpdConsentAcceptedAt(user.getLgpdConsentAcceptedAt());
         entity.setLgpdConsentVersion(user.getLgpdConsentVersion());
@@ -166,6 +168,10 @@ public class UserRepositoryAdapter implements UserRepository {
         domain.restoreEquipmentConfiguration(
                 entity.getMissingGymEquipment() != null ? entity.getMissingGymEquipment() : List.of(),
                 entity.getHomeEquipment() != null ? entity.getHomeEquipment() : List.of()
+        );
+        domain.restoreSportsProfile(
+                entity.getPracticedSports() != null ? entity.getPracticedSports() : List.of(),
+                entity.getSportFocus()
         );
         return domain;
     }

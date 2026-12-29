@@ -120,7 +120,9 @@ public class MeController {
                         request.priorityMuscleGroups(),
                         request.preferredSplitType(),
                         request.missingGymEquipment(),
-                        request.homeEquipment()
+                        request.homeEquipment(),
+                        request.practicedSports(),
+                        request.sportFocus()
                 );
 
         UserProfileResult updated = updateUserProfileUseCase.execute(currentUser.userId(), command);

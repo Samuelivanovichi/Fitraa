@@ -1,6 +1,8 @@
 package com.fitraa.infrastructure.persistence.adapter;
 
 import com.fitraa.domain.exercise.ExerciseSearchAliasEngine;
+import com.fitraa.domain.exercise.ExerciseSpecificationEngine;
+import com.fitraa.domain.exercise.ExerciseSpecificationEngine.ExerciseSpec;
 import com.fitraa.domain.model.Exercise;
 import com.fitraa.domain.model.PageResult;
 import com.fitraa.domain.repository.ExerciseRepository;
@@ -121,10 +123,10 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
             List<ScoredMatch> matched = new ArrayList<>();
             for (IndexedExercise idx : indexedSnapshot) {
                 Exercise ex = idx.exercise();
-                if (bpFilter != null && (ex.getBodyPart() == null || !ex.getBodyPart().equalsIgnoreCase(bpFilter))) {
+                if (bpFilter != null && !matchesBodyPartOrGranularGroup(ex, bpFilter)) {
                     continue;
                 }
-                if (tmFilter != null && (ex.getTargetMuscle() == null || !ex.getTargetMuscle().equalsIgnoreCase(tmFilter))) {
+                if (tmFilter != null && !matchesTargetOrGranularGroup(ex, tmFilter)) {
                     continue;
                 }
                 if (eqFilter != null && (ex.getEquipment() == null || !ex.getEquipment().equalsIgnoreCase(eqFilter))) {
@@ -244,6 +246,34 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
         );
         this.cachedFilters = loaded;
         return loaded;
+    }
+
+    private static boolean matchesBodyPartOrGranularGroup(Exercise ex, String filterLower) {
+        if (ex.getBodyPart() != null && ex.getBodyPart().equalsIgnoreCase(filterLower)) {
+            return true;
+        }
+        return matchesGranularGroup(ex, filterLower);
+    }
+
+    private static boolean matchesTargetOrGranularGroup(Exercise ex, String filterLower) {
+        if (ex.getTargetMuscle() != null && ex.getTargetMuscle().equalsIgnoreCase(filterLower)) {
+            return true;
+        }
+        return matchesGranularGroup(ex, filterLower);
+    }
+
+    private static boolean matchesGranularGroup(Exercise ex, String filterLower) {
+        String key = filterLower.toUpperCase(Locale.ROOT);
+        ExerciseSpec spec = ExerciseSpecificationEngine.classify(ex);
+        return switch (key) {
+            case "MOBILITY" -> spec.realMobility();
+            case "WARMUP" -> spec.warmupFriendly();
+            case "ATHLETE" -> spec.athleteSpecific();
+            case "CHEST", "BACK", "TRAPS", "SHOULDERS", "BICEPS", "TRICEPS", "FOREARMS",
+                 "QUADS", "HAMSTRINGS", "GLUTES", "ADDUCTORS_ABDUCTORS", "CALVES", "ABS_CORE", "CARDIO" ->
+                    key.equals(spec.granularGroupKey());
+            default -> false;
+        };
     }
 
     private Specification<ExerciseJpaEntity> buildSpecification(SearchCriteria criteria) {

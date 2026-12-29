@@ -1,6 +1,7 @@
 package com.fitraa.domain.engine;
 
 import com.fitraa.domain.engine.InjuryGuardrailEngine.InjuryArea;
+import com.fitraa.domain.engine.SportsPerformanceCatalog.SportProfile;
 import com.fitraa.domain.model.AppLanguage;
 import com.fitraa.domain.model.FitnessLevel;
 import com.fitraa.domain.model.RecoveryCapacity;
@@ -90,6 +91,18 @@ public final class SupplementAdvisorEngine {
         Set<InjuryArea> injuries = InjuryGuardrailEngine.parseFlags(
                 user != null ? user.getInjuriesLimitations() : List.of()
         );
+        List<SportProfile> practicedSports = SportsPerformanceCatalog.parseSports(
+                user != null ? user.getPracticedSports() : List.of()
+        );
+        boolean highSweatSport = practicedSports.stream().anyMatch(sp ->
+                "CORRIDA".equals(sp.code()) || "FUTEBOL".equals(sp.code()) || "FUTSAL".equals(sp.code())
+                        || "CICLISMO".equals(sp.code()) || "FUTEVOLEI_AREIA".equals(sp.code())
+                        || "TENIS_BEACH_TENNIS".equals(sp.code()) || "VOLEI".equals(sp.code())
+                        || "BASQUETE".equals(sp.code()) || "HANDEBOL".equals(sp.code()));
+        boolean combatOrExplosiveSport = practicedSports.stream().anyMatch(sp ->
+                "LUTAS_JIU_JITSU".equals(sp.code()) || "VOLEI".equals(sp.code())
+                        || "BASQUETE".equals(sp.code()) || "HANDEBOL".equals(sp.code())
+                        || "FUTEBOL".equals(sp.code()) || "FUTSAL".equals(sp.code()));
 
         // Derived metabolic & performance classifications
         boolean hardgainerWeightGain = (bmi != null && bmi < 20.2)
@@ -132,8 +145,8 @@ public final class SupplementAdvisorEngine {
         proteinPerKg = Math.max(1.5, Math.min(2.3, proteinPerKg));
         int dailyProteinGrams = (int) Math.round((weightKg * proteinPerKg) / 5.0) * 5;
 
-        // 2. Daily Hydration Target (35-45 ml/kg based on training load & real session duration)
-        double mlPerKg = (daysPerWeek >= 5 || longSessions || goal == TrainingGoal.ENDURANCE) ? 42.0 : 37.0;
+        // 2. Daily Hydration Target (35-45 ml/kg based on training load, sports, & real session duration)
+        double mlPerKg = (daysPerWeek >= 5 || longSessions || goal == TrainingGoal.ENDURANCE || highSweatSport) ? 43.0 : 37.0;
         double dailyWaterLiters = BigDecimal.valueOf((weightKg * mlPerKg) / 1000.0)
                 .setScale(1, RoundingMode.HALF_UP)
                 .doubleValue();
@@ -148,6 +161,15 @@ public final class SupplementAdvisorEngine {
         if (sex != null) detectedSignals.add("sex:" + sex.name().toLowerCase());
         if (bmi != null) detectedSignals.add("bmi:" + bmi);
         detectedSignals.add("freq:" + daysPerWeek + "d_wk");
+        for (SportProfile sp : practicedSports) {
+            detectedSignals.add("sport:" + sp.code().toLowerCase());
+        }
+        if (combatOrExplosiveSport) {
+            detectedSignals.add("demand:explosive_sport_power");
+        }
+        if (highSweatSport) {
+            detectedSignals.add("demand:high_sweat_electrolytes");
+        }
         detectedSignals.add("duration:" + effectiveSessionMin + "min");
         if (sleepHours < 6.5) detectedSignals.add("sleep:short");
         if (stress == StressLevel.HIGH) detectedSignals.add("stress:high");

@@ -32,6 +32,7 @@ import com.fitraa.domain.model.TrainingSessionMode;
 import com.fitraa.domain.model.TrainingTechnique;
 import com.fitraa.domain.model.User;
 import com.fitraa.domain.model.WorkoutItem;
+import com.fitraa.domain.model.WorkoutItemRole;
 import com.fitraa.domain.model.WorkoutSetLog;
 import com.fitraa.domain.model.WorkoutSplit;
 import com.fitraa.domain.repository.ExerciseRepository;
@@ -714,6 +715,7 @@ public class MobileSyncService {
                             spec.orderIndex(),
                             spec.setMode() != null ? spec.setMode() : SetMode.STANDARD,
                             spec.trainingTechnique() != null ? spec.trainingTechnique() : TrainingTechnique.STRAIGHT_SETS,
+                            WorkoutItemRole.resolve(null, spec.notes()),
                             spec.cadence(),
                             spec.supersetGroup(),
                             spec.setsCount(),

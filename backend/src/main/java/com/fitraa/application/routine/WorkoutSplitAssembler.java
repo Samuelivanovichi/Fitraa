@@ -108,6 +108,7 @@ public class WorkoutSplitAssembler {
                 item.getOrderIndex(),
                 item.getSetMode(),
                 item.getTrainingTechnique(),
+                item.getItemRole(),
                 item.getCadence(),
                 item.getSupersetGroup(),
                 item.getSetsCount(),

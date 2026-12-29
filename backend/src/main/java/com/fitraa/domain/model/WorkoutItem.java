@@ -14,6 +14,7 @@ public class WorkoutItem {
     private int orderIndex;
     private SetMode setMode;
     private TrainingTechnique trainingTechnique;
+    private WorkoutItemRole itemRole;
     private String cadence;
     private String supersetGroup;
     private int setsCount;
@@ -92,6 +93,7 @@ public class WorkoutItem {
         this.orderIndex = requireNonNegative(orderIndex, "orderIndex");
         this.setMode = Objects.requireNonNull(setMode, "setMode must not be null");
         this.trainingTechnique = trainingTechnique != null ? trainingTechnique : TrainingTechnique.STRAIGHT_SETS;
+        this.itemRole = WorkoutItemRole.resolve(null, notes);
         this.cadence = validateOptionalLength(cadence, 20, "cadence");
         this.supersetGroup = validateOptionalLength(supersetGroup, 20, "supersetGroup");
         this.setsCount = requireRange(setsCount, 1, 30, "setsCount");
@@ -252,7 +254,17 @@ public class WorkoutItem {
         this.clustersPerSet = validatedClusters;
         this.targetWeight = validateOptionalWeight(targetWeight);
         this.notes = normalizeOptional(notes);
+        this.itemRole = WorkoutItemRole.resolve(this.itemRole, this.notes);
         this.updatedAt = Objects.requireNonNull(now, "now must not be null");
+    }
+
+    public void updateItemRole(WorkoutItemRole role, Instant now) {
+        this.itemRole = WorkoutItemRole.resolve(role, this.notes);
+        this.updatedAt = Objects.requireNonNull(now, "now must not be null");
+    }
+
+    public void restoreItemRole(WorkoutItemRole role) {
+        this.itemRole = WorkoutItemRole.resolve(role, this.notes);
     }
 
     public void updateOrderIndex(int newOrderIndex, Instant now) {
@@ -382,6 +394,10 @@ public class WorkoutItem {
 
     public TrainingTechnique getTrainingTechnique() {
         return trainingTechnique;
+    }
+
+    public WorkoutItemRole getItemRole() {
+        return itemRole != null ? itemRole : WorkoutItemRole.MAIN;
     }
 
     public String getCadence() {

@@ -227,6 +227,7 @@ export const exercisesApi = {
   catalogCompact(): Promise<
     {
       id: string;
+      externalId?: string | null;
       namePt: string;
       nameEn: string;
       bodyPart: string;

@@ -7,6 +7,8 @@ import com.fitraa.domain.engine.InjuryRehabCatalog.InjuryProtocolView;
 import com.fitraa.domain.engine.SetTechniqueProfile;
 import com.fitraa.domain.engine.SplitCatalog;
 import com.fitraa.domain.engine.SplitProfile;
+import com.fitraa.domain.engine.SportsPerformanceCatalog;
+import com.fitraa.domain.engine.SportsPerformanceCatalog.SportProfileView;
 import com.fitraa.domain.engine.TechniqueCatalog;
 import com.fitraa.domain.model.AppLanguage;
 import com.fitraa.infrastructure.config.OpenApiConfig;
@@ -66,6 +68,16 @@ public class CatalogController {
     ) {
         AppLanguage resolved = resolveLanguage(lang, acceptLanguage);
         return ResponseEntity.ok(InjuryRehabCatalog.getAll(resolved));
+    }
+
+    @GetMapping("/sports")
+    @Operation(summary = "Lista os 12 principais esportes do Brasil com demandas físicas, músculos protetores e recomendações de treino")
+    public ResponseEntity<List<SportProfileView>> listSports(
+            @RequestParam(required = false) String lang,
+            @RequestHeader(value = HttpHeaders.ACCEPT_LANGUAGE, required = false) String acceptLanguage
+    ) {
+        AppLanguage resolved = resolveLanguage(lang, acceptLanguage);
+        return ResponseEntity.ok(SportsPerformanceCatalog.getAllViews(resolved));
     }
 
     private static AppLanguage resolveLanguage(String langParam, String acceptLanguage) {

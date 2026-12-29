@@ -151,6 +151,15 @@ export type QuestionnaireMode = "SHORT" | "LONG";
 
 export type TrainingLogStatus = "PLANNED" | "COMPLETED" | "SKIPPED" | "REST";
 
+export type WorkoutItemRole = "MAIN" | "WARMUP" | "MOBILITY";
+
+export type SportFocusMode =
+  | "NONE"
+  | "COMPLEMENT_HYPERTROPHY"
+  | "PERFORMANCE_EXPLOSION"
+  | "INJURY_PREVENTION"
+  | "IN_SEASON_MAINTENANCE";
+
 export type TrainingSessionMode =
   | "STANDARD"
   | "HOME_CALISTHENICS"
@@ -203,6 +212,8 @@ export interface UserProfile {
   priorityMuscleGroups: string[];
   missingGymEquipment?: string[];
   homeEquipment?: string[];
+  practicedSports?: string[];
+  sportFocus?: SportFocusMode | string | null;
   preferredSplitType: SplitType | null;
   lgpdConsentAcceptedAt?: string | null;
   lgpdConsentVersion?: string | null;
@@ -297,6 +308,8 @@ export interface UpdateProfileRequest {
   priorityMuscleGroups?: string[] | null;
   missingGymEquipment?: string[] | null;
   homeEquipment?: string[] | null;
+  practicedSports?: string[] | null;
+  sportFocus?: SportFocusMode | string | null;
   preferredSplitType?: SplitType | null;
 }
 
@@ -486,6 +499,7 @@ export interface WorkoutItemView {
   orderIndex: number;
   setMode: SetMode;
   trainingTechnique: TrainingTechnique;
+  itemRole?: WorkoutItemRole;
   cadence: string | null;
   supersetGroup: string | null;
   setsCount: number;
@@ -540,6 +554,7 @@ export interface WorkoutItemRequest {
   exerciseId: string;
   setMode: SetMode;
   trainingTechnique?: TrainingTechnique | null;
+  itemRole?: WorkoutItemRole | null;
   cadence?: string | null;
   supersetGroup?: string | null;
   setsCount: number;
@@ -841,6 +856,8 @@ export interface LocalAiPreviewRequest {
   priorityMuscleGroups?: string[] | null;
   missingGymEquipment?: string[] | null;
   homeEquipment?: string[] | null;
+  practicedSports?: string[] | null;
+  sportFocus?: SportFocusMode | string | null;
   preferredSplitType?: SplitType | null;
   questionnaireMode?: QuestionnaireMode | null;
   questionnaireAnswers?: Record<string, string> | null;
@@ -852,6 +869,7 @@ export interface LocalAiPreviewItemView {
   orderIndex: number;
   setMode: SetMode;
   trainingTechnique: TrainingTechnique;
+  itemRole?: WorkoutItemRole;
   cadence: string | null;
   supersetGroup: string | null;
   setsCount: number;
@@ -905,6 +923,8 @@ export interface LocalAiApplyRequest {
   priorityMuscleGroups?: string[] | null;
   missingGymEquipment?: string[] | null;
   homeEquipment?: string[] | null;
+  practicedSports?: string[] | null;
+  sportFocus?: SportFocusMode | string | null;
   preferredSplitType?: SplitType | null;
   questionnaireMode?: QuestionnaireMode | null;
   questionnaireAnswers?: Record<string, string> | null;
@@ -1230,10 +1250,12 @@ export type WorkoutPostType = "STORY" | "FEED";
 export type ReactionEmoji =
   | "FIRE"
   | "MUSCLE"
-  | "CLAP"
-  | "HEART"
+  | "ROCKET"
   | "TROPHY"
-  | "SHOCK";
+  | "SHOCK"
+  | "CROWN"
+  | "CLAP"
+  | "HEART";
 export type ReportReasonCategory =
   | "SEXUAL_CONTENT"
   | "VIOLENCE_AGGRESSION"

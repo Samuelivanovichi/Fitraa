@@ -53,6 +53,10 @@ import { TrainingToolsModal } from "../../src/components/TrainingToolsModal";
 import { splitsApi, workoutsApi } from "../../src/lib/endpoints";
 import { summarizeHomeGearShort } from "../../src/lib/clinicalCatalogs";
 import {
+  classifyExerciseSpec,
+  resolveItemRoleClient,
+} from "../../src/lib/exerciseIntelligence";
+import {
   decodeCadence,
   formatBodyPart,
   formatDateHeader,
@@ -96,8 +100,8 @@ import type {
 const SPLITS_DETAILS_CACHE_KEY = "splits_details_all";
 
 function isNonLoadedExercise(item: WorkoutItemView): boolean {
-  const notesLow = (item.notes || "").toLowerCase();
-  if (notesLow.startsWith("aquecimento")) return true;
+  const role = resolveItemRoleClient(item);
+  if (role === "WARMUP" || role === "MOBILITY") return true;
   if (/\d+\s*s$/i.test((item.repsTarget || "").trim())) return true;
   const eq = (item.exercise?.equipment || "").toLowerCase();
   const name = (item.exercise?.nameEn || "").toLowerCase();
@@ -142,12 +146,10 @@ const WorkoutExerciseCard = React.memo(function WorkoutExerciseCard({
 }: WorkoutExerciseCardProps) {
   const done = loggedCount >= item.setsCount;
   const ex = item.exercise;
-  const notesLow = (item.notes || "").toLowerCase();
-  const isJointCareWarmup =
-    notesLow.startsWith("aquecimento fisioterap") ||
-    notesLow.includes("proteger a articulação") ||
-    notesLow.includes("perfil articular");
-  const isWarmup = !isJointCareWarmup && notesLow.startsWith("aquecimento");
+  const itemRole = resolveItemRoleClient(item);
+  const spec = useMemo(() => classifyExerciseSpec(ex), [ex]);
+  const isJointCareWarmup = itemRole === "MOBILITY";
+  const isWarmup = itemRole === "WARMUP";
   const shownWeight = isNonLoadedExercise(item) ? null : displayWeight;
 
   return (
@@ -203,7 +205,7 @@ const WorkoutExerciseCard = React.memo(function WorkoutExerciseCard({
                   fontWeight: "900",
                 }}
               >
-                MOBILIDADE · CUIDADO ARTICULAR
+                MOBILIDADE
               </Text>
             </View>
           ) : isWarmup ? (
@@ -300,6 +302,31 @@ const WorkoutExerciseCard = React.memo(function WorkoutExerciseCard({
                   }}
                 >
                   {item.cadence}
+                </Text>
+              </View>
+            ) : null}
+            {spec.benefitHints[0] && !isJointCareWarmup && !isWarmup ? (
+              <View
+                style={[
+                  styles.techPill,
+                  {
+                    backgroundColor: spec.athleteSpecific
+                      ? `${colors.warning}1A`
+                      : colors.surfaceAlt,
+                    borderColor: spec.athleteSpecific
+                      ? `${colors.warning}55`
+                      : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: spec.athleteSpecific ? colors.warning : colors.inkSecondary,
+                    fontSize: 9.5,
+                    fontWeight: "700",
+                  }}
+                >
+                  {spec.benefitHints[0]}
                 </Text>
               </View>
             ) : null}

@@ -9,6 +9,7 @@ import com.fitraa.domain.model.SplitDay;
 import com.fitraa.domain.model.SplitType;
 import com.fitraa.domain.model.TrainingTechnique;
 import com.fitraa.domain.model.WorkoutItem;
+import com.fitraa.domain.model.WorkoutItemRole;
 import com.fitraa.domain.model.WorkoutSplit;
 import com.fitraa.domain.repository.ExerciseRepository;
 import com.fitraa.domain.repository.SharedWorkoutRepository;
@@ -277,7 +278,7 @@ public class WorkoutSplitService {
             copiedDays.add(copyDay);
 
             for (WorkoutItem srcItem : itemsByDayId.getOrDefault(srcDay.getId(), List.of())) {
-                copiedItems.add(WorkoutItem.createNew(
+                WorkoutItem copyItem = WorkoutItem.createNew(
                         copyDay.getId(),
                         srcItem.getExerciseId(),
                         srcItem.getOrderIndex(),
@@ -294,7 +295,9 @@ public class WorkoutSplitService {
                         srcItem.getTargetWeight(),
                         srcItem.getNotes(),
                         now
-                ));
+                );
+                copyItem.restoreItemRole(srcItem.getItemRole());
+                copiedItems.add(copyItem);
             }
         }
 
@@ -460,6 +463,7 @@ public class WorkoutSplitService {
                 input.notes(),
                 now
         );
+        item.updateItemRole(input.itemRole(), now);
 
         WorkoutItem saved = workoutItemRepository.save(item);
         return assembler.toItemView(saved, exercise);
@@ -497,6 +501,7 @@ public class WorkoutSplitService {
                 input.notes(),
                 now
         );
+        item.updateItemRole(input.itemRole(), now);
 
         WorkoutItem saved = workoutItemRepository.save(item);
         return assembler.toItemView(saved, exercise);
@@ -628,7 +633,7 @@ public class WorkoutSplitService {
         List<WorkoutItem> items = new ArrayList<>(inputs.size());
         for (int idx = 0; idx < inputs.size(); idx++) {
             WorkoutItemInput in = inputs.get(idx);
-            items.add(WorkoutItem.createNew(
+            WorkoutItem built = WorkoutItem.createNew(
                     splitDayId,
                     in.exerciseId(),
                     idx,
@@ -645,7 +650,9 @@ public class WorkoutSplitService {
                     in.targetWeight(),
                     in.notes(),
                     now
-            ));
+            );
+            built.updateItemRole(in.itemRole(), now);
+            items.add(built);
         }
         return items;
     }
@@ -918,6 +925,7 @@ public class WorkoutSplitService {
             UUID exerciseId,
             SetMode setMode,
             TrainingTechnique trainingTechnique,
+            WorkoutItemRole itemRole,
             String cadence,
             String supersetGroup,
             int setsCount,
@@ -929,6 +937,39 @@ public class WorkoutSplitService {
             BigDecimal targetWeight,
             String notes
     ) {
+        public WorkoutItemInput(
+                UUID exerciseId,
+                SetMode setMode,
+                TrainingTechnique trainingTechnique,
+                String cadence,
+                String supersetGroup,
+                int setsCount,
+                String repsTarget,
+                Integer workSeconds,
+                int restSeconds,
+                Integer intraRestSeconds,
+                Integer clustersPerSet,
+                BigDecimal targetWeight,
+                String notes
+        ) {
+            this(
+                    exerciseId,
+                    setMode,
+                    trainingTechnique,
+                    WorkoutItemRole.resolve(null, notes),
+                    cadence,
+                    supersetGroup,
+                    setsCount,
+                    repsTarget,
+                    workSeconds,
+                    restSeconds,
+                    intraRestSeconds,
+                    clustersPerSet,
+                    targetWeight,
+                    notes
+            );
+        }
+
         public WorkoutItemInput(
                 UUID exerciseId,
                 SetMode setMode,
@@ -945,6 +986,7 @@ public class WorkoutSplitService {
                     exerciseId,
                     setMode,
                     TrainingTechnique.STRAIGHT_SETS,
+                    WorkoutItemRole.resolve(null, notes),
                     null,
                     null,
                     setsCount,

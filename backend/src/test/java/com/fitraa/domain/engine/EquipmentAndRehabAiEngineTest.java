@@ -96,15 +96,15 @@ class EquipmentAndRehabAiEngineTest {
         List<QuestionnaireQuestion> shortForm = WorkoutQuestionnaireCatalog.getQuestions(QuestionnaireMode.SHORT, AppLanguage.PT_BR);
         List<QuestionnaireQuestion> longForm = WorkoutQuestionnaireCatalog.getQuestions(QuestionnaireMode.LONG, AppLanguage.PT_BR);
 
-        assertThat(shortForm).hasSize(8);
-        assertThat(longForm).hasSize(18);
-        assertThat(longForm.stream().map(QuestionnaireQuestion::id).distinct().count()).isEqualTo(18);
+        assertThat(shortForm).hasSize(9);
+        assertThat(longForm).hasSize(20);
+        assertThat(longForm.stream().map(QuestionnaireQuestion::id).distinct().count()).isEqualTo(20);
         assertThat(shortForm).allSatisfy(q -> {
             assertThat(q.scientificBasis()).isNotBlank();
             assertThat(q.options()).isNotEmpty();
         });
         assertThat(longForm.stream().filter(QuestionnaireQuestion::multiSelect).map(QuestionnaireQuestion::id))
-                .containsExactlyInAnyOrder("q_focus_areas", "q_parq_health", "q_mobility_restrictions", "q_weak_links");
+                .containsExactlyInAnyOrder("q_focus_areas", "q_practiced_sports", "q_parq_health", "q_mobility_restrictions", "q_weak_links");
     }
 
     @Test

@@ -28,6 +28,7 @@ import {
   Shield,
   Sun,
   Trash2,
+  Trophy,
   Volume2,
 } from "lucide-react-native";
 import { useAuth } from "../src/contexts/AuthContext";
@@ -41,6 +42,7 @@ import {
   summarizeGymMissingShort,
   summarizeHomeGearShort,
 } from "../src/lib/clinicalCatalogs";
+import { summarizeSportsShort } from "../src/lib/exerciseIntelligence";
 import {
   ACCENT_HEX,
   ACCENT_LIST,
@@ -119,6 +121,7 @@ export default function SettingsScreen() {
   const missingGymCount = user?.missingGymEquipment?.length ?? 0;
   const homeGearCount = user?.homeEquipment?.length ?? 0;
   const activeInjuriesCount = normalizeInjuryCodes(user?.injuriesLimitations).length;
+  const practicedSportsCount = user?.practicedSports?.length ?? 0;
 
   const handleExportLgpdData = async () => {
     setExportingData(true);
@@ -352,6 +355,26 @@ export default function SettingsScreen() {
             }
             badgeColor={activeInjuriesCount === 0 ? colors.success : colors.warning}
             onPress={() => router.push("/injuries")}
+            showDivider
+          />
+          <SettingsRow
+            icon={<Trophy size={19} color={colors.accent} />}
+            iconBg={colors.accentSoft}
+            title="Esportes e foco esportivo"
+            subtitle={
+              practicedSportsCount === 0
+                ? "Selecione esportes que pratica para adaptar seus treinos"
+                : summarizeSportsShort(user?.practicedSports)
+            }
+            badgeText={
+              practicedSportsCount === 0
+                ? "Opcional"
+                : `${practicedSportsCount} ativo(s)`
+            }
+            badgeColor={
+              practicedSportsCount === 0 ? colors.inkMuted : colors.accent
+            }
+            onPress={() => router.push("/sports-profile")}
           />
         </View>
 

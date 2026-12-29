@@ -2,6 +2,8 @@ package com.fitraa.domain.engine;
 
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.BiomechanicsProfile;
 import com.fitraa.domain.engine.InjuryGuardrailEngine.InjuryArea;
+import com.fitraa.domain.engine.SportsPerformanceCatalog.SportProfile;
+import com.fitraa.domain.model.WorkoutItemRole;
 import com.fitraa.domain.engine.ProgressionCoachEngine.CoachAction;
 import com.fitraa.domain.engine.ProgressionCoachEngine.ExerciseCoachRecommendation;
 import com.fitraa.domain.engine.ProgressionCoachEngine.SystemicCoachOverview;
@@ -501,6 +503,69 @@ public final class AdaptiveRoutineIntelligenceEngine {
                             "Add 2–3 weekly sets of rows or face pulls to keep shoulders balanced.",
                             "Añade 2–3 series semanales de remo o face pull para cuidar tus hombros.")
             ));
+        }
+
+        // Sport-specific routine coverage & mobility audit for Brazil's 12 sports
+        List<SportProfile> userSports = SportsPerformanceCatalog.parseSports(
+                user != null ? user.getPracticedSports() : List.of()
+        );
+        if (!userSports.isEmpty() && activeSplitDays != null && !activeSplitDays.isEmpty()) {
+            boolean hasMobilityOrWarmup = false;
+            for (List<WorkoutItem> dayItems : itemsBySplitDayId.values()) {
+                for (WorkoutItem wi : dayItems) {
+                    if (wi.getItemRole() == WorkoutItemRole.MOBILITY || wi.getItemRole() == WorkoutItemRole.WARMUP) {
+                        hasMobilityOrWarmup = true;
+                        break;
+                    }
+                }
+            }
+            String sportNames = SportsPerformanceCatalog.joinSportNames(userSports, lang);
+            if (!hasMobilityOrWarmup) {
+                alerts.add(new RoutineAssistanceAlert(
+                        "SPORT_MOBILITY_MISSING",
+                        "INFO",
+                        tr(lang, "Adicione mobilidade para seu esporte (" + sportNames + ")",
+                                "Add sport mobility (" + sportNames + ")",
+                                "Añade movilidad para tu deporte (" + sportNames + ")"),
+                        tr(lang,
+                                "Sua rotina atual não tem exercícios classificados como Mobilidade ou Aquecimento. Para quem pratica " + sportNames + ", 5 minutos de mobilidade articular antes do treino aumentam rendimento e reduzem lesões.",
+                                "Your current routine has no Mobility or Warm-up items. Athletes practicing " + sportNames + " benefit strongly from 5 minutes of targeted joint prep.",
+                                "Tu rutina no incluye movilidad ni calentamiento para " + sportNames + "."),
+                        tr(lang,
+                                userSports.get(0).manualBuilderTipPt(),
+                                "Add 1–2 mobility drills at the top of your training days.",
+                                "Añade 1–2 ejercicios de movilidad al inicio de tus sesiones.")
+                ));
+            }
+            List<String> missingProtective = new ArrayList<>();
+            for (SportProfile sp : userSports) {
+                for (String prot : sp.protectiveMuscleBuckets()) {
+                    if (plannedWeeklyByMuscle.getOrDefault(prot, 0.0) < 2.0 && TRACKED_MUSCLES.contains(prot)) {
+                        String lbl = DailyCustomWorkoutEngine.bucketLabel(prot, lang);
+                        if (!missingProtective.contains(lbl)) {
+                            missingProtective.add(lbl);
+                        }
+                    }
+                }
+            }
+            if (!missingProtective.isEmpty()) {
+                String missingStr = String.join(", ", missingProtective.stream().limit(3).toList());
+                alerts.add(new RoutineAssistanceAlert(
+                        "SPORT_PROTECTION_GAP",
+                        "WARNING",
+                        tr(lang, "Reforço recomendado para " + sportNames,
+                                "Protective work recommended for " + sportNames,
+                                "Refuerzo recomendado para " + sportNames),
+                        tr(lang,
+                                "Para proteger articulações e evoluir em " + sportNames + ", sua ficha atual está com pouco trabalho em: " + missingStr + ".",
+                                "To protect joints and boost performance in " + sportNames + ", your current split is light on: " + missingStr + ".",
+                                "Para proteger articulaciones en " + sportNames + ", falta volumen en: " + missingStr + "."),
+                        tr(lang,
+                                userSports.get(0).manualBuilderTipPt(),
+                                "Include 2–4 weekly sets targeting those protective muscle groups.",
+                                "Incluye 2–4 series semanales en esos grupos protectores.")
+                ));
+            }
         }
 
         if (alerts.isEmpty() && adherencePct >= 85 && completed28 >= 6) {

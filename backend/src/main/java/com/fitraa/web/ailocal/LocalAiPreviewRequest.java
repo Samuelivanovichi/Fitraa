@@ -85,6 +85,12 @@ public record LocalAiPreviewRequest(
         @Size(max = 60)
         List<@Size(max = 60) String> homeEquipment,
 
+        @Size(max = 5)
+        List<@Size(max = 40) String> practicedSports,
+
+        @Size(max = 40)
+        String sportFocus,
+
         SplitType preferredSplitType,
 
         QuestionnaireMode questionnaireMode,

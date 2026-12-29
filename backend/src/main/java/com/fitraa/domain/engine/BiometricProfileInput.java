@@ -35,7 +35,9 @@ public record BiometricProfileInput(
         QuestionnaireMode questionnaireMode,
         Map<String, String> questionnaireAnswers,
         List<String> missingGymEquipment,
-        List<String> homeEquipment
+        List<String> homeEquipment,
+        List<String> practicedSports,
+        String sportFocus
 ) {
     public BiometricProfileInput {
         injuriesLimitations = injuriesLimitations == null ? List.of() : List.copyOf(injuriesLimitations);
@@ -43,6 +45,59 @@ public record BiometricProfileInput(
         questionnaireAnswers = questionnaireAnswers == null ? Map.of() : Map.copyOf(questionnaireAnswers);
         missingGymEquipment = missingGymEquipment == null ? List.of() : List.copyOf(missingGymEquipment);
         homeEquipment = homeEquipment == null ? List.of() : List.copyOf(homeEquipment);
+        practicedSports = practicedSports == null ? List.of() : List.copyOf(practicedSports);
+    }
+
+    public BiometricProfileInput(
+            BigDecimal weightKg,
+            BigDecimal heightCm,
+            int age,
+            Sex sex,
+            FitnessLevel fitnessLevel,
+            int sessionDurationMinutes,
+            Integer daysPerWeek,
+            boolean allowAdvancedSetModes,
+            TrainingGoal primaryGoal,
+            Integer trainingExperienceMonths,
+            EquipmentAccess equipmentAccess,
+            BigDecimal sleepHoursAvg,
+            StressLevel stressLevel,
+            RecoveryCapacity recoveryCapacity,
+            ActivityLevel activityLevel,
+            List<String> injuriesLimitations,
+            List<String> priorityMuscleGroups,
+            SplitType preferredSplitType,
+            QuestionnaireMode questionnaireMode,
+            Map<String, String> questionnaireAnswers,
+            List<String> missingGymEquipment,
+            List<String> homeEquipment
+    ) {
+        this(
+                weightKg,
+                heightCm,
+                age,
+                sex,
+                fitnessLevel,
+                sessionDurationMinutes,
+                daysPerWeek,
+                allowAdvancedSetModes,
+                primaryGoal,
+                trainingExperienceMonths,
+                equipmentAccess,
+                sleepHoursAvg,
+                stressLevel,
+                recoveryCapacity,
+                activityLevel,
+                injuriesLimitations,
+                priorityMuscleGroups,
+                preferredSplitType,
+                questionnaireMode,
+                questionnaireAnswers,
+                missingGymEquipment,
+                homeEquipment,
+                List.of(),
+                null
+        );
     }
 
     public BiometricProfileInput(

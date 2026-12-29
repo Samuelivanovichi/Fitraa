@@ -12,6 +12,11 @@ import { AppSheetModal } from "./AppModal";
 import { ExerciseGif } from "./ExerciseGif";
 import { exercisesApi } from "../lib/endpoints";
 import {
+  classifyExerciseSpec,
+  resolveItemRoleClient,
+  SPORTS_BY_CODE,
+} from "../lib/exerciseIntelligence";
+import {
   decodeCadence,
   formatBodyPart,
   formatEquipment,
@@ -23,6 +28,7 @@ import type {
   ExerciseDetail,
   ExerciseSnapshot,
   TrainingTechnique,
+  WorkoutItemRole,
 } from "../lib/types";
 
 export interface ExerciseInfoTarget {
@@ -31,6 +37,7 @@ export interface ExerciseInfoTarget {
   repsTarget?: string;
   restSeconds?: number;
   trainingTechnique?: TrainingTechnique;
+  itemRole?: WorkoutItemRole;
   cadence?: string | null;
   notes?: string | null;
   exercise?: ExerciseSnapshot | null;
@@ -85,10 +92,10 @@ export function ExerciseInfoModal({
   }, [item?.exerciseId, needsRemoteDetail]);
 
   const ex = fetchedDetail ?? snap;
-  const notesLow = (item?.notes || "").toLowerCase();
-  const isJointCare =
-    notesLow.startsWith("aquecimento fisioterap") ||
-    notesLow.includes("proteger a articulação");
+  const itemRole = resolveItemRoleClient(item);
+  const spec = classifyExerciseSpec(ex);
+  const isJointCare = itemRole === "MOBILITY";
+  const isWarmup = itemRole === "WARMUP";
 
   const cadenceLabel = decodeCadence(
     item?.cadence,
@@ -119,6 +126,29 @@ export function ExerciseInfoModal({
 
           {item.setsCount && item.repsTarget ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {isJointCare ? (
+                <View
+                  style={[
+                    styles.pill,
+                    { backgroundColor: `${colors.success}20`, borderColor: `${colors.success}66` },
+                  ]}
+                >
+                  <Text style={{ color: colors.success, fontSize: 11, fontWeight: "800" }}>
+                    MOBILIDADE
+                  </Text>
+                </View>
+              ) : isWarmup ? (
+                <View
+                  style={[
+                    styles.pill,
+                    { backgroundColor: `${colors.warning}20`, borderColor: `${colors.warning}66` },
+                  ]}
+                >
+                  <Text style={{ color: colors.warning, fontSize: 11, fontWeight: "800" }}>
+                    AQUECIMENTO
+                  </Text>
+                </View>
+              ) : null}
               <View
                 style={[
                   styles.pill,
@@ -153,6 +183,74 @@ export function ExerciseInfoModal({
                     {cadenceLabel}
                   </Text>
                 </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          {ex ? (
+            <View style={{ gap: 7 }}>
+              <Text style={{ color: colors.inkMuted, fontSize: 11, fontWeight: "800" }}>
+                ESPECIFICAÇÕES E TRANSFERÊNCIA
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                <View
+                  style={[
+                    styles.pill,
+                    {
+                      backgroundColor:
+                        spec.roleTone === "mobility"
+                          ? `${colors.success}1C`
+                          : spec.roleTone === "athlete"
+                            ? `${colors.warning}1E`
+                            : colors.accentSoft,
+                      borderColor:
+                        spec.roleTone === "mobility"
+                          ? `${colors.success}55`
+                          : spec.roleTone === "athlete"
+                            ? `${colors.warning}55`
+                            : `${colors.accent}44`,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color:
+                        spec.roleTone === "mobility"
+                          ? colors.success
+                          : spec.roleTone === "athlete"
+                            ? colors.warning
+                            : colors.accent,
+                      fontSize: 11,
+                      fontWeight: "800",
+                    }}
+                  >
+                    {spec.roleBadgeLabel} · {spec.granularGroupLabel}
+                  </Text>
+                </View>
+                {spec.benefitHints.map((hint, idx) => (
+                  <View
+                    key={idx}
+                    style={[
+                      styles.pill,
+                      { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text style={{ color: colors.ink, fontSize: 11, fontWeight: "700" }}>
+                      {hint}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+              {spec.sportCodes.length > 0 ? (
+                <Text style={{ color: colors.inkMuted, fontSize: 11.5 }}>
+                  Ótimo para:{" "}
+                  <Text style={{ color: colors.inkSecondary, fontWeight: "700" }}>
+                    {spec.sportCodes
+                      .map((c) => SPORTS_BY_CODE[c]?.shortName)
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Text>
+                </Text>
               ) : null}
             </View>
           ) : null}

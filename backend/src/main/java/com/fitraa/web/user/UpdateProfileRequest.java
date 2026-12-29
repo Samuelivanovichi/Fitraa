@@ -107,6 +107,12 @@ public record UpdateProfileRequest(
         @Size(max = 60, message = "Máximo de 60 equipamentos de casa permitidos.")
         List<@Size(max = 60) String> homeEquipment,
 
+        @Size(max = 5, message = "Máximo de 5 esportes permitidos.")
+        List<@Size(max = 40) String> practicedSports,
+
+        @Size(max = 40, message = "Foco esportivo inválido.")
+        String sportFocus,
+
         SplitType preferredSplitType
 ) {
     public UpdateProfileRequest {

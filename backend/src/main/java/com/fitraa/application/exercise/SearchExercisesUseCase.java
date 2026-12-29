@@ -59,6 +59,7 @@ public class SearchExercisesUseCase {
 
     public record CompactExerciseItem(
             UUID id,
+            String externalId,
             String namePt,
             String nameEn,
             String bodyPart,
@@ -77,6 +78,7 @@ public class SearchExercisesUseCase {
         return all.stream()
                 .map(ex -> new CompactExerciseItem(
                         ex.getId(),
+                        ex.getExternalId(),
                         ex.getNamePt(),
                         ex.getNameEn(),
                         ex.getBodyPart(),

@@ -126,6 +126,11 @@ public final class WorkoutQuestionnaireCatalog {
                                         tr(lang, "Séries mais longas (15–20 reps), pausas curtas e maior fôlego",
                                                 "Higher rep sets (15–20 reps), shorter rests, and work capacity",
                                                 "Series largas (15–20 reps), pausas cortas y mayor resistencia")),
+                                opt("ATHLETIC_PERFORMANCE",
+                                        tr(lang, "Performance esportiva, explosão e agilidade", "Athletic performance, explosiveness & agility", "Rendimiento deportivo, explosión y agilidad"),
+                                        tr(lang, "Combina força relativa, impulsão, velocidade, core e prevenção de lesões para seu esporte",
+                                                "Combines relative strength, jump power, speed, core, and sport injury prevention",
+                                                "Combina fuerza, salto, velocidad, core y prevención de lesiones deportivas")),
                                 opt("GENERAL_HEALTH",
                                         tr(lang, "Saúde articular, postura e longevidade", "Joint health, posture & longevity", "Salud articular, postura y longevidad"),
                                         tr(lang, "Prioriza mobilidade, estabilidade, cadência controlada e baixo estresse articular",
@@ -308,6 +313,57 @@ public final class WorkoutQuestionnaireCatalog {
                                         tr(lang, "Ativa proteção fisiológica: corta fadiga extrema, amplia pausas e prioriza movimentos estáveis",
                                                 "Activates recovery guardrail: cuts junk volume, widens rest, prioritizes stable lifts",
                                                 "Activa protección: menos fatiga extrema y descansos más amplios"))
+                        )),
+
+                multi("q_practiced_sports", 9, 3, "NONE",
+                        tr(lang, "Esportes Praticados", "Sports You Play", "Deportes que Practicas"),
+                        tr(lang,
+                                "Você pratica algum esporte além da academia? (escolha até 3 ou Nenhum)",
+                                "Do you practice any sport outside the gym? (pick up to 3 or None)",
+                                "¿Practicas algún deporte además del gimnasio? (elige hasta 3 o Ninguno)"),
+                        tr(lang, "Preparação Física Esportiva (NSCA / FIFA 11+) · adapta força, explosão, mobilidade e proteção articular ao seu esporte",
+                                "Sports Strength & Conditioning · adapts strength, power, mobility, and injury prevention to your sport",
+                                "Preparación Física Deportiva · adapta fuerza, potencia, movilidad y prevención de lesiones"),
+                        List.of(
+                                opt("NONE",
+                                        tr(lang, "Nenhum — foco 100% na musculação", "None — 100% gym training", "Ninguno — 100% gimnasio"),
+                                        tr(lang, "Treino direcionado integralmente ao seu objetivo físico na academia", "Plan focused purely on your gym goal", "Plan dedicado 100% a tu objetivo en gimnasio")),
+                                opt("FUTEBOL",
+                                        tr(lang, "Futebol de Campo", "Soccer / Football", "Fútbol"),
+                                        tr(lang, "Potência de chute, arrancadas, proteção de posterior, LCA e adutores", "Sprint speed, kicking power, hamstring/ACL/groin resilience", "Velocidad, potencia de tiro y protección de isquios/LCA")),
+                                opt("FUTSAL",
+                                        tr(lang, "Futsal / Society", "Futsal / Indoor Soccer", "Fútbol Sala"),
+                                        tr(lang, "Explosão curta em quadra dura, freadas rápidas, tornozelo e virilha", "Short bursts, hard-court braking, ankle & adductor stability", "Explosión corta, frenadas y estabilidad de tobillo")),
+                                opt("VOLEI",
+                                        tr(lang, "Vôlei / Vôlei de Praia", "Volleyball / Beach", "Voleibol"),
+                                        tr(lang, "Salto vertical, aterrissagem segura, potência de ataque e manguito", "Vertical jump, landing absorption, spike power & rotator cuff", "Salto vertical, aterrizaje y protección de hombro")),
+                                opt("BASQUETE",
+                                        tr(lang, "Basquete", "Basketball", "Baloncesto"),
+                                        tr(lang, "Impulsão repetida, defesa lateral, força de contato e tornozelo/joelho", "Repeated jumping, lateral defense, contact core & ankle care", "Salto repetido, defensa lateral y contacto físico")),
+                                opt("CORRIDA",
+                                        tr(lang, "Corrida de Rua / Atletismo", "Running / Track", "Running / Atletismo"),
+                                        tr(lang, "Economia de corrida, sóleo/tibial, estabilidade de quadril e prevenção de canelite", "Running economy, soleus/tibialis, hip stability & shin-splint care", "Economía de carrera, sóleo y estabilidad unilateral")),
+                                opt("LUTAS_JIU_JITSU",
+                                        tr(lang, "Jiu-Jitsu / Artes Marciais (MMA, Boxe, Muay Thai, Judô)", "Jiu-Jitsu / Combat Sports", "Jiu-Jitsu / Artes Marciales"),
+                                        tr(lang, "Pegada forte, puxadas explosivas, quadril/ponte, giro e mobilidade", "Grip strength, explosive pulling, hip power & mobility", "Agarre, tirones explosivos, cadera y movilidad")),
+                                opt("NATACAO",
+                                        tr(lang, "Natação", "Swimming", "Natación"),
+                                        tr(lang, "Puxada dorsal potente, proteção do ombro de nadador e saída/virada", "Lat/triceps stroke power, swimmer shoulder care & push-off", "Tracción dorsal, cuidado de hombro y salidas")),
+                                opt("CICLISMO",
+                                        tr(lang, "Ciclismo / Mountain Bike", "Cycling / MTB", "Ciclismo / MTB"),
+                                        tr(lang, "Potência na pedalada, resistência lombar e abertura de quadril/postura", "Pedaling torque, lumbar endurance & hip/posture opening", "Potencia de pedalada, lumbar y movilidad de cadera")),
+                                opt("TENIS_BEACH_TENNIS",
+                                        tr(lang, "Tênis / Beach Tennis / Padel", "Tennis / Beach Tennis / Padel", "Tenis / Pádel"),
+                                        tr(lang, "Potência rotacional de saque/golpes, lateralidade e proteção de cotovelo/ombro", "Rotational stroke power, agility & elbow/shoulder protection", "Potencia rotacional, agilidad y cuidado de codo/hombro")),
+                                opt("HANDEBOL",
+                                        tr(lang, "Handebol", "Handball", "Balonmano"),
+                                        tr(lang, "Salto unilateral, arremesso explosivo com ombro protegido e duelos", "Single-leg jump, throwing shoulder protection & contact duels", "Salto unilateral, lanzamiento y protección articular")),
+                                opt("FUTEVOLEI_AREIA",
+                                        tr(lang, "Futevôlei / Esportes de Areia", "Footvolley / Sand Sports", "Futvóley / Arena"),
+                                        tr(lang, "Impulsão na areia fofa, mobilidade de quadril/posterior e tornozelos firmes", "Sand jumping power, deep hip/hamstring mobility & ankle control", "Impulso en arena, movilidad de cadera y tobillos")),
+                                opt("SKATE_SURFE",
+                                        tr(lang, "Skate / Surfe", "Skateboarding / Surfing", "Skate / Surf"),
+                                        tr(lang, "Remada/pop-up explosivo, absorção de aterrissagem e equilíbrio unilateral", "Paddle/pop-up power, landing control & single-leg balance", "Remada, pop-up explosivo, aterrizaje y equilibrio"))
                         ))
         );
     }
@@ -318,7 +374,7 @@ public final class WorkoutQuestionnaireCatalog {
     // =========================================================================
     private static List<QuestionnaireQuestion> buildClinicalBiomechanical10(AppLanguage lang) {
         return List.of(
-                multi("q_parq_health", 9, 4, "NO_FLAGS",
+                multi("q_parq_health", 10, 4, "NO_FLAGS",
                         tr(lang, "Triagem Clínica (PAR-Q+ / ACSM)", "Clinical Screening (PAR-Q+ / ACSM)", "Tamizaje Clínico (PAR-Q+ / ACSM)"),
                         tr(lang,
                                 "Alguma das situações de saúde abaixo se aplica a você hoje?",
@@ -353,7 +409,7 @@ public final class WorkoutQuestionnaireCatalog {
                                                 "Activa bloque terapéutico, cadencia controlada y carga conservadora"))
                         )),
 
-                single("q_anthropometry_mechanics", 10,
+                single("q_anthropometry_mechanics", 11,
                         tr(lang, "Biomecânica Corporal", "Body Mechanics & Levers", "Biomecánica Corporal"),
                         tr(lang,
                                 "Qual descrição melhor representa como seu corpo se encaixa nos exercícios?",
@@ -383,7 +439,7 @@ public final class WorkoutQuestionnaireCatalog {
                                                 "Maximiza estímulo con baja fatiga y protección articular"))
                         )),
 
-                multi("q_mobility_restrictions", 11, 5, "NONE",
+                multi("q_mobility_restrictions", 12, 5, "NONE",
                         tr(lang, "Triagem de Mobilidade (FMS)", "Functional Mobility Screen (FMS)", "Movilidad Funcional (FMS)"),
                         tr(lang,
                                 "Onde você percebe rigidez ou limitação de amplitude hoje? (marque todas que sentir)",
@@ -413,7 +469,7 @@ public final class WorkoutQuestionnaireCatalog {
                                         tr(lang, "Inclui alongamento dinâmico de posteriores e controle excêntrico gradual", "Adds dynamic hamstring prep and controlled eccentric hinge", "Añade movilidad posterior y control excéntrico"))
                         )),
 
-                single("q_lumbar_axial_tolerance", 12,
+                single("q_lumbar_axial_tolerance", 13,
                         tr(lang, "Tolerância da Coluna", "Spinal Axial Tolerance", "Tolerancia Axial Lumbar"),
                         tr(lang,
                                 "Como sua coluna lombar responde a exercícios com peso sustentado em pé (agachamento, terra, remada livre)?",
@@ -436,7 +492,7 @@ public final class WorkoutQuestionnaireCatalog {
                                                 "Reemplaza carga axial por máquinas apoyadas y core estabilizador"))
                         )),
 
-                single("q_volume_mrv", 13,
+                single("q_volume_mrv", 14,
                         tr(lang, "Capacidade de Volume", "Volume Tolerance", "Tolerancia al Volumen"),
                         tr(lang,
                                 "Como seu corpo costuma reagir à quantidade de séries por treino (dor tardia e recuperação)?",
@@ -463,7 +519,7 @@ public final class WorkoutQuestionnaireCatalog {
                                                 "Amplía series dentro del tiempo disponible"))
                         )),
 
-                single("q_asymmetries_unilateral", 14,
+                single("q_asymmetries_unilateral", 15,
                         tr(lang, "Equilíbrio e Assimetrias", "Balance & Asymmetries", "Equilibrio y Asimetrías"),
                         tr(lang,
                                 "Você percebe diferença de força/controle entre lado esquerdo e direito ou prefere unilaterais?",
@@ -488,7 +544,7 @@ public final class WorkoutQuestionnaireCatalog {
                                         tr(lang, "Reduz tempo de execução mantendo alta estabilidade", "Streamlines session time with bilateral stability", "Sesiones más directas y estables"))
                         )),
 
-                single("q_warmup_protocol", 15,
+                single("q_warmup_protocol", 16,
                         tr(lang, "Aquecimento e Mobilidade", "Warm-Up & Mobility", "Calentamiento y Movilidad"),
                         tr(lang,
                                 "Como você deseja estruturar o aquecimento no início das sessões?",
@@ -515,7 +571,7 @@ public final class WorkoutQuestionnaireCatalog {
                                                 "Lista enfocada en series principales; activa fisio automática si hay lesión"))
                         )),
 
-                multi("q_weak_links", 16, 3, "NONE",
+                multi("q_weak_links", 17, 3, "NONE",
                         tr(lang, "Elos Fracos Estruturais", "Structural Weak Links", "Eslabones Débiles"),
                         tr(lang,
                                 "Qual destes elos costuma limitar seu desempenho durante os treinos? (marque se houver)",
@@ -550,7 +606,7 @@ public final class WorkoutQuestionnaireCatalog {
                                                 "Añade glúteo medio obligatorio para alinear la rodilla"))
                         )),
 
-                single("q_concurrent_activity", 17,
+                single("q_concurrent_activity", 18,
                         tr(lang, "Esportes e Cardio Externo", "Concurrent Sports & Cardio", "Deportes y Cardio Externo"),
                         tr(lang,
                                 "Você pratica corrida, futebol, luta, ciclismo ou cardio intenso fora da musculação?",
@@ -582,7 +638,42 @@ public final class WorkoutQuestionnaireCatalog {
                                                 "Añade remates cronometrados (EMOM/AMRAP) seguros al final"))
                         )),
 
-                single("q_progression_model", 18,
+                single("q_sport_focus", 19,
+                        tr(lang, "Foco Esportivo na Academia", "Athletic Focus in the Gym", "Enfoque Deportivo"),
+                        tr(lang,
+                                "Se você pratica esportes, qual deve ser o papel da musculação na sua rotina?",
+                                "If you play sports, what role should strength training play for you?",
+                                "Si practicas deportes, ¿qué papel debe tener el entrenamiento de fuerza?"),
+                        tr(lang, "Periodização Esportiva (NSCA) · equilibra ganho físico com desempenho nas partidas e treinos",
+                                "Sports Periodization · balances gym progression with on-field/court readiness",
+                                "Periodización Deportiva · equilibra fuerza y rendimiento en cancha"),
+                        List.of(
+                                opt("NONE",
+                                        tr(lang, "Não pratico esporte — foco padrão da ficha", "No outside sport — standard gym focus", "No practico deporte — enfoque estándar"),
+                                        tr(lang, "Mantém o plano focado no objetivo principal da academia", "Keeps plan focused solely on your gym goal", "Mantiene el enfoque principal de gimnasio")),
+                                opt("PERFORMANCE_EXPLOSION",
+                                        tr(lang, "Evoluir performance (saltar mais, correr mais, explodir mais)", "Boost sport performance (jump higher, sprint faster, explode)", "Mejorar rendimiento (saltar, correr y explotar más)"),
+                                        tr(lang, "Prioriza compostos de potência, força unilateral, core e mobilidade específica",
+                                                "Prioritizes power compounds, unilateral drive, core, and sport mobility",
+                                                "Prioriza potencia, fuerza unilateral, core y movilidad deportiva")),
+                                opt("INJURY_PREVENTION",
+                                        tr(lang, "Blindar o corpo contra lesões do esporte", "Bulletproof joints against sport injuries", "Prevenir lesiones deportivas"),
+                                        tr(lang, "Reforça manguito, posteriores, adutores, tornozelo/tibial e mobilidade real",
+                                                "Prioritizes rotator cuff, hamstrings, adductors, ankle/tibialis, and true mobility",
+                                                "Refuerza manguito, isquios, aductores, tobillo y movilidad real")),
+                                opt("COMPLEMENT_HYPERTROPHY",
+                                        tr(lang, "Ganhar massa muscular sem atrapalhar meu esporte", "Build muscle without hurting sport readiness", "Ganar masa sin perjudicar mi deporte"),
+                                        tr(lang, "Hipertrofia bem dosada com exercícios que também transferem para o esporte",
+                                                "Balanced hypertrophy using movements with strong sport carryover",
+                                                "Hipertrofia dosificada con transferencia deportiva")),
+                                opt("IN_SEASON_MAINTENANCE",
+                                        tr(lang, "Estou em época de jogos/campeonatos (evitar cansaço excessivo)", "In-season / competing (avoid heavy leg soreness)", "En temporada de partidos (evitar fatiga excesiva)"),
+                                        tr(lang, "Mantém força e potência com menor desgaste de pernas e mais mobilidade",
+                                                "Maintains strength and power while minimizing lower-body soreness",
+                                                "Mantiene fuerza y potencia evitando fatiga excesiva de piernas"))
+                        )),
+
+                single("q_progression_model", 20,
                         tr(lang, "Periodização e Variedade", "Periodization & Variety", "Periodización y Variedad"),
                         tr(lang,
                                 "Qual modelo de periodização e variedade de exercícios funciona melhor para você?",

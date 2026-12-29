@@ -40,6 +40,7 @@ function RootNavigator() {
         <Stack.Screen name="gym-equipment" />
         <Stack.Screen name="home-equipment" />
         <Stack.Screen name="injuries" />
+        <Stack.Screen name="sports-profile" />
         <Stack.Screen
           name="camera-story"
           options={{ animation: "slide_from_bottom", presentation: "fullScreenModal" }}

@@ -1,15 +1,18 @@
 import * as SQLite from "expo-sqlite";
 import { exercisesApi } from "./endpoints";
 import {
+  matchesGranularFilter,
+  type GranularMuscleFilterKey,
+} from "./exerciseIntelligence";
+import {
   buildLocalExerciseSearchDocument,
   normalizeExerciseSearch,
   tokenizeExerciseQuery,
 } from "./exerciseSearchAliases";
 import type { ExercisePageResponse, ExerciseSummary } from "./types";
 
-// Banco SQLite PRÓPRIO e isolado para o catálogo de 1.324 exercícios com apelidos PT-BR/regionais:
-// nunca trava nem disputa lock com o cache das abas do app!
-const CATALOG_DB_NAME = "fitraa_catalog_v3.db";
+// Banco SQLite isolado v4: inclui external_id (ex: mob-* mobilidades reais) + apelidos PT-BR/regionais
+const CATALOG_DB_NAME = "fitraa_catalog_v4.db";
 const CATALOG_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 dias em disco
 const MIN_EXPECTED_EXERCISES = 1000;
 const INSERT_BATCH_SIZE = 100;
@@ -38,6 +41,7 @@ async function getCatalogDb(): Promise<SQLite.SQLiteDatabase | null> {
 
           CREATE TABLE IF NOT EXISTS exercises_catalog (
             id TEXT PRIMARY KEY NOT NULL,
+            external_id TEXT NOT NULL,
             name_pt TEXT NOT NULL,
             name_en TEXT NOT NULL,
             body_part TEXT NOT NULL,
@@ -47,6 +51,7 @@ async function getCatalogDb(): Promise<SQLite.SQLiteDatabase | null> {
             search_text TEXT NOT NULL
           );
           CREATE INDEX IF NOT EXISTS idx_ex_bp ON exercises_catalog(body_part);
+          CREATE INDEX IF NOT EXISTS idx_ex_tm ON exercises_catalog(target_muscle);
           CREATE INDEX IF NOT EXISTS idx_ex_eq ON exercises_catalog(equipment);
           CREATE INDEX IF NOT EXISTS idx_ex_name ON exercises_catalog(name_pt);
 
@@ -85,10 +90,6 @@ export async function getLocalCatalogCount(): Promise<number> {
   }
 }
 
-/**
- * Baixa todos os 1.324 exercícios (~65 KB gzip) e grava em 14 lotes multi-row (~35ms total!)
- * em banco SQLite isolado — zero impacto na fluidez das abas e zero RAM extra.
- */
 export async function syncLocalCatalogIfNeeded(force = false): Promise<number> {
   if (syncInFlight) return syncInFlight;
 
@@ -117,10 +118,11 @@ export async function syncLocalCatalogIfNeeded(force = false): Promise<number> {
       const items = await exercisesApi.catalogCompact();
       if (!items || items.length === 0) return cachedRowCount ?? 0;
 
-      // Gravação ultra-rápida em lotes de 100 linhas (14 queries em vez de 1.324!)
       for (let i = 0; i < items.length; i += INSERT_BATCH_SIZE) {
         const chunk = items.slice(i, i + INSERT_BATCH_SIZE);
-        const placeholders = chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(",");
+        const placeholders = chunk
+          .map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .join(",");
         const params: (string | null)[] = [];
         for (const ex of chunk) {
           const namePt = ex.namePt || ex.nameEn || "";
@@ -138,6 +140,7 @@ export async function syncLocalCatalogIfNeeded(force = false): Promise<number> {
           });
           params.push(
             ex.id,
+            ex.externalId || ex.id,
             namePt,
             nameEn,
             bodyPart,
@@ -149,7 +152,7 @@ export async function syncLocalCatalogIfNeeded(force = false): Promise<number> {
         }
         await db.runAsync(
           `INSERT OR REPLACE INTO exercises_catalog
-            (id, name_pt, name_en, body_part, target_muscle, equipment, media_url, search_text)
+            (id, external_id, name_pt, name_en, body_part, target_muscle, equipment, media_url, search_text)
            VALUES ${placeholders}`,
           params
         );
@@ -173,11 +176,16 @@ export async function syncLocalCatalogIfNeeded(force = false): Promise<number> {
 }
 
 /**
- * Busca instantânea (~3–6 ms) direto no SQLite em disco, sem rede e sem RAM extra.
+ * Busca instantânea (~3–8 ms) direto no SQLite local com suporte a:
+ *  - Pesquisa inteligente sem acentos/hífens e apelidos populares/regionais
+ *  - Filtro granular por músculo específico, Mobilidade real, Aquecimento ou Meu Esporte
  */
 export async function searchLocalCatalog(params: {
   name?: string;
   bodyPart?: string;
+  targetMuscle?: string;
+  granularGroup?: GranularMuscleFilterKey;
+  userSports?: string[];
   equipment?: string;
   page?: number;
   size?: number;
@@ -201,6 +209,10 @@ export async function searchLocalCatalog(params: {
     whereClauses.push("body_part = ?");
     bindValues.push(params.bodyPart.trim().toLowerCase());
   }
+  if (params.targetMuscle && params.targetMuscle.trim()) {
+    whereClauses.push("target_muscle = ?");
+    bindValues.push(params.targetMuscle.trim().toLowerCase());
+  }
   if (params.equipment && params.equipment.trim()) {
     whereClauses.push("equipment = ?");
     bindValues.push(params.equipment.trim().toLowerCase());
@@ -218,62 +230,97 @@ export async function searchLocalCatalog(params: {
   const whereSql =
     whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
 
+  const orderSql = normalizedQuery
+    ? `ORDER BY
+         CASE
+           WHEN lower(name_pt) LIKE ? THEN 0
+           WHEN search_text LIKE ? THEN 1
+           ELSE 2
+         END ASC,
+         CASE WHEN external_id LIKE 'mob-%' THEN 0 ELSE 1 END ASC,
+         name_pt ASC`
+    : `ORDER BY
+         CASE WHEN external_id LIKE 'mob-%' THEN 0 ELSE 1 END ASC,
+         name_pt ASC`;
+  const orderParams = normalizedQuery
+    ? [`${normalizedQuery}%`, `%${normalizedQuery}%`]
+    : [];
+
+  type CatalogRow = {
+    id: string;
+    external_id: string;
+    name_pt: string;
+    name_en: string;
+    body_part: string;
+    target_muscle: string;
+    equipment: string;
+    media_url: string | null;
+  };
+
+  const mapRow = (r: CatalogRow): ExerciseSummary => ({
+    id: r.id,
+    externalId: r.external_id || r.id,
+    nameEn: r.name_en,
+    namePt: r.name_pt,
+    nameEs: r.name_en,
+    bodyPart: r.body_part,
+    targetMuscle: r.target_muscle,
+    secondaryMuscles: [],
+    equipment: r.equipment,
+    explanationPt: "",
+    explanationEn: "",
+    explanationEs: "",
+    purposePt: "",
+    purposeEn: "",
+    purposeEs: "",
+    mediaUrl: r.media_url,
+  });
+
   try {
+    // When granularGroup is active (e.g. MOBILITY, QUADS, BICEPS, MY_SPORT), evaluate against exact classifier
+    if (params.granularGroup) {
+      const allCandidateRows = await db.getAllAsync<CatalogRow>(
+        `SELECT id, external_id, name_pt, name_en, body_part, target_muscle, equipment, media_url
+         FROM exercises_catalog ${whereSql}
+         ${orderSql}`,
+        [...bindValues, ...orderParams]
+      );
+      const filtered: ExerciseSummary[] = [];
+      for (const r of allCandidateRows) {
+        const mapped = mapRow(r);
+        if (matchesGranularFilter(mapped, params.granularGroup, params.userSports)) {
+          filtered.push(mapped);
+        }
+      }
+      const totalElements = filtered.length;
+      const content = filtered.slice(offset, offset + size);
+      const totalPages = totalElements === 0 ? 0 : Math.ceil(totalElements / size);
+      return {
+        content,
+        page,
+        size,
+        totalElements,
+        totalPages,
+        hasNext: offset + content.length < totalElements,
+        hasPrevious: page > 0 && totalElements > 0,
+      };
+    }
+
     const totalRow = await db.getFirstAsync<{ cnt: number }>(
       `SELECT COUNT(*) as cnt FROM exercises_catalog ${whereSql}`,
       bindValues
     );
     const totalElements = totalRow?.cnt ?? 0;
 
-    // Order exact/prefix/popular-alias matches before generic alphabetical fallback
-    const orderSql = normalizedQuery
-      ? `ORDER BY
-           CASE
-             WHEN lower(name_pt) LIKE ? THEN 0
-             WHEN search_text LIKE ? THEN 1
-             ELSE 2
-           END ASC,
-           name_pt ASC`
-      : "ORDER BY name_pt ASC";
-    const orderParams = normalizedQuery
-      ? [`${normalizedQuery}%`, `%${normalizedQuery}%`]
-      : [];
-
-    const rows = await db.getAllAsync<{
-      id: string;
-      name_pt: string;
-      name_en: string;
-      body_part: string;
-      target_muscle: string;
-      equipment: string;
-      media_url: string | null;
-    }>(
-      `SELECT id, name_pt, name_en, body_part, target_muscle, equipment, media_url
+    const rows = await db.getAllAsync<CatalogRow>(
+      `SELECT id, external_id, name_pt, name_en, body_part, target_muscle, equipment, media_url
        FROM exercises_catalog ${whereSql}
        ${orderSql}
        LIMIT ? OFFSET ?`,
       [...bindValues, ...orderParams, size, offset]
     );
 
-    const content: ExerciseSummary[] = rows.map((r) => ({
-      id: r.id,
-      externalId: r.id,
-      nameEn: r.name_en,
-      namePt: r.name_pt,
-      nameEs: r.name_en,
-      bodyPart: r.body_part,
-      targetMuscle: r.target_muscle,
-      secondaryMuscles: [],
-      equipment: r.equipment,
-      explanationPt: "",
-      explanationEn: "",
-      explanationEs: "",
-      purposePt: "",
-      purposeEn: "",
-      purposeEs: "",
-      mediaUrl: r.media_url,
-    }));
-
+    const content = rows.map(mapRow);
     const totalPages =
       totalElements === 0 ? 0 : Math.ceil(totalElements / size);
 

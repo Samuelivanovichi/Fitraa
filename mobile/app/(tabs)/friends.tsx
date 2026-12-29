@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   Modal,
   Pressable,
   RefreshControl,
@@ -89,17 +90,25 @@ interface StoryProfileGroup {
   stories: WorkoutPostView[];
 }
 
-const REACTIONS: {
+const STORY_MAX_MS = 24 * 60 * 60 * 1000;
+
+interface CreativeReactionSpec {
   key: ReactionEmoji;
+  emoji: string;
   label: string;
-  Icon: typeof Flame;
-}[] = [
-  { key: "FIRE", label: "Forte", Icon: Flame },
-  { key: "MUSCLE", label: "Pesado", Icon: Dumbbell },
-  { key: "CLAP", label: "Boa", Icon: Award },
-  { key: "HEART", label: "Curti", Icon: Heart },
-  { key: "TROPHY", label: "Monstro", Icon: Trophy },
-  { key: "SHOCK", label: "Sinistro", Icon: Zap },
+  hypeText: string;
+  tint: string;
+}
+
+const REACTIONS: CreativeReactionSpec[] = [
+  { key: "FIRE", emoji: "🔥", label: "Pegando fogo", hypeText: "Pegando fogo!", tint: "#F97316" },
+  { key: "MUSCLE", emoji: "💪", label: "Brabo", hypeText: "Treino brabo!", tint: "#EF4444" },
+  { key: "ROCKET", emoji: "🚀", label: "Voando", hypeText: "Evolução voando!", tint: "#3B82F6" },
+  { key: "TROPHY", emoji: "🏆", label: "Lenda", hypeText: "Nível lenda!", tint: "#EAB308" },
+  { key: "SHOCK", emoji: "⚡", label: "Sinistro", hypeText: "Carga sinistra!", tint: "#A855F7" },
+  { key: "CROWN", emoji: "👑", label: "Rei", hypeText: "Rei do treino!", tint: "#F59E0B" },
+  { key: "CLAP", emoji: "👏", label: "Respeito", hypeText: "Máximo respeito!", tint: "#10B981" },
+  { key: "HEART", emoji: "❤️", label: "Inspirou", hypeText: "Inspirou demais!", tint: "#EC4899" },
 ];
 
 const REPORT_REASONS: { key: ReportReasonCategory; label: string }[] = [
@@ -111,9 +120,48 @@ const REPORT_REASONS: { key: ReportReasonCategory; label: string }[] = [
   { key: "OTHER", label: "Outro motivo" },
 ];
 
-function formatFeedRemainingDays(expiresAt: string | null | undefined): string | null {
+function isStoryStillActive(post: WorkoutPostView, nowMs: number): boolean {
+  const createdMs = Date.parse(post.createdAt);
+  if (Number.isFinite(createdMs) && nowMs - createdMs >= STORY_MAX_MS) {
+    return false;
+  }
+  if (post.expiresAt) {
+    const expMs = Date.parse(post.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= nowMs) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isFeedStillActive(post: WorkoutPostView, nowMs: number): boolean {
+  if (!post.expiresAt) return true;
+  const expMs = Date.parse(post.expiresAt);
+  return !Number.isFinite(expMs) || expMs > nowMs;
+}
+
+function formatStoryRemaining(post: WorkoutPostView, nowMs: number): string | null {
+  const createdMs = Date.parse(post.createdAt);
+  const expMs = post.expiresAt ? Date.parse(post.expiresAt) : NaN;
+  const hardLimit = Number.isFinite(createdMs) ? createdMs + STORY_MAX_MS : NaN;
+  const effectiveExp =
+    Number.isFinite(expMs) && Number.isFinite(hardLimit)
+      ? Math.min(expMs, hardLimit)
+      : Number.isFinite(hardLimit)
+        ? hardLimit
+        : expMs;
+  if (!Number.isFinite(effectiveExp)) return null;
+  const remMs = effectiveExp - nowMs;
+  if (remMs <= 0) return null;
+  const hours = Math.floor(remMs / (1000 * 60 * 60));
+  if (hours >= 1) return `resta ${hours}h`;
+  const mins = Math.max(1, Math.ceil(remMs / (1000 * 60)));
+  return `resta ${mins}min`;
+}
+
+function formatFeedRemainingDays(expiresAt: string | null | undefined, nowMs: number): string | null {
   if (!expiresAt) return null;
-  const diffMs = new Date(expiresAt).getTime() - Date.now();
+  const diffMs = Date.parse(expiresAt) - nowMs;
   if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
   const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
   return days === 1 ? "expira em 1 dia" : `expira em ${days}d`;
@@ -135,6 +183,21 @@ export default function FriendsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Floating animated emoji burst when reacting to a Story
+  const [storyBurst, setStoryBurst] = useState<{
+    id: number;
+    emoji: string;
+    hypeText: string;
+    tint: string;
+  } | null>(null);
+  const burstAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   // Leitor de QR Code para adicionar amigos
   const [camPerm, requestCamPerm] = useCameraPermissions();
@@ -230,7 +293,9 @@ export default function FriendsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadOverview(true);
+      setNowMs(Date.now());
+      // Sempre revalida ao voltar para a aba para descartar stories que completaram 24h
+      void loadOverview(true, true);
     }, [loadOverview])
   );
 
@@ -327,17 +392,48 @@ export default function FriendsScreen() {
     }
   };
 
-  const handleReact = async (postId: string, reaction: ReactionEmoji) => {
-    fitraaNative.vibrate("tick");
+  const triggerStoryReactionBurst = useCallback(
+    (reaction: ReactionEmoji) => {
+      const spec = REACTIONS.find((r) => r.key === reaction);
+      if (!spec) return;
+      setStoryBurst({
+        id: Date.now(),
+        emoji: spec.emoji,
+        hypeText: spec.hypeText,
+        tint: spec.tint,
+      });
+      burstAnim.setValue(0);
+      Animated.timing(burstAnim, {
+        toValue: 1,
+        duration: 850,
+        useNativeDriver: true,
+      }).start(() => {
+        setStoryBurst(null);
+      });
+    },
+    [burstAnim]
+  );
+
+  const handleReact = async (
+    postId: string,
+    reaction: ReactionEmoji,
+    inStoryViewer = false
+  ) => {
+    fitraaNative.vibrate("tap");
+    if (inStoryViewer) {
+      triggerStoryReactionBurst(reaction);
+    }
     try {
       const updated = await socialApi.reactToPost(postId, reaction);
       setOverview((prev) => {
         if (!prev) return prev;
-        return {
+        const next = {
           ...prev,
           stories: prev.stories.map((p) => (p.id === postId ? updated : p)),
           feedPosts: prev.feedPosts.map((p) => (p.id === postId ? updated : p)),
         };
+        void setCached("social_overview", next);
+        return next;
       });
     } catch {
       /* ignore */
@@ -696,8 +792,14 @@ export default function FriendsScreen() {
     }
   };
 
-  const stories = overview?.stories ?? [];
-  const feedPosts = overview?.feedPosts ?? [];
+  const stories = useMemo(
+    () => (overview?.stories ?? []).filter((st) => isStoryStillActive(st, nowMs)),
+    [overview?.stories, nowMs]
+  );
+  const feedPosts = useMemo(
+    () => (overview?.feedPosts ?? []).filter((p) => isFeedStillActive(p, nowMs)),
+    [overview?.feedPosts, nowMs]
+  );
 
   // Group stories by userId (Instagram-style: 1 avatar ring per profile, chronological slides inside each profile)
   const storyGroups = useMemo<StoryProfileGroup[]>(() => {
@@ -1104,7 +1206,7 @@ export default function FriendsScreen() {
             ) : (
               feedPosts.map((post) => {
                 const imgUrl = resolveMediaUrl(post.mediaUrl);
-                const expLabel = formatFeedRemainingDays(post.expiresAt);
+                const expLabel = formatFeedRemainingDays(post.expiresAt, nowMs);
                 const commentCount = post.commentCount ?? 0;
                 return (
                   <View
@@ -1193,32 +1295,29 @@ export default function FriendsScreen() {
                         showsHorizontalScrollIndicator={false}
                         contentContainerStyle={styles.reactionScrollRow}
                       >
-                        {REACTIONS.map(({ key, label, Icon }) => {
+                        {REACTIONS.map(({ key, emoji, label, tint }) => {
                           const count = post.reactionCounts?.[key] ?? 0;
                           const active = post.myReaction === key;
                           return (
                             <Pressable
                               key={key}
-                              onPress={() => handleReact(post.id, key)}
+                              onPress={() => handleReact(post.id, key, false)}
                               style={[
                                 styles.reactionPillBtn,
                                 {
                                   backgroundColor: active
-                                    ? colors.accentSoft
+                                    ? `${tint}24`
                                     : colors.surfaceAlt,
-                                  borderColor: active ? colors.accent : colors.border,
+                                  borderColor: active ? tint : colors.border,
                                 },
                               ]}
                             >
-                              <Icon
-                                size={13.5}
-                                color={active ? colors.accent : colors.inkSecondary}
-                              />
+                              <Text style={{ fontSize: 15 }}>{emoji}</Text>
                               <Text
                                 style={{
-                                  color: active ? colors.accent : colors.inkSecondary,
+                                  color: active ? tint : colors.inkSecondary,
                                   fontSize: 11.5,
-                                  fontWeight: "700",
+                                  fontWeight: active ? "800" : "700",
                                 }}
                               >
                                 {label}
@@ -1724,6 +1823,7 @@ export default function FriendsScreen() {
                   </Text>
                   <Text style={{ color: "#D4D4D8", fontSize: 11 }}>
                     {formatRelativeTime(activeStory.createdAt)} ·{" "}
+                    {formatStoryRemaining(activeStory, nowMs) ?? "24h"} ·{" "}
                     {activeStory.streakDays}d sequência
                     {activeStoryGroup.stories.length > 1
                       ? ` · ${storyCursor.slideIdx + 1}/${activeStoryGroup.stories.length}`
@@ -1770,9 +1870,51 @@ export default function FriendsScreen() {
                 <Pressable style={{ flex: 1 }} onPress={handleStoryPrev} />
                 <Pressable style={{ flex: 1.5 }} onPress={handleStoryNext} />
               </View>
+
+              {/* Floating creative reaction burst overlay */}
+              {storyBurst ? (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.storyBurstOverlay,
+                    {
+                      opacity: burstAnim.interpolate({
+                        inputRange: [0, 0.2, 0.78, 1],
+                        outputRange: [0, 1, 1, 0],
+                      }),
+                      transform: [
+                        {
+                          translateY: burstAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [28, -90],
+                          }),
+                        },
+                        {
+                          scale: burstAnim.interpolate({
+                            inputRange: [0, 0.25, 1],
+                            outputRange: [0.6, 1.15, 1.0],
+                          }),
+                        },
+                      ],
+                    },
+                  ]}
+                >
+                  <Text style={{ fontSize: 54 }}>{storyBurst.emoji}</Text>
+                  <View
+                    style={[
+                      styles.storyBurstPill,
+                      { backgroundColor: `${storyBurst.tint}EE` },
+                    ]}
+                  >
+                    <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "900" }}>
+                      {storyBurst.hypeText}
+                    </Text>
+                  </View>
+                </Animated.View>
+              ) : null}
             </View>
 
-            {/* Caption + 6 Reactions + Comment bar */}
+            {/* Caption + Creative 8 Reactions + Comment bar */}
             <View style={styles.storyBottom}>
               {activeStory.caption ? (
                 <Text style={{ color: "#FFFFFF", fontSize: 14, marginBottom: 10 }}>
@@ -1783,24 +1925,27 @@ export default function FriendsScreen() {
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 8, marginBottom: 10 }}
+                contentContainerStyle={{ gap: 8, marginBottom: 10, paddingRight: 8 }}
               >
-                {REACTIONS.map(({ key, label, Icon }) => {
+                {REACTIONS.map(({ key, emoji, label, tint }) => {
                   const active = activeStory.myReaction === key;
                   const count = activeStory.reactionCounts?.[key] ?? 0;
                   return (
                     <Pressable
                       key={key}
-                      onPress={() => handleReact(activeStory.id, key)}
+                      onPress={() => handleReact(activeStory.id, key, true)}
                       style={[
                         styles.storyReactPill,
-                        active && { backgroundColor: colors.accent },
+                        active && {
+                          backgroundColor: `${tint}DD`,
+                          borderColor: "#FFFFFF",
+                        },
                       ]}
                     >
-                      <Icon size={14} color="#FFFFFF" />
+                      <Text style={{ fontSize: 17 }}>{emoji}</Text>
                       <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "800" }}>
                         {label}
-                        {count > 0 ? ` ${count}` : ""}
+                        {count > 0 ? ` · ${count}` : ""}
                       </Text>
                     </Pressable>
                   );
@@ -2650,16 +2795,32 @@ const styles = StyleSheet.create({
     backgroundColor: "#111114",
   },
   tapZones: { ...StyleSheet.absoluteFillObject, flexDirection: "row" },
+  storyBurstOverlay: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: "36%",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  storyBurstPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
   storyBottom: { padding: 14 },
   storyReactPill: {
-    height: 36,
-    paddingHorizontal: 12,
+    height: 40,
+    paddingHorizontal: 13,
     borderRadius: 999,
-    backgroundColor: "rgba(255,255,255,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.22)",
+    backgroundColor: "rgba(255,255,255,0.14)",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 5,
+    gap: 6,
   },
   storyCommentBar: {
     height: 44,

@@ -2,6 +2,7 @@ package com.fitraa.infrastructure.persistence.adapter;
 
 import com.fitraa.domain.model.TrainingTechnique;
 import com.fitraa.domain.model.WorkoutItem;
+import com.fitraa.domain.model.WorkoutItemRole;
 import com.fitraa.domain.repository.WorkoutItemRepository;
 import com.fitraa.infrastructure.persistence.entity.WorkoutItemJpaEntity;
 import com.fitraa.infrastructure.persistence.repository.WorkoutItemJpaRepository;
@@ -76,6 +77,7 @@ public class WorkoutItemRepositoryAdapter implements WorkoutItemRepository {
         entity.setTrainingTechnique(
                 item.getTrainingTechnique() != null ? item.getTrainingTechnique() : TrainingTechnique.STRAIGHT_SETS
         );
+        entity.setItemRole(item.getItemRole());
         entity.setCadence(item.getCadence());
         entity.setSupersetGroup(item.getSupersetGroup());
         entity.setSetsCount((short) item.getSetsCount());
@@ -92,7 +94,7 @@ public class WorkoutItemRepositoryAdapter implements WorkoutItemRepository {
     }
 
     private WorkoutItem toDomain(WorkoutItemJpaEntity entity) {
-        return new WorkoutItem(
+        WorkoutItem domain = new WorkoutItem(
                 entity.getId(),
                 entity.getSplitDayId(),
                 entity.getExerciseId(),
@@ -112,5 +114,7 @@ public class WorkoutItemRepositoryAdapter implements WorkoutItemRepository {
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );
+        domain.restoreItemRole(entity.getItemRole());
+        return domain;
     }
 }

@@ -41,6 +41,8 @@ public class User {
     private List<String> priorityMuscleGroups;
     private List<String> missingGymEquipment = List.of();
     private List<String> homeEquipment = List.of();
+    private List<String> practicedSports = List.of();
+    private String sportFocus;
     private SplitType preferredSplitType;
     private Instant lgpdConsentAcceptedAt;
     private String lgpdConsentVersion;
@@ -796,6 +798,33 @@ public class User {
         this.updatedAt = Objects.requireNonNull(now, "now must not be null");
     }
 
+    public void restoreSportsProfile(List<String> practicedSports, String sportFocus) {
+        this.practicedSports = sanitizeUpperList(practicedSports, 3);
+        this.sportFocus = (sportFocus != null && !sportFocus.isBlank()) ? sportFocus.trim().toUpperCase(Locale.ROOT) : null;
+    }
+
+    public void updateSportsProfile(List<String> practicedSports, String sportFocus, Instant now) {
+        if (practicedSports != null) {
+            this.practicedSports = sanitizeUpperList(practicedSports, 3);
+        }
+        if (sportFocus != null) {
+            this.sportFocus = sportFocus.isBlank() ? null : sportFocus.trim().toUpperCase(Locale.ROOT);
+        }
+        this.updatedAt = Objects.requireNonNull(now, "now must not be null");
+    }
+
+    private static List<String> sanitizeUpperList(List<String> raw, int maxItems) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        return raw.stream()
+                .filter(s -> s != null && !s.isBlank())
+                .map(s -> s.trim().toUpperCase(Locale.ROOT))
+                .distinct()
+                .limit(maxItems)
+                .toList();
+    }
+
     public String getFriendCode() {
         return friendCode;
     }
@@ -964,6 +993,14 @@ public class User {
 
     public List<String> getHomeEquipment() {
         return homeEquipment;
+    }
+
+    public List<String> getPracticedSports() {
+        return practicedSports;
+    }
+
+    public String getSportFocus() {
+        return sportFocus;
     }
 
     public SplitType getPreferredSplitType() {

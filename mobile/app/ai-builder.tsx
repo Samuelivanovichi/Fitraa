@@ -26,6 +26,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  Trophy,
   Zap,
 } from "lucide-react-native";
 import { useAuth } from "../src/contexts/AuthContext";
@@ -50,6 +51,7 @@ import {
   summarizeGymMissingShort,
   summarizeHomeGearShort,
 } from "../src/lib/clinicalCatalogs";
+import { summarizeSportsShort } from "../src/lib/exerciseIntelligence";
 import {
   formatSeconds,
   formatSplitType,
@@ -114,6 +116,7 @@ export default function PersonalizedRoutineScreen() {
   );
   const missingGymCount = user?.missingGymEquipment?.length ?? 0;
   const homeGearCount = user?.homeEquipment?.length ?? 0;
+  const practicedSportsCount = user?.practicedSports?.length ?? 0;
 
   const buildBaseProfile = () => ({
     weightKg: user?.weightKg ?? 75,
@@ -135,6 +138,8 @@ export default function PersonalizedRoutineScreen() {
     priorityMuscleGroups: user?.priorityMuscleGroups ?? [],
     missingGymEquipment: user?.missingGymEquipment ?? [],
     homeEquipment: user?.homeEquipment ?? [],
+    practicedSports: user?.practicedSports ?? [],
+    sportFocus: user?.sportFocus ?? null,
     preferredSplitType: user?.preferredSplitType ?? null,
     language: "pt-BR" as const,
   });
@@ -312,6 +317,7 @@ export default function PersonalizedRoutineScreen() {
                 exerciseId: it.exerciseId,
                 setMode: it.setMode,
                 trainingTechnique: it.trainingTechnique,
+                itemRole: it.itemRole ?? null,
                 cadence: it.cadence ?? null,
                 supersetGroup: it.supersetGroup ?? null,
                 setsCount: it.setsCount,
@@ -502,6 +508,22 @@ export default function PersonalizedRoutineScreen() {
                   activeInjuries.length === 0 ? colors.success : colors.warning
                 }
                 onPress={() => router.push("/injuries")}
+                showDivider
+              />
+              <SettingsRow
+                icon={<Trophy size={17} color={colors.accent} />}
+                iconBg={colors.accentSoft}
+                title="Esportes"
+                subtitle={summarizeSportsShort(user?.practicedSports)}
+                badgeText={
+                  practicedSportsCount === 0
+                    ? "Opcional"
+                    : `${practicedSportsCount} ativo(s)`
+                }
+                badgeColor={
+                  practicedSportsCount === 0 ? colors.inkMuted : colors.accent
+                }
+                onPress={() => router.push("/sports-profile")}
               />
             </View>
 
@@ -555,7 +577,7 @@ export default function PersonalizedRoutineScreen() {
                         fontWeight: "700",
                       }}
                     >
-                      8 perguntas diretas · ~1 minuto
+                      9 perguntas diretas · ~1 minuto
                     </Text>
                   </View>
                 </View>
@@ -593,7 +615,7 @@ export default function PersonalizedRoutineScreen() {
               >
                 Sem redundâncias: local (academia, casa ou híbrido), objetivo,
                 frequência, tempo real, divisão, até 2 grupos prioritários,
-                intensidade e prontidão de recuperação.
+                esportes praticados, intensidade e recuperação.
               </Text>
             </TactilePressable>
 
@@ -645,7 +667,7 @@ export default function PersonalizedRoutineScreen() {
                         fontWeight: "700",
                       }}
                     >
-                      18 perguntas científicas · ~2,5 minutos
+                      20 perguntas científicas · ~2,5 minutos
                     </Text>
                   </View>
                 </View>

@@ -2,7 +2,9 @@ package com.fitraa.domain.engine;
 
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.BiomechanicsProfile;
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.MovementPattern;
+import com.fitraa.domain.engine.HumanKinesiologyAndExerciseBrain.KinesiologyProfile;
 import com.fitraa.domain.engine.InjuryGuardrailEngine.InjuryArea;
+import com.fitraa.domain.engine.SportsMedicineKnowledgeEngine.MedicalTrainingProfile;
 import com.fitraa.domain.engine.SportsPerformanceCatalog.SportProfile;
 import com.fitraa.domain.exception.BusinessRuleException;
 import com.fitraa.domain.model.AppLanguage;
@@ -1086,7 +1088,20 @@ public class LocalWorkoutEngine {
                 progressionModel,
                 practicedSports,
                 sportFocus,
-                sportLowerConcurrentGuard
+                sportLowerConcurrentGuard,
+                SportsMedicineKnowledgeEngine.evaluate(
+                        calculateBmi(profile.weightKg(), profile.heightCm()),
+                        profile.age(),
+                        profile.sex(),
+                        sleepHours,
+                        stressLevel,
+                        recoveryCapacity,
+                        injuryFlags,
+                        hypertensionCaution,
+                        cardioCaution,
+                        recentSedentary,
+                        postInjuryRehab
+                )
         );
     }
 
@@ -1565,11 +1580,18 @@ public class LocalWorkoutEngine {
                 && !ctx.recoveryRestricted()
                 && profile.age() < 50) ? -10 : 0;
 
+        // Medical & clinical physiology rest calibration (hypertension / cardiorespiratory caution; BMI already factored above)
+        int medicalExtraRest = 0;
+        if (ctx.medicalProfile() != null
+                && (ctx.medicalProfile().hypertensionGuard() || ctx.medicalProfile().cardiorespiratoryCaution())) {
+            medicalExtraRest += 15;
+        }
+
         int compoundRest = clampAndRoundRest(
-                baseCompound + ageAdjustment + recoveryAdjustment + goalAdjustment + paceAdjustment + fiberAdjustment + bmiCompoundAdjustment + durationAdjustment
+                baseCompound + ageAdjustment + recoveryAdjustment + goalAdjustment + paceAdjustment + fiberAdjustment + bmiCompoundAdjustment + durationAdjustment + medicalExtraRest
         );
         int accessoryRest = clampAndRoundRest(
-                baseAccessory + ageAdjustment + recoveryAdjustment + (paceAdjustment / 2) + (fiberAdjustment / 2) + durationAdjustment + femaleAccessoryRecoveryBonus
+                baseAccessory + ageAdjustment + recoveryAdjustment + (paceAdjustment / 2) + (fiberAdjustment / 2) + durationAdjustment + femaleAccessoryRecoveryBonus + (medicalExtraRest / 2)
         );
 
         return new RestCalibration(
@@ -2494,10 +2516,13 @@ public class LocalWorkoutEngine {
             int rehabWarmupScore = InjuryRehabCatalog.scoreRehabWarmupMatch(c.exercise(), ctx.injuryFlags(), isLowerDay, isUpperDay);
             score += rehabWarmupScore;
 
-            // Real curated mobility exercises & sport-specific prehab drills
+            // Real curated mobility exercises, active mobility vs static flexibility separation & sport prehab
             if (c.exercise().getExternalId() != null && c.exercise().getExternalId().startsWith("mob-")) {
                 score += 24;
             }
+            score += HumanKinesiologyAndExerciseBrain.scoreForGoalAndStimulus(
+                    c.kinesiology(), ctx.goal(), false, true
+            );
             if (!ctx.practicedSports().isEmpty()) {
                 score += SportsPerformanceCatalog.scoreMobilityForSports(c.exercise(), ctx.practicedSports(), isLowerDay, isUpperDay);
             }
@@ -3841,6 +3866,19 @@ public class LocalWorkoutEngine {
             score -= 20;
         }
 
+        // Clinical Exercise Medicine & Human Kinesiology Brain scoring (every exercise evaluated!)
+        score += SportsMedicineKnowledgeEngine.scoreMedicalSuitability(
+                candidate.exercise(),
+                bio,
+                ctx.medicalProfile()
+        );
+        score += HumanKinesiologyAndExerciseBrain.scoreForGoalAndStimulus(
+                candidate.kinesiology(),
+                ctx.goal(),
+                ctx.stretchBiasedPreference(),
+                false
+        );
+
         // Sport-specific S&C exercise carryover for Brazil's top 12 sports
         if (!ctx.practicedSports().isEmpty()) {
             score += SportsPerformanceCatalog.scoreExerciseForSports(
@@ -3927,11 +3965,12 @@ public class LocalWorkoutEngine {
 
     private ClassifiedExercise classifyExercise(Exercise exercise) {
         BiomechanicsProfile bio = ExerciseBiomechanicsClassifier.classify(exercise);
+        KinesiologyProfile kin = HumanKinesiologyAndExerciseBrain.analyze(exercise);
         String bodyPart = exercise.getBodyPart();
         String target = exercise.getTargetMuscle();
         String nameEn = exercise.getNameEn().toLowerCase(Locale.ROOT);
         MuscleGroup primary = resolvePrimaryGroup(bodyPart, target, nameEn);
-        return new ClassifiedExercise(exercise, primary, bio);
+        return new ClassifiedExercise(exercise, primary, bio, kin);
     }
 
     private MuscleGroup resolvePrimaryGroup(String bodyPart, String target, String nameEn) {
@@ -4897,6 +4936,11 @@ public class LocalWorkoutEngine {
         if (ctx.cardioCaution()) {
             sb.append("Intensidade moderada e segura; recomendamos acompanhamento médico. ");
         }
+        if (ctx.medicalProfile() != null && ctx.medicalProfile().mastersOsteogenesisMode()) {
+            sb.append("Foco longevidade 50+: estímulo seguro para força, equilíbrio e saúde óssea. ");
+        } else if (ctx.medicalProfile() != null && ctx.medicalProfile().highBmiJointOffload()) {
+            sb.append("Seleção de baixo impacto para proteger joelhos e coluna. ");
+        }
 
         sb.append("Descanso: ").append(rest.compoundRest()).append("s principais / ")
                 .append(rest.accessoryRest()).append("s acessórios");
@@ -5253,14 +5297,16 @@ public class LocalWorkoutEngine {
             String progressionModel,
             List<SportProfile> practicedSports,
             String sportFocus,
-            boolean sportLowerConcurrentGuard
+            boolean sportLowerConcurrentGuard,
+            MedicalTrainingProfile medicalProfile
     ) {
     }
 
     private record ClassifiedExercise(
             Exercise exercise,
             MuscleGroup primaryGroup,
-            BiomechanicsProfile biomechanics
+            BiomechanicsProfile biomechanics,
+            KinesiologyProfile kinesiology
     ) {
         boolean compound() {
             return biomechanics.compound();

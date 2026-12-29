@@ -3,6 +3,9 @@ package com.fitraa.domain.exercise;
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier;
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.BiomechanicsProfile;
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.MovementPattern;
+import com.fitraa.domain.engine.HumanKinesiologyAndExerciseBrain;
+import com.fitraa.domain.engine.HumanKinesiologyAndExerciseBrain.KinesiologyProfile;
+import com.fitraa.domain.engine.HumanKinesiologyAndExerciseBrain.PrepModality;
 import com.fitraa.domain.engine.SportsPerformanceCatalog;
 import com.fitraa.domain.engine.SportsPerformanceCatalog.SportProfile;
 import com.fitraa.domain.model.Exercise;
@@ -52,20 +55,14 @@ public final class ExerciseSpecificationEngine {
         String text = nameEn + " " + namePt;
 
         BiomechanicsProfile bio = ExerciseBiomechanicsClassifier.classify(exercise);
+        KinesiologyProfile kin = HumanKinesiologyAndExerciseBrain.analyze(exercise);
 
-        boolean realMobility = extId.startsWith("mob-")
+        boolean realMobility = kin.prepModality() == PrepModality.ACTIVE_MOBILITY
+                || kin.prepModality() == PrepModality.STATIC_FLEXIBILITY
+                || extId.startsWith("mob-")
                 || nameEn.contains("stretch")
-                || nameEn.contains("mobility")
-                || nameEn.contains("open book")
-                || nameEn.contains("cat cow")
-                || nameEn.contains("pass through")
-                || nameEn.contains("wall slide")
-                || nameEn.contains("cossack")
-                || nameEn.contains("pigeon")
-                || nameEn.contains("frog")
-                || nameEn.contains("circles")
-                || nameEn.contains("leg swings")
-                || nameEn.contains("deep squat pry");
+                || nameEn.contains("mobility");
+        boolean staticFlexibility = kin.prepModality() == PrepModality.STATIC_FLEXIBILITY;
 
         boolean stabilityPrehab = nameEn.contains("external rotation")
                 || nameEn.contains("internal rotation")
@@ -172,8 +169,8 @@ public final class ExerciseSpecificationEngine {
         String roleKey;
         String roleLabel;
         if (realMobility) {
-            roleKey = "MOBILITY";
-            roleLabel = "Mobilidade";
+            roleKey = staticFlexibility ? "FLEXIBILITY" : "MOBILITY";
+            roleLabel = staticFlexibility ? "Flexibilidade" : "Mobilidade";
         } else if (explosiveAthlete) {
             roleKey = "ATHLETE_EXPLOSIVE";
             roleLabel = "Atleta · Explosão";
@@ -195,7 +192,7 @@ public final class ExerciseSpecificationEngine {
         Set<String> hints = new LinkedHashSet<>();
 
         if (realMobility) {
-            hints.add("Mobilidade real");
+            hints.add(staticFlexibility ? "Flexibilidade e alongamento" : "Mobilidade real");
             if (text.contains("ankle") || text.contains("tornozelo") || text.contains("calf")) {
                 hints.add("Bom para agachar e saltar melhor");
             } else if (text.contains("hip") || text.contains("quadril") || text.contains("adductor") || text.contains("frog") || text.contains("pigeon") || text.contains("cossack")) {

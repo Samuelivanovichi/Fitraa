@@ -1,7 +1,11 @@
 package com.fitraa.domain.engine;
 
 import com.fitraa.domain.engine.ExerciseBiomechanicsClassifier.BiomechanicsProfile;
+import com.fitraa.domain.engine.HumanKinesiologyAndExerciseBrain;
 import com.fitraa.domain.engine.InjuryGuardrailEngine.InjuryArea;
+import com.fitraa.domain.engine.SportsMedicineKnowledgeEngine;
+import com.fitraa.domain.engine.SportsMedicineKnowledgeEngine.MedicalTrainingProfile;
+import com.fitraa.domain.engine.SportsPerformanceCatalog.SportPhysiologyBrief;
 import com.fitraa.domain.engine.SportsPerformanceCatalog.SportProfile;
 import com.fitraa.domain.model.WorkoutItemRole;
 import com.fitraa.domain.engine.ProgressionCoachEngine.CoachAction;
@@ -505,6 +509,66 @@ public final class AdaptiveRoutineIntelligenceEngine {
             ));
         }
 
+        // Structural Lower-Body Anterior vs Posterior Balance Check (protects knees, ACL & hamstrings)
+        double quadSets = plannedWeeklyByMuscle.getOrDefault("quads", 0.0);
+        double posteriorLegSets = plannedWeeklyByMuscle.getOrDefault("hamstrings", 0.0)
+                + plannedWeeklyByMuscle.getOrDefault("glutes", 0.0) * 0.5;
+        if (quadSets >= 8.0 && posteriorLegSets < quadSets * 0.5) {
+            alerts.add(new RoutineAssistanceAlert(
+                    "QUAD_HAMSTRING_IMBALANCE",
+                    "WARNING",
+                    tr(lang, "Desequilíbrio entre frente e trás da coxa", "Quad vs hamstring volume imbalance", "Desequilibrio cuádriceps vs isquiotibiales"),
+                    tr(lang,
+                            "Sua ficha tem cerca de " + Math.round(quadSets) + " séries de quadríceps para apenas " + Math.round(posteriorLegSets)
+                                    + " de cadeia posterior. Posteriores fortes protegem joelhos, LCA e lombar.",
+                            "Your split schedules ~" + Math.round(quadSets) + " quad sets vs only " + Math.round(posteriorLegSets)
+                                    + " posterior-chain sets. Balanced hamstrings protect knees and ACL.",
+                            "Tu rutina tiene mucho más cuádriceps que cadena posterior; equilibrarlos protege rodillas y LCA."),
+                    tr(lang,
+                            "Inclua 3–4 séries semanais de mesa/cadeira flexora ou stiff/RDL controlado.",
+                            "Add 3–4 weekly sets of leg curls or Romanian deadlifts.",
+                            "Añade 3–4 series semanales de curl femoral o peso muerto rumano.")
+            ));
+        }
+
+        // Clinical / Medical Sports Physiology Guardrail Audit (High BMI, Masters 50+, Sleep/CNS recovery)
+        if (user != null) {
+            BigDecimal userBmi = null;
+            if (user.getWeightKg() != null && user.getHeightCm() != null && user.getHeightCm().doubleValue() > 80) {
+                double hm = user.getHeightCm().doubleValue() / 100.0;
+                userBmi = BigDecimal.valueOf(user.getWeightKg().doubleValue() / (hm * hm)).setScale(1, RoundingMode.HALF_UP);
+            }
+            int userAge = user.getAge() != null ? user.getAge() : 28;
+            MedicalTrainingProfile med = SportsMedicineKnowledgeEngine.evaluate(
+                    userBmi,
+                    userAge,
+                    user.getSex(),
+                    user.getSleepHoursAvg(),
+                    user.getStressLevel(),
+                    user.getRecoveryCapacity(),
+                    userInjuries,
+                    false,
+                    false,
+                    false,
+                    !userInjuries.isEmpty()
+            );
+            if (med.cnsEndocrineRecoveryGuard() && overMrvMuscles.isEmpty() && completed28 >= 4) {
+                alerts.add(new RoutineAssistanceAlert(
+                        "MEDICAL_CNS_SLEEP_GUARD",
+                        "INFO",
+                        tr(lang, "Atenção ao sono e recuperação do sistema nervoso", "Watch sleep & nervous-system recovery", "Cuida el sueño y recuperación"),
+                        tr(lang,
+                                "Com sono curto ou estresse elevado, o corpo acumula fadiga mais rápido e ganha menos força/massa se você for até a falha em todas as séries.",
+                                "With short sleep or high stress, systemic fatigue accumulates faster when pushing every set to failure.",
+                                "Con poco sueño o estrés alto, la fatiga sistémica sube más rápido si entrenas siempre al fallo."),
+                        tr(lang,
+                                "Mantenha 1–2 repetições na reserva e priorize exercícios estáveis até normalizar o descanso.",
+                                "Leave 1–2 reps in reserve and favor stable lifts until sleep recovers.",
+                                "Deja 1–2 repeticiones en reserva hasta recuperar el descanso.")
+                ));
+            }
+        }
+
         // Sport-specific routine coverage & mobility audit for Brazil's 12 sports
         List<SportProfile> userSports = SportsPerformanceCatalog.parseSports(
                 user != null ? user.getPracticedSports() : List.of()
@@ -663,6 +727,64 @@ public final class AdaptiveRoutineIntelligenceEngine {
     ) {
         AppLanguage lang = language != null ? language : (user != null ? user.getAppLanguage() : AppLanguage.PT_BR);
         String q = InjuryGuardrailEngine.normalize(rawQuestion == null ? "" : rawQuestion);
+
+        // 0a. SPORTS PERFORMANCE & 12 MAJOR BRAZILIAN SPORTS KNOWLEDGE BASE
+        SportProfile askedSport = matchSportInQuestion(q);
+        if (askedSport != null) {
+            SportPhysiologyBrief phys = SportsPerformanceCatalog.getPhysiologyBrief(askedSport.code());
+            String answerBody = phys != null
+                    ? askedSport.shortSummaryPt() + " Sistemas energéticos: " + phys.energySystemsPt()
+                            + " Principais riscos médicos: " + phys.topMedicalInjuryRisksPt()
+                            + " Estratégia de treino: " + phys.strengthPowerPrescriptionPt()
+                    : askedSport.coachingFocusPt();
+            List<String> steps = phys != null
+                    ? List.of(
+                            "Mobilidade ativa ANTES do treino: " + phys.preWorkoutActiveMobilityPt(),
+                            "Flexibilidade DEPOIS do treino/jogo: " + phys.postWorkoutFlexibilityPt(),
+                            askedSport.manualBuilderTipPt()
+                    )
+                    : List.of(askedSport.manualBuilderTipPt());
+            return new CoachAnswer(
+                    "SPORT_" + askedSport.code(),
+                    tr(lang, "Preparação Física para " + askedSport.namePt(), "Strength & Conditioning for " + askedSport.nameEn(), "Preparación para " + askedSport.namePt()),
+                    answerBody,
+                    steps
+            );
+        }
+
+        // 0b. EXERCISE MEDICINE & MEDICAL CONDITIONS (Hypertension, Diabetes, Asthma, Obesity/BMI, 50+/Osteopenia)
+        if (containsAny(q, "hipertensao", "pressao alta", "diabete", "glicemia", "asma", "obesidade", "idoso", "osteoporose", "osteopenia", "sarcopenia", "gravidez", "gestante", "medicina", "cardiaco", "hypertension", "diabetes", "asthma")) {
+            return new CoachAnswer(
+                    "EXERCISE_MEDICINE",
+                    tr(lang, "Medicina do Exercício e Adaptação Clínica do Treino", "Exercise Medicine & Clinical Training Adaptation", "Medicina del Ejercicio"),
+                    tr(lang,
+                            "O treinamento de força bem prescrito é ferramenta médica de primeira linha (ACSM / AHA): melhora sensibilidade à insulina (diabetes), reduz pressão arterial de repouso (hipertensão), aumenta densidade mineral óssea (osteopenia/50+) e preserva massa magra. Cada condição exige regras específicas: na hipertensão, evite manobra de Valsalva/cargas máximas 1–3RM e expire na fase de força; em asma/dispneia, faça aquecimento gradual de 6–8 min e evite tiros extremos; em IMC elevado, proteja cartilagens trocando saltos por máquinas e cadeia fechada estável; em gestação ou cardiopatia, siga liberação obstétrica/cardiológica.",
+                            "Properly prescribed resistance training is first-line clinical medicine (ACSM/AHA): it improves insulin sensitivity, lowers resting blood pressure, builds bone mineral density, and reverses sarcopenia while respecting hemodynamic and joint-loading guardrails.",
+                            "El entrenamiento de fuerza prescrito con criterio clínico mejora presión arterial, sensibilidad a la insulina y densidad ósea respetando seguridad cardiovascular y articular."),
+                    List.of(
+                            tr(lang, "Hipertensão: 8–15 reps, RPE ≤ 8, respiração contínua (nunca prender o ar sob carga) e pausas confortáveis.", "Hypertension: 8–15 reps, RPE ≤ 8, steady breathing (no Valsalva) and adequate rest.", "Hipertensión: 8–15 reps, respiración continua sin Valsalva."),
+                            tr(lang, "Diabetes / Resistência à insulina: combine musculação regular + caminhada pós-refeição; monitore glicemia e hidratação.", "Diabetes: pair regular strength sessions with post-meal walking and glucose/hydration monitoring.", "Diabetes: combina fuerza regular con caminatas suaves."),
+                            tr(lang, "50+ / Osteopenia / Artrose: cargas progressivas controladas sem impacto balístico, trabalho unilateral para equilíbrio e acompanhamento médico regular.", "50+ / Bone health: controlled progressive resistance without high-impact jumping plus unilateral balance work.", "50+ / Salud ósea: fuerza controlada sin impacto más equilibrio unilateral.")
+                    )
+            );
+        }
+
+        // 0c. MOBILITY VS FLEXIBILITY & STRENGTH VS HYPERTROPHY PHYSIOLOGY
+        if (containsAny(q, "flexibilidade", "diferenca", "forca ou hipertrofia", "forca vs hipertrofia", "anatomia", "flexibility", "strength vs hypertrophy")) {
+            return new CoachAnswer(
+                    "KINESIOLOGY_SCIENCE",
+                    tr(lang, "Cinesiologia: Mobilidade vs Flexibilidade e Força vs Hipertrofia", "Kinesiology: Mobility vs Flexibility & Strength vs Hypertrophy", "Cinesiología Aplicada"),
+                    tr(lang,
+                            "Mobilidade é a capacidade ativa do sistema nervoso de controlar uma articulação até o final da amplitude (ideal ANTES do treino — ex.: tornozelo na parede, 90/90, Open Book). Flexibilidade é o alongamento passivo do tecido muscular (ideal APÓS o treino ou em horários separados, pois alongamento estático longo >60s logo antes de cargas máximas ou saltos reduz temporariamente a explosão). Já Força máxima prioriza adaptações neurais (3–6 reps, pausas de 2–3 min, intenção explosiva), enquanto Hipertrofia maximiza tensão mecânica e volume controlado (6–15 reps, 1–2 reps na reserva, 10–18 séries/semana por músculo, explorando posições alongadas).",
+                            "Mobility is active neuromuscular control through end-range ROM (best BEFORE training). Flexibility is passive tissue length (best AFTER training so prolonged holds don't blunt power). Maximal strength prioritizes neural drive (3–6 reps, 2–3 min rest), while hypertrophy maximizes mechanical tension across 6–15 reps and stretched ranges.",
+                            "Movilidad es control articular activo (ideal antes de entrenar); flexibilidad es estiramiento pasivo (ideal después). Fuerza usa 3–6 reps con pausas largas; hipertrofia 6–15 reps con tensión mecánica controlada."),
+                    List.of(
+                            tr(lang, "Antes do treino: 3–5 min de mobilidade ativa + pré-ativação (ex.: manguito, Dead Bug, dorsiflexão).", "Pre-workout: 3–5 min active mobility + activation drills.", "Antes: 3–5 min de movilidad activa y pre-activación."),
+                            tr(lang, "Depois do treino: alongamentos estáticos de 30–45s nos grupos mais encurtados (psoas, peitoral, posteriores).", "Post-workout: 30–45s static stretches on tight muscles.", "Después: estiramientos estáticos suaves de 30–45s."),
+                            tr(lang, "Use as especificações em cada exercício do catálogo para ver rapidamente se o foco é Mobilidade, Força, Explosão ou Hipertrofia.", "Use each exercise's visual specs in the catalog to immediately see Mobility, Strength, Power, or Hypertrophy transfer.", "Revisa las etiquetas de cada ejercicio para elegir según tu objetivo.")
+                    )
+            );
+        }
 
         // 0. CLINICAL PHYSIOTHERAPY & INJURY REHABILITATION KNOWLEDGE BASE
         if (containsAny(q, "tornozelo", "entorse", "aquiles", "fascite", "plantar", "canelite", "ankle", "achilles")) {
@@ -1149,6 +1271,23 @@ public final class AdaptiveRoutineIntelligenceEngine {
                     "After " + weeks + " weeks on the same variation, rotating " + cur + " to " + next + " keeps training fresh and spares joints.",
                     "Tras " + weeks + " semanas, rotar " + cur + " por " + next + " renueva el estímulo.");
         };
+    }
+
+    private static SportProfile matchSportInQuestion(String q) {
+        if (q == null || q.isBlank()) return null;
+        if (containsAny(q, "futsal", "society")) return SportsPerformanceCatalog.findByCode("FUTSAL");
+        if (containsAny(q, "futevolei", "altinha", "areia")) return SportsPerformanceCatalog.findByCode("FUTEVOLEI_AREIA");
+        if (containsAny(q, "futebol", "soccer", "chute")) return SportsPerformanceCatalog.findByCode("FUTEBOL");
+        if (containsAny(q, "volei", "volleyball", "cortada", "salto vertical")) return SportsPerformanceCatalog.findByCode("VOLEI");
+        if (containsAny(q, "basquete", "basketball", "enterrada")) return SportsPerformanceCatalog.findByCode("BASQUETE");
+        if (containsAny(q, "corrida", "correr", "maratona", "atletismo", "running")) return SportsPerformanceCatalog.findByCode("CORRIDA");
+        if (containsAny(q, "jiu", "bjj", "mma", "luta", "judo", "boxe", "muay thai", "karate")) return SportsPerformanceCatalog.findByCode("LUTAS_JIU_JITSU");
+        if (containsAny(q, "natacao", "nadar", "piscina", "swimming")) return SportsPerformanceCatalog.findByCode("NATACAO");
+        if (containsAny(q, "ciclismo", "bike", "bicicleta", "pedalar", "mtb")) return SportsPerformanceCatalog.findByCode("CICLISMO");
+        if (containsAny(q, "beach tennis", "tenis", "padel", "raquete", "tennis")) return SportsPerformanceCatalog.findByCode("TENIS_BEACH_TENNIS");
+        if (containsAny(q, "handebol", "handball")) return SportsPerformanceCatalog.findByCode("HANDEBOL");
+        if (containsAny(q, "skate", "surfe", "surf", "prancha")) return SportsPerformanceCatalog.findByCode("SKATE_SURFE");
+        return null;
     }
 
     private static boolean containsAny(String haystack, String... needles) {

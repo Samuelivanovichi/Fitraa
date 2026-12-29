@@ -69,11 +69,8 @@ jobs:
           TAG="v${APP_VERSION}"
           # Padrão fixo de notas de atualização: lista curta, direta e humanizada
           NOTES=$(printf '%s\n' \
-            "- Bug corrigido: stories agora expiram estritamente em 24 horas sem permanecer no cache;" \
-            "- Novidade: 8 reações mais criativas e animadas nos stories e feed;" \
-            "- Novidade: classificação manual de Aquecimento e Mobilidade + 18 exercícios reais de mobilidade no catálogo;" \
-            "- Melhoria: filtros separados por músculo específico (bíceps, tríceps, antebraço, quadríceps, posterior etc.) com selos práticos e dicas na montagem manual;" \
-            "- Novidade: perfil esportivo dos 12 principais esportes do Brasil integrado à ficha técnica, questionários e análise de treinos.")
+            "- Melhoria: reações dos stories e feed redesenhadas como ícones básicos e unissex (somente desenho, sem texto);" \
+            "- Melhoria: motor de treinos aprofundado com medicina do exercício, anatomia/cinesiologia, mobilidade ativa vs flexibilidade e fisiologia dos 12 esportes.")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" FITRAA.apk --clobber
           else

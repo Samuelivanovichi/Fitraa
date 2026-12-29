@@ -282,6 +282,120 @@ public final class SportsPerformanceCatalog {
             )
     );
 
+    public record SportPhysiologyBrief(
+            String sportCode,
+            String energySystemsPt,
+            String topMedicalInjuryRisksPt,
+            String preWorkoutActiveMobilityPt,
+            String postWorkoutFlexibilityPt,
+            String strengthPowerPrescriptionPt
+    ) {
+    }
+
+    private static final Map<String, SportPhysiologyBrief> PHYSIOLOGY_BY_CODE = Map.ofEntries(
+            Map.entry("FUTEBOL", new SportPhysiologyBrief(
+                    "FUTEBOL",
+                    "Aeróbico intermitente (60%) + Glicolítico anaeróbico (25%) + ATP-CP em arrancadas e chutes (15%).",
+                    "Estiramento de isquiotibiais (posteriores), lesão de LCA sem contato, entorse de tornozelo e pubalgia (adutores).",
+                    "Pêndulo dinâmico de perna, mobilidade de quadril 90/90, dorsiflexão de tornozelo e Prancha Copenhagen (FIFA 11+).",
+                    "Alongamento de posteriores, flexores de quadril (psoas) e adutores (Posição do Sapo) após jogos/treinos.",
+                    "Força unilateral (búlgaro, afundo), excêntrica de posteriores (RDL/flexora) em 4–8 reps + potência sem excesso de fadiga antes de partidas."
+            )),
+            Map.entry("FUTSAL", new SportPhysiologyBrief(
+                    "FUTSAL",
+                    "ATP-CP de arrancada curta 5–15m (35%) + Glicolítico intenso (45%) + Aeróbico de recuperação (20%).",
+                    "Pubalgia/adutores, tendinite patelar em quadra dura, canelite/tornozelo e estiramento de panturrilha.",
+                    "Mobilidade de tornozelo na parede, elevação de tibial anterior, Agachamento Cossaco lateral e Copenhagen.",
+                    "Posição do Sapo (virilha), alongamento de panturrilha/sóleo e piriforme (Posição do Pombo).",
+                    "Força excêntrica para freadas rápidas, unilateral de perna (6–10 reps), tibial/sóleo e core antirrotacional."
+            )),
+            Map.entry("VOLEI", new SportPhysiologyBrief(
+                    "VOLEI",
+                    "ATP-CP explosivo de saltos e cortadas (85%) + Aeróbico de recuperação entre pontos (15%).",
+                    "Tendinite patelar (joelho de saltador), entorse lateral de tornozelo e impacto do manguito rotador (ombro).",
+                    "Dorsiflexão de tornozelo na parede, elevação de tibial, Wall Slide escapular, Open Book torácico e rotação externa de ombro.",
+                    "Alongamento de flexores de quadril, peitoral/ombro anterior e panturrilha após os jogos.",
+                    "Força máxima + impulsão (agachamento, búlgaro, panturrilha 4–6 reps com subida rápida) + HSR 3-1-2-0 para tendão patelar e manguito."
+            )),
+            Map.entry("BASQUETE", new SportPhysiologyBrief(
+                    "BASQUETE",
+                    "ATP-CP em saltos e arrancadas (50%) + Glicolítico de transições (35%) + Aeróbico (15%).",
+                    "Entorse de tornozelo, lesão de LCA em desaceleração, tendinite patelar e sobrecarga lombar de contato.",
+                    "Tornozelo na parede, tibial anterior, Agachamento Cossaco, Agachamento Profundo e Dead Bug.",
+                    "Posição do Pombo (glúteo/quadril), psoas e posteriores após quadra.",
+                    "Força de pernas e impulsão (4–8 reps), estabilidade lateral de quadril/tornozelo e força de tronco/empurrar para duelos físicos."
+            )),
+            Map.entry("CORRIDA", new SportPhysiologyBrief(
+                    "CORRIDA",
+                    "Aeróbico oxidativo predominante (80–90%) + Rigidez elástica neuromuscular do tendão de Aquiles (10–20%).",
+                    "Canelite (síndrome do estresse tibial medial), joelho de corredor (PFPS/ITBS), tendinite de Aquiles e fascite plantar.",
+                    "Dorsiflexão de tornozelo, elevação de tibial, pêndulo dinâmico de perna e ativação de glúteo médio.",
+                    "Flexores de quadril (psoas), Posição do Pombo (piriforme) e panturrilha/sóleo após corridas longas.",
+                    "Força pesada com baixo volume (2–3 séries de 5–8 reps) para melhorar economia de corrida sem hipertrofia pesada que atrapalhe a passada."
+            )),
+            Map.entry("LUTAS_JIU_JITSU", new SportPhysiologyBrief(
+                    "LUTAS_JIU_JITSU",
+                    "Glicolítico lático intenso (50%) + Aeróbico de sustentação de round (30%) + ATP-CP em quedas/explosões (20%).",
+                    "Sobrecarga lombar e cervical, entorse de joelho (LCM/LCA), impacto/acromioclavicular de ombro e tendinite de cotovelo/punho.",
+                    "Quadril 90/90, Abertura Torácica Open Book, preparação de punhos e Maior Alongamento do Mundo.",
+                    "Posição do Sapo (guarda), Posição do Pombo, rotação torácica e antebraços pós-tatame.",
+                    "Puxadas e pegada de alta força relativa (4–8 reps), extensão explosiva de quadril (ponte/terra), core rotacional e estabilidade escapular."
+            )),
+            Map.entry("NATACAO", new SportPhysiologyBrief(
+                    "NATACAO",
+                    "Aeróbico e glicolítico combinados conforme distância (50m–1500m) + ATP-CP em saídas e viradas.",
+                    "Ombro de nadador (impacto subacromial/manguito), dor lombar por hiperextensão e joelho de peito.",
+                    "Passada de ombro com elástico, Wall Slide escapular, Abertura Torácica Open Book e Dead Bug.",
+                    "Abertura de peitoral, dorsais e mobilidade de flexão plantar de tornozelo pós-piscina.",
+                    "Tração dorsal e tríceps (6–10 reps), manguito/deltoide posterior toda semana, core streamline e força de perna para saídas."
+            )),
+            Map.entry("CICLISMO", new SportPhysiologyBrief(
+                    "CICLISMO",
+                    "Aeróbico sustentado de alta potência (75–85%) + Glicolítico em subidas e sprints (15–25%).",
+                    "Lombalgia e cervicalgia por postura flexionada, encurtamento severo de psoas/peitoral e dor anterior de joelho.",
+                    "Gato e Camelo, Abertura Torácica Open Book, Bird-Dog e ativação de glúteos antes do treino.",
+                    "Alongamento de psoas (Couch Stretch), peitoral e Posição do Pombo após pedais longos.",
+                    "Força de quadríceps e glúteos unilaterais (5–8 reps) para subir potência de torque + remadas e core isométrico para postura."
+            )),
+            Map.entry("TENIS_BEACH_TENNIS", new SportPhysiologyBrief(
+                    "TENIS_BEACH_TENNIS",
+                    "ATP-CP explosivo de saque e trocas rápidas (70%) + Aeróbico entre pontos (30%).",
+                    "Epicondilite lateral/medial (cotovelo de tenista), manguito rotador, lombalgia rotacional e tornozelo na areia/quadra.",
+                    "Open Book torácico, Wall Slide escapular, preparação de punhos, Agachamento Cossaco e tornozelo.",
+                    "Alongamento excêntrico suave de antebraços, ombro posterior e adutores após partidas.",
+                    "Potência rotacional de core (woodchop/pallof), rotação externa de ombro, antebraço HSR (3-1-2-0) e força lateral de perna."
+            )),
+            Map.entry("HANDEBOL", new SportPhysiologyBrief(
+                    "HANDEBOL",
+                    "ATP-CP em saltos e arremessos (45%) + Glicolítico de contra-ataques (35%) + Aeróbico (20%).",
+                    "Ombro de arremessador (manguito/labrum), lesão de LCA em aterrissagem unilateral e entorse de tornozelo.",
+                    "Wall Slide escapular, Open Book torácico, rotação externa de ombro, tornozelo e Prancha Copenhagen.",
+                    "Peitoral, rotadores internos de ombro, posteriores e adutores após quadra.",
+                    "Força unilateral explosiva (búlgaro/step-up), proteção posterior de LCA (RDL/flexora), core rotacional e manguito."
+            )),
+            Map.entry("FUTEVOLEI_AREIA", new SportPhysiologyBrief(
+                    "FUTEVOLEI_AREIA",
+                    "ATP-CP concêntrico intenso na areia fofa (65%) + Glicolítico/Aeróbico de ralis (35%).",
+                    "Sobrecarga de Aquiles/panturrilha, estiramento de posterior/adutor em chutes altos e fadiga lombar.",
+                    "Quadril 90/90, pêndulo dinâmico de perna, mobilidade de tornozelo e elevação de tibial.",
+                    "Posição do Sapo, posteriores de coxa e panturrilha/sóleo após areia.",
+                    "Força concêntrica de glúteos, quadríceps e panturrilha (6–10 reps) + mobilidade ampla de quadril e core firme."
+            )),
+            Map.entry("SKATE_SURFE", new SportPhysiologyBrief(
+                    "SKATE_SURFE",
+                    "Surfe: resistência dorsal de remada (60%) + ATP-CP no pop-up e manobras (40%). Skate: ATP-CP e absorção de impacto.",
+                    "Surfe: ombro/manguito e extensão lombar. Skate: entorse de tornozelo, joelho em aterrissagens e punhos.",
+                    "Maior Alongamento do Mundo, Agachamento Profundo, Open Book torácico, passada de ombro e tornozelo.",
+                    "Peitoral/ombros, flexores de quadril e panturrilha após sessão.",
+                    "Remadas/puxadas + flexão explosiva (pop-up), força unilateral de perna, tibial/tornozelo e equilíbrio de core."
+            ))
+    );
+
+    public static SportPhysiologyBrief getPhysiologyBrief(String rawCode) {
+        SportProfile found = findByCode(rawCode);
+        return found != null ? PHYSIOLOGY_BY_CODE.get(found.code()) : null;
+    }
+
     private static final Map<String, SportProfile> BY_CODE;
 
     static {

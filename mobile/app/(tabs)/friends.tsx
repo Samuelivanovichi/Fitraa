@@ -47,6 +47,10 @@ import { useAuth } from "../../src/contexts/AuthContext";
 import { useTheme } from "../../src/contexts/ThemeContext";
 import { AvatarView } from "../../src/components/AvatarView";
 import { AppSheetModal, ConfirmDialog } from "../../src/components/AppModal";
+import {
+  ReactionIcon,
+  UNISEX_REACTIONS,
+} from "../../src/components/ReactionIcons";
 import { socialApi } from "../../src/lib/endpoints";
 import { resolveMediaUrl } from "../../src/lib/apiClient";
 import {
@@ -91,25 +95,6 @@ interface StoryProfileGroup {
 }
 
 const STORY_MAX_MS = 24 * 60 * 60 * 1000;
-
-interface CreativeReactionSpec {
-  key: ReactionEmoji;
-  emoji: string;
-  label: string;
-  hypeText: string;
-  tint: string;
-}
-
-const REACTIONS: CreativeReactionSpec[] = [
-  { key: "FIRE", emoji: "🔥", label: "Pegando fogo", hypeText: "Pegando fogo!", tint: "#F97316" },
-  { key: "MUSCLE", emoji: "💪", label: "Brabo", hypeText: "Treino brabo!", tint: "#EF4444" },
-  { key: "ROCKET", emoji: "🚀", label: "Voando", hypeText: "Evolução voando!", tint: "#3B82F6" },
-  { key: "TROPHY", emoji: "🏆", label: "Lenda", hypeText: "Nível lenda!", tint: "#EAB308" },
-  { key: "SHOCK", emoji: "⚡", label: "Sinistro", hypeText: "Carga sinistra!", tint: "#A855F7" },
-  { key: "CROWN", emoji: "👑", label: "Rei", hypeText: "Rei do treino!", tint: "#F59E0B" },
-  { key: "CLAP", emoji: "👏", label: "Respeito", hypeText: "Máximo respeito!", tint: "#10B981" },
-  { key: "HEART", emoji: "❤️", label: "Inspirou", hypeText: "Inspirou demais!", tint: "#EC4899" },
-];
 
 const REPORT_REASONS: { key: ReportReasonCategory; label: string }[] = [
   { key: "SEXUAL_CONTENT", label: "Conteúdo sexual / nudez" },
@@ -185,12 +170,10 @@ export default function FriendsScreen() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // Floating animated emoji burst when reacting to a Story
+  // Floating animated unisex reaction icon burst when reacting to a Story (no text)
   const [storyBurst, setStoryBurst] = useState<{
     id: number;
-    emoji: string;
-    hypeText: string;
-    tint: string;
+    type: ReactionEmoji;
   } | null>(null);
   const burstAnim = useRef(new Animated.Value(0)).current;
 
@@ -394,18 +377,14 @@ export default function FriendsScreen() {
 
   const triggerStoryReactionBurst = useCallback(
     (reaction: ReactionEmoji) => {
-      const spec = REACTIONS.find((r) => r.key === reaction);
-      if (!spec) return;
       setStoryBurst({
         id: Date.now(),
-        emoji: spec.emoji,
-        hypeText: spec.hypeText,
-        tint: spec.tint,
+        type: reaction,
       });
       burstAnim.setValue(0);
       Animated.timing(burstAnim, {
         toValue: 1,
-        duration: 850,
+        duration: 780,
         useNativeDriver: true,
       }).start(() => {
         setStoryBurst(null);
@@ -1290,12 +1269,8 @@ export default function FriendsScreen() {
                         </Text>
                       ) : null}
 
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        contentContainerStyle={styles.reactionScrollRow}
-                      >
-                        {REACTIONS.map(({ key, emoji, label, tint }) => {
+                      <View style={styles.unisexReactRow}>
+                        {UNISEX_REACTIONS.map(({ key, tint }) => {
                           const count = post.reactionCounts?.[key] ?? 0;
                           const active = post.myReaction === key;
                           return (
@@ -1303,30 +1278,31 @@ export default function FriendsScreen() {
                               key={key}
                               onPress={() => handleReact(post.id, key, false)}
                               style={[
-                                styles.reactionPillBtn,
+                                styles.unisexFeedBtn,
                                 {
                                   backgroundColor: active
-                                    ? `${tint}24`
+                                    ? `${tint}22`
                                     : colors.surfaceAlt,
                                   borderColor: active ? tint : colors.border,
                                 },
                               ]}
                             >
-                              <Text style={{ fontSize: 15 }}>{emoji}</Text>
-                              <Text
-                                style={{
-                                  color: active ? tint : colors.inkSecondary,
-                                  fontSize: 11.5,
-                                  fontWeight: active ? "800" : "700",
-                                }}
-                              >
-                                {label}
-                                {count > 0 ? ` · ${count}` : ""}
-                              </Text>
+                              <ReactionIcon type={key} size={22} />
+                              {count > 0 ? (
+                                <Text
+                                  style={{
+                                    color: active ? tint : colors.inkSecondary,
+                                    fontSize: 11.5,
+                                    fontWeight: "800",
+                                  }}
+                                >
+                                  {count}
+                                </Text>
+                              ) : null}
                             </Pressable>
                           );
                         })}
-                      </ScrollView>
+                      </View>
 
                       <Pressable
                         onPress={() => void openCommentsForPost(post)}
@@ -1871,7 +1847,7 @@ export default function FriendsScreen() {
                 <Pressable style={{ flex: 1.5 }} onPress={handleStoryNext} />
               </View>
 
-              {/* Floating creative reaction burst overlay */}
+              {/* Floating drawn reaction burst overlay (somente desenho, sem texto) */}
               {storyBurst ? (
                 <Animated.View
                   pointerEvents="none"
@@ -1886,35 +1862,25 @@ export default function FriendsScreen() {
                         {
                           translateY: burstAnim.interpolate({
                             inputRange: [0, 1],
-                            outputRange: [28, -90],
+                            outputRange: [24, -86],
                           }),
                         },
                         {
                           scale: burstAnim.interpolate({
-                            inputRange: [0, 0.25, 1],
-                            outputRange: [0.6, 1.15, 1.0],
+                            inputRange: [0, 0.28, 1],
+                            outputRange: [0.55, 1.25, 1.0],
                           }),
                         },
                       ],
                     },
                   ]}
                 >
-                  <Text style={{ fontSize: 54 }}>{storyBurst.emoji}</Text>
-                  <View
-                    style={[
-                      styles.storyBurstPill,
-                      { backgroundColor: `${storyBurst.tint}EE` },
-                    ]}
-                  >
-                    <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "900" }}>
-                      {storyBurst.hypeText}
-                    </Text>
-                  </View>
+                  <ReactionIcon type={storyBurst.type} size={68} />
                 </Animated.View>
               ) : null}
             </View>
 
-            {/* Caption + Creative 8 Reactions + Comment bar */}
+            {/* Caption + 6 Unisex Drawn Reactions (somente desenho, sem texto) + Comment bar */}
             <View style={styles.storyBottom}>
               {activeStory.caption ? (
                 <Text style={{ color: "#FFFFFF", fontSize: 14, marginBottom: 10 }}>
@@ -1922,12 +1888,8 @@ export default function FriendsScreen() {
                 </Text>
               ) : null}
 
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 8, marginBottom: 10, paddingRight: 8 }}
-              >
-                {REACTIONS.map(({ key, emoji, label, tint }) => {
+              <View style={styles.storyUnisexBar}>
+                {UNISEX_REACTIONS.map(({ key, tint }) => {
                   const active = activeStory.myReaction === key;
                   const count = activeStory.reactionCounts?.[key] ?? 0;
                   return (
@@ -1935,22 +1897,30 @@ export default function FriendsScreen() {
                       key={key}
                       onPress={() => handleReact(activeStory.id, key, true)}
                       style={[
-                        styles.storyReactPill,
+                        styles.storyIconReactBtn,
                         active && {
-                          backgroundColor: `${tint}DD`,
-                          borderColor: "#FFFFFF",
+                          backgroundColor: `${tint}44`,
+                          borderColor: tint,
                         },
                       ]}
                     >
-                      <Text style={{ fontSize: 17 }}>{emoji}</Text>
-                      <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "800" }}>
-                        {label}
-                        {count > 0 ? ` · ${count}` : ""}
-                      </Text>
+                      <ReactionIcon type={key} size={25} />
+                      {count > 0 ? (
+                        <View
+                          style={[
+                            styles.storyReactCountDot,
+                            { backgroundColor: active ? tint : "rgba(24,24,27,0.9)" },
+                          ]}
+                        >
+                          <Text style={{ color: "#FFFFFF", fontSize: 9.5, fontWeight: "900" }}>
+                            {count}
+                          </Text>
+                        </View>
+                      ) : null}
                     </Pressable>
                   );
                 })}
-              </ScrollView>
+              </View>
 
               <Pressable
                 onPress={() => void openCommentsForPost(activeStory, storyCursor)}
@@ -2639,6 +2609,53 @@ const styles = StyleSheet.create({
   feedFooter: { padding: 14, gap: 10 },
   reactionRow: { flexDirection: "row", gap: 8 },
   reactionScrollRow: { gap: 7, paddingVertical: 1 },
+  unisexReactRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  unisexFeedBtn: {
+    flex: 1,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+  },
+  storyUnisexBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginBottom: 10,
+  },
+  storyIconReactBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1.2,
+    borderColor: "rgba(255,255,255,0.22)",
+    backgroundColor: "rgba(255,255,255,0.12)",
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  storyReactCountDot: {
+    position: "absolute",
+    top: -5,
+    right: -3,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.45)",
+  },
   reactionPillBtn: {
     height: 35,
     paddingHorizontal: 11,

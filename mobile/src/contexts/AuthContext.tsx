@@ -39,8 +39,17 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   login: (payload: LoginRequest) => Promise<UserProfile>;
   register: (payload: RegisterRequest) => Promise<UserProfile>;
-  signInWithGoogleNative: (lgpdConsentAccepted?: boolean) => Promise<UserProfile>;
+  signInWithGoogleNative: (
+    lgpdConsentAccepted?: boolean,
+    healthDataConsentAccepted?: boolean
+  ) => Promise<UserProfile>;
   logout: () => Promise<void>;
+  logoutAll: () => Promise<void>;
+  deleteAccount: (payload: {
+    currentPassword?: string;
+    confirmEmail?: string;
+    confirmationPhrase?: string;
+  }) => Promise<void>;
   refreshProfile: () => Promise<UserProfile | null>;
   setUser: React.Dispatch<React.SetStateAction<UserProfile | null>>;
 }
@@ -158,7 +167,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signInWithGoogleNative = useCallback(
-    async (lgpdConsentAccepted = true) => {
+    async (lgpdConsentAccepted = true, healthDataConsentAccepted = false) => {
       ensureGoogleConfigured();
       try {
         await GoogleSignin.hasPlayServices({
@@ -182,6 +191,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const session = await authApi.loginWithGoogle({
           idToken,
           lgpdConsentAccepted,
+          healthDataConsentAccepted,
         });
         setUserState(session.user);
         setIsLoading(false);
@@ -228,6 +238,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const logoutAll = useCallback(async () => {
+    bumpSessionGeneration();
+    try {
+      await authApi.logoutAll();
+    } catch {
+      await applySession(null);
+    } finally {
+      setUserState(null);
+    }
+  }, []);
+
+  const deleteAccount = useCallback(
+    async (payload: {
+      currentPassword?: string;
+      confirmEmail?: string;
+      confirmationPhrase?: string;
+    }) => {
+      await profileApi.deleteAccount(payload);
+      bumpSessionGeneration();
+      setUserState(null);
+    },
+    []
+  );
+
   const refreshProfile = useCallback(async () => {
     try {
       const me = await profileApi.getMe();
@@ -247,6 +281,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       register,
       signInWithGoogleNative,
       logout,
+      logoutAll,
+      deleteAccount,
       refreshProfile,
       setUser,
     }),
@@ -257,6 +293,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       register,
       signInWithGoogleNative,
       logout,
+      logoutAll,
+      deleteAccount,
       refreshProfile,
       setUser,
     ]

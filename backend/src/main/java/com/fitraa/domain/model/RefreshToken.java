@@ -15,6 +15,7 @@ public class RefreshToken {
     private UUID replacedByTokenId;
     private final String userAgent;
     private final String ipAddress;
+    private final String clientType;
     private final Instant createdAt;
 
     public RefreshToken(
@@ -29,6 +30,22 @@ public class RefreshToken {
             String ipAddress,
             Instant createdAt
     ) {
+        this(id, userId, tokenHash, tokenFamilyId, expiresAt, revokedAt, replacedByTokenId, userAgent, ipAddress, "WEB", createdAt);
+    }
+
+    public RefreshToken(
+            UUID id,
+            UUID userId,
+            String tokenHash,
+            UUID tokenFamilyId,
+            Instant expiresAt,
+            Instant revokedAt,
+            UUID replacedByTokenId,
+            String userAgent,
+            String ipAddress,
+            String clientType,
+            Instant createdAt
+    ) {
         this.id = Objects.requireNonNull(id, "id must not be null");
         this.userId = Objects.requireNonNull(userId, "userId must not be null");
         this.tokenHash = Objects.requireNonNull(tokenHash, "tokenHash must not be null");
@@ -38,6 +55,7 @@ public class RefreshToken {
         this.replacedByTokenId = replacedByTokenId;
         this.userAgent = truncate(userAgent, 512);
         this.ipAddress = truncate(ipAddress, 64);
+        this.clientType = "MOBILE".equalsIgnoreCase(clientType) ? "MOBILE" : "WEB";
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt must not be null");
     }
 
@@ -50,6 +68,19 @@ public class RefreshToken {
             String userAgent,
             String ipAddress
     ) {
+        return issue(userId, tokenHash, tokenFamilyId, createdAt, expiresAt, userAgent, ipAddress, "WEB");
+    }
+
+    public static RefreshToken issue(
+            UUID userId,
+            String tokenHash,
+            UUID tokenFamilyId,
+            Instant createdAt,
+            Instant expiresAt,
+            String userAgent,
+            String ipAddress,
+            String clientType
+    ) {
         return new RefreshToken(
                 UUID.randomUUID(),
                 userId,
@@ -60,8 +91,17 @@ public class RefreshToken {
                 null,
                 userAgent,
                 ipAddress,
+                clientType,
                 createdAt
         );
+    }
+
+    public boolean isMobileClient() {
+        return "MOBILE".equals(clientType);
+    }
+
+    public String getClientType() {
+        return clientType;
     }
 
     public boolean isRevoked() {

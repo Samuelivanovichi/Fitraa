@@ -11,7 +11,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import {
   Calendar as CalendarIcon,
@@ -28,7 +28,9 @@ import {
   Zap,
 } from "lucide-react-native";
 import { useTheme } from "../../src/contexts/ThemeContext";
+import { useTutorial } from "../../src/contexts/TutorialContext";
 import { AppSheetModal, ConfirmDialog } from "../../src/components/AppModal";
+import { TutorialTarget } from "../../src/components/TutorialTarget";
 import {
   aiLocalApi,
   calendarApi,
@@ -52,8 +54,10 @@ import {
 } from "../../src/lib/sqliteCache";
 import {
   markLocalWindowDirty,
+  removeLocalSplit,
   subscribeLocalSync,
   syncFourMonthBundle,
+  upsertLocalSplitDetail,
 } from "../../src/lib/localWorkoutStore";
 import { fitraaNative } from "../../src/lib/nativeBridge";
 import type {
@@ -249,11 +253,31 @@ function swapReasonLabel(code: string | undefined): {
 
 export default function CalendarScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string }>();
   const { colors, hapticsEnabled } = useTheme();
+  const { subTabDirective } = useTutorial();
   const todayIso = useMemo(() => getTodayIsoDate(), []);
   const now = new Date();
 
-  const [tab, setTab] = useState<"CALENDAR" | "ROUTINES">("CALENDAR");
+  const [tab, setTab] = useState<"CALENDAR" | "ROUTINES">(() =>
+    params.tab === "ROUTINES" ? "ROUTINES" : "CALENDAR"
+  );
+
+  useEffect(() => {
+    if (params.tab === "ROUTINES") {
+      setTab("ROUTINES");
+    } else if (params.tab === "CALENDAR") {
+      setTab("CALENDAR");
+    }
+  }, [params.tab]);
+
+  useEffect(() => {
+    if (subTabDirective?.tab === "calendar") {
+      if (subTabDirective.subTab === "ROUTINES" || subTabDirective.subTab === "CALENDAR") {
+        setTab(subTabDirective.subTab);
+      }
+    }
+  }, [subTabDirective]);
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [calendar, setCalendar] = useState<AnnualCalendarView | null>(() =>
@@ -409,11 +433,35 @@ export default function CalendarScreen() {
       });
       setSheetView("NONE");
       setNewSplitName("");
+
+      // Atualiza RAM e SQLite IMEDIATAMENTE com a rotina recém-criada (0ms ao abrir o editor!)
+      const trainingDaysCount = created.days.filter((d) => !d.restDay).length;
+      const newSummary: WorkoutSplitSummaryView = {
+        id: created.id,
+        name: created.name,
+        description: created.description,
+        splitType: created.splitType,
+        daysPerWeek: created.daysPerWeek,
+        active: created.active,
+        generatedByLocalAi: created.generatedByLocalAi,
+        trainingDaysCount,
+        restDaysCount: Math.max(0, 7 - trainingDaysCount),
+        createdAt: created.createdAt,
+        updatedAt: created.updatedAt,
+      };
+      const updatedList = [
+        newSummary,
+        ...splits
+          .filter((s) => s.id !== created.id)
+          .map((s) => (created.active ? { ...s, active: false } : s)),
+      ];
+      setSplits(updatedList);
       markLocalWindowDirty();
       await Promise.all([
+        upsertLocalSplitDetail(created),
+        setCached("splits_list", updatedList),
         invalidateCachePrefix("workout_day_"),
         invalidateCachePrefix("calendar_"),
-        invalidateCachePrefix("splits_"),
       ]);
       void syncFourMonthBundle(true);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
@@ -438,12 +486,13 @@ export default function CalendarScreen() {
     setSheetBusy(true);
     setSheetError(null);
     try {
-      await sharesApi.importByCode(importCode.trim(), {
+      const imported = await sharesApi.importByCode(importCode.trim(), {
         activate: true,
         calendarYear: year,
       });
       markLocalWindowDirty();
       await Promise.all([
+        upsertLocalSplitDetail(imported),
         invalidateCachePrefix("workout_day_"),
         invalidateCachePrefix("calendar_"),
         invalidateCachePrefix("splits_"),
@@ -451,7 +500,6 @@ export default function CalendarScreen() {
       setSheetView("NONE");
       setImportCode("");
       void syncFourMonthBundle(true);
-      await loadData(true, true);
       if (hapticsEnabled) fitraaNative.vibrate("workout_done");
       setStatusMsg("Rotina importada e ativada.");
     } catch (err) {
@@ -483,15 +531,16 @@ export default function CalendarScreen() {
 
     setActionBusyId(splitId);
     try {
-      // Backend já ativa a rotina e sincroniza o calendário anual em uma única chamada
-      await splitsApi.activate(splitId);
+      // Backend já ativa a rotina e sincroniza o calendário anual em uma única chamada rápida
+      const activated = await splitsApi.activate(splitId);
       markLocalWindowDirty();
       await Promise.all([
+        upsertLocalSplitDetail(activated),
         invalidateCachePrefix("workout_day_"),
         invalidateCachePrefix("calendar_"),
       ]);
+      // Apenas 1 sync limpo em segundo plano (sem tempestade de 4 requisições simultâneas!)
       void syncFourMonthBundle(true);
-      void loadData(true, true);
     } catch (err) {
       setSplits(prevSplits);
       void setCached("splits_list", prevSplits);
@@ -513,17 +562,16 @@ export default function CalendarScreen() {
       ? remaining.map((s, idx) => ({ ...s, active: idx === 0 }))
       : remaining;
 
-    // Fecha o modal e remove da tela na hora (0ms)
+    // Fecha o modal e remove da tela + disco local na hora (0ms, sem travar as outras rotinas!)
     setDeleteTarget(null);
     setStatusMsg("Rotina excluída.");
     setErrorMsg(null);
     setSplits(optimisticSplits);
     if (hapticsEnabled) fitraaNative.vibrate("tap");
     void setCached("splits_list", optimisticSplits);
+    void removeLocalSplit(target.id);
 
-    setActionBusyId(target.id);
     try {
-      // Backend já exclui, ativa a próxima rotina e atualiza o calendário em 1 único roundtrip
       await splitsApi.delete(target.id);
       markLocalWindowDirty();
       await Promise.all([
@@ -531,8 +579,8 @@ export default function CalendarScreen() {
         invalidateCachePrefix("calendar_"),
         invalidateCachePrefix("splits_details_"),
       ]);
+      // 1 único sync em segundo plano em vez de disparar 4 requests ao mesmo tempo
       void syncFourMonthBundle(true);
-      void loadData(true, true);
     } catch (err) {
       setSplits(prevSplits);
       void setCached("splits_list", prevSplits);
@@ -540,8 +588,6 @@ export default function CalendarScreen() {
       setErrorMsg(
         err instanceof Error ? err.message : "Erro ao excluir rotina."
       );
-    } finally {
-      setActionBusyId(null);
     }
   };
 
@@ -668,7 +714,7 @@ export default function CalendarScreen() {
             ] as const
           ).map((item) => {
             const active = tab === item.key;
-            return (
+            const btn = (
               <Pressable
                 key={item.key}
                 onPress={() => setTab(item.key)}
@@ -687,6 +733,17 @@ export default function CalendarScreen() {
                   {item.label}
                 </Text>
               </Pressable>
+            );
+            return item.key === "ROUTINES" ? (
+              <TutorialTarget
+                key={item.key}
+                id="calendar-subtab-routines"
+                style={{ flex: 1 }}
+              >
+                {btn}
+              </TutorialTarget>
+            ) : (
+              btn
             );
           })}
         </View>
@@ -866,18 +923,20 @@ export default function CalendarScreen() {
           /* ABA ROTINAS */
           <View style={{ gap: 14 }}>
             {/* Botão único "Criar rotina" com Manual + Personalizada + Importar dentro */}
-            <Pressable
-              onPress={() => {
-                setSheetError(null);
-                setSheetView("MENU");
-              }}
-              style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
-            >
-              <Plus size={18} color={colors.onAccent} />
-              <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 15 }}>
-                Criar rotina
-              </Text>
-            </Pressable>
+            <TutorialTarget id="calendar-create-routine">
+              <Pressable
+                onPress={() => {
+                  setSheetError(null);
+                  setSheetView("MENU");
+                }}
+                style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+              >
+                <Plus size={18} color={colors.onAccent} />
+                <Text style={{ color: colors.onAccent, fontWeight: "800", fontSize: 15 }}>
+                  Criar rotina
+                </Text>
+              </Pressable>
+            </TutorialTarget>
 
             {(intelligence?.swapSuggestions?.length ?? 0) > 0 ? (
               <View

@@ -8,9 +8,18 @@ const path = require("path");
 
 const FILE_PROVIDER_PATHS_XML = `<?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <cache-path name="apk_cache" path="." />
-    <files-path name="apk_files" path="." />
+    <cache-path name="apk_updates" path="updates/" />
 </paths>
+`;
+
+const NETWORK_SECURITY_CONFIG_XML = `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
 `;
 
 const KOTLIN_MODULE_SOURCE = `package com.fitraa.app.nativebridge
@@ -700,16 +709,19 @@ class FitraaNativeModule(private val ctx: ReactApplicationContext) :
     @ReactMethod
     fun saveImageToGallery(localFileUri: String, filename: String, promise: Promise) {
         try {
-            val cleanPath = localFileUri.removePrefix("file://")
-            val source = File(cleanPath)
-            if (!source.exists()) {
-                promise.reject("FILE_NOT_FOUND", "Arquivo nao encontrado")
+            val cleanPath = (Uri.parse(localFileUri).path ?: localFileUri.removePrefix("file://"))
+            val source = File(cleanPath).canonicalFile
+            val allowedCache = ctx.cacheDir.canonicalFile
+            if (!source.exists() || !source.path.startsWith(allowedCache.path + File.separator)) {
+                promise.reject("INVALID_FILE_PATH", "Caminho de imagem fora do cache autorizado.")
                 return
             }
+            val safeFilename = filename.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+                .ifBlank { "fitraa_share.png" }
 
             val resolver = ctx.contentResolver
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+                put(MediaStore.Images.Media.DISPLAY_NAME, safeFilename)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/png")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     put(
@@ -770,9 +782,20 @@ class FitraaNativeModule(private val ctx: ReactApplicationContext) :
             }
 
             val cleanPath = Uri.parse(localFileUri).path ?: localFileUri.removePrefix("file://")
-            val apkFile = File(cleanPath)
-            if (!apkFile.exists()) {
-                promise.reject("APK_NOT_FOUND", "Arquivo APK nao encontrado no cache.")
+            val updatesDir = File(ctx.cacheDir, "updates").canonicalFile
+            val apkFile = File(cleanPath).canonicalFile
+            if (!apkFile.exists()
+                || !apkFile.name.lowercase().endsWith(".apk")
+                || !apkFile.path.startsWith(updatesDir.path + File.separator)
+            ) {
+                promise.reject("APK_NOT_FOUND", "Arquivo APK invalido ou fora do diretorio seguro de atualizacao.")
+                return
+            }
+
+            // Verify the APK's package name matches this app before opening installer
+            val archiveInfo = ctx.packageManager.getPackageArchiveInfo(apkFile.path, 0)
+            if (archiveInfo != null && archiveInfo.packageName != ctx.packageName) {
+                promise.reject("APK_PACKAGE_MISMATCH", "Pacote do APK nao corresponde ao Fitraa.")
                 return
             }
 
@@ -857,6 +880,10 @@ function withFitraaNative(config) {
         path.join(xmlDir, "fitraa_updater_paths.xml"),
         FILE_PROVIDER_PATHS_XML
       );
+      fs.writeFileSync(
+        path.join(xmlDir, "network_security_config.xml"),
+        NETWORK_SECURITY_CONFIG_XML
+      );
       return modConfig;
     },
   ]);
@@ -865,6 +892,11 @@ function withFitraaNative(config) {
     const manifest = modConfig.modResults;
     const app = manifest.manifest.application?.[0];
     if (app) {
+      if (!app.$) app.$ = {};
+      // Hardened Android security defaults: block ADB/AutoBackup data extraction & cleartext HTTP
+      app.$["android:allowBackup"] = "false";
+      app.$["android:usesCleartextTraffic"] = "false";
+      app.$["android:networkSecurityConfig"] = "@xml/network_security_config";
       if (!app.provider) app.provider = [];
       const authority = "${applicationId}.fitraaupdater";
       const alreadyExists = app.provider.some(

@@ -14,8 +14,11 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.Iterator;
 import java.util.UUID;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -102,13 +105,10 @@ public class UserAvatarService {
             byte[] reencoded = reencodeSafeImage(rawBytes, "png", true);
             return new DetectedImageFormat("png", "image/png", reencoded);
         }
-        if (isWebpMagic(rawBytes)) {
-            validateWebpChunk(rawBytes);
-            return new DetectedImageFormat("webp", "image/webp", rawBytes);
-        }
+        // Reject raw WebP (prevents polyglot payloads, unstripped EXIF/XMP, and JDK ImageIO moderation bypass)
         throw new BadRequestException(
                 "unsupported-avatar-format",
-                "Formato de imagem inválido. Envie apenas JPEG, PNG ou WebP válidos."
+                "Formato de imagem não suportado. Envie uma foto em JPEG ou PNG."
         );
     }
 
@@ -158,6 +158,36 @@ public class UserAvatarService {
     }
 
     private static byte[] reencodeSafeImage(byte[] rawBytes, String formatName, boolean preserveAlpha) {
+        // Check header dimensions BEFORE decoding pixels to prevent decompression-bomb OOM DoS!
+        try (ImageInputStream iis = ImageIO.createImageInputStream(new ByteArrayInputStream(rawBytes))) {
+            if (iis == null) {
+                throw new BadRequestException("invalid-avatar", "Arquivo de imagem corrompido ou ilegível.");
+            }
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(iis);
+            if (!readers.hasNext()) {
+                throw new BadRequestException("invalid-avatar", "Formato de imagem não reconhecido.");
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(iis, true, true);
+                int w = reader.getWidth(0);
+                int h = reader.getHeight(0);
+                if (w <= 0 || h <= 0 || w > MAX_IMAGE_DIMENSION || h > MAX_IMAGE_DIMENSION
+                        || ((long) w * (long) h) > (long) MAX_IMAGE_DIMENSION * MAX_IMAGE_DIMENSION) {
+                    throw new BadRequestException(
+                            "avatar-dimensions-exceeded",
+                            "A imagem excede o limite máximo de 4096x4096 pixels."
+                    );
+                }
+            } finally {
+                reader.dispose();
+            }
+        } catch (BadRequestException ex) {
+            throw ex;
+        } catch (IOException ex) {
+            throw new BadRequestException("invalid-avatar", "Não foi possível validar o cabeçalho da imagem.");
+        }
+
         BufferedImage decoded;
         try {
             decoded = ImageIO.read(new ByteArrayInputStream(rawBytes));

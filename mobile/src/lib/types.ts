@@ -1223,6 +1223,7 @@ export interface ImportSharedWorkoutRequest {
 export interface GoogleLoginRequest {
   idToken: string;
   lgpdConsentAccepted?: boolean;
+  healthDataConsentAccepted?: boolean;
 }
 
 export interface SupportTicketView {

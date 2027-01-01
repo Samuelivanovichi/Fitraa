@@ -85,6 +85,7 @@ public class AuthController {
             @Valid @RequestBody RegisterRequest request,
             HttpServletRequest httpRequest
     ) {
+        boolean mobile = isMobileClient(httpRequest);
         AuthSessionResult session = registerUserUseCase.execute(new RegisterUserUseCase.RegisterCommand(
                 request.email(),
                 request.password(),
@@ -92,34 +93,37 @@ public class AuthController {
                 httpRequest.getHeader(HttpHeaders.USER_AGENT),
                 clientIpResolver.resolve(httpRequest),
                 request.lgpdConsentAccepted(),
-                request.healthDataConsentAccepted()
+                request.healthDataConsentAccepted(),
+                mobile
         ));
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .header(HttpHeaders.SET_COOKIE, cookieFactory.create(session.rawRefreshToken()).toString())
                 .header(HttpHeaders.PRAGMA, "no-cache")
                 .cacheControl(CacheControl.noStore())
-                .body(AuthResponse.from(session, isMobileClient(httpRequest)));
+                .body(AuthResponse.from(session, mobile));
     }
 
     @PostMapping("/login")
-    @Operation(summary = "Autentica usuário e emite Access Token JWT (15 min) + Refresh Token HttpOnly")
+    @Operation(summary = "Autentica usuário e emite Access Token JWT + Refresh Token HttpOnly")
     public ResponseEntity<AuthResponse> login(
             @Valid @RequestBody LoginRequest request,
             HttpServletRequest httpRequest
     ) {
+        boolean mobile = isMobileClient(httpRequest);
         AuthSessionResult session = loginUserUseCase.execute(new LoginUserUseCase.LoginCommand(
                 request.email(),
                 request.password(),
                 httpRequest.getHeader(HttpHeaders.USER_AGENT),
-                clientIpResolver.resolve(httpRequest)
+                clientIpResolver.resolve(httpRequest),
+                mobile
         ));
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, cookieFactory.create(session.rawRefreshToken()).toString())
                 .header(HttpHeaders.PRAGMA, "no-cache")
                 .cacheControl(CacheControl.noStore())
-                .body(AuthResponse.from(session, isMobileClient(httpRequest)));
+                .body(AuthResponse.from(session, mobile));
     }
 
     @PostMapping("/google")
@@ -128,18 +132,21 @@ public class AuthController {
             @Valid @RequestBody GoogleLoginRequest request,
             HttpServletRequest httpRequest
     ) {
+        boolean mobile = isMobileClient(httpRequest);
         AuthSessionResult session = googleAuthUseCase.execute(new GoogleAuthUseCase.GoogleAuthCommand(
                 request.idToken(),
                 request.lgpdConsentAccepted(),
+                request.healthDataConsentAccepted(),
                 httpRequest.getHeader(HttpHeaders.USER_AGENT),
-                clientIpResolver.resolve(httpRequest)
+                clientIpResolver.resolve(httpRequest),
+                mobile
         ));
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, cookieFactory.create(session.rawRefreshToken()).toString())
                 .header(HttpHeaders.PRAGMA, "no-cache")
                 .cacheControl(CacheControl.noStore())
-                .body(AuthResponse.from(session, isMobileClient(httpRequest)));
+                .body(AuthResponse.from(session, mobile));
     }
 
     @PostMapping("/refresh")
@@ -149,7 +156,10 @@ public class AuthController {
             HttpServletResponse httpResponse
     ) {
         String rawRefreshToken = extractRefreshToken(httpRequest);
-        boolean mobile = isMobileClient(httpRequest);
+        // Only treat as mobile response if client explicitly presented X-Refresh-Token header (prevents web cookie extraction via spoofed X-Fitraa-Client)
+        boolean presentedHeaderToken = httpRequest.getHeader(REFRESH_TOKEN_HEADER) != null
+                && !httpRequest.getHeader(REFRESH_TOKEN_HEADER).isBlank();
+        boolean mobile = isMobileClient(httpRequest) && presentedHeaderToken;
         try {
             AuthSessionResult session = refreshSessionUseCase.execute(new RefreshSessionUseCase.RefreshCommand(
                     rawRefreshToken,

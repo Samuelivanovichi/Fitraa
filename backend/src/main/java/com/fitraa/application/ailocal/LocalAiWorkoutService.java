@@ -274,12 +274,12 @@ public class LocalAiWorkoutService {
         );
         WorkoutSplitDetailView savedSplit = workoutSplitService.createSplit(authenticatedUserId, createCommand);
 
-        int targetYear = command.calendarYear() != null ? command.calendarYear() : LocalDate.now().getYear();
-        AnnualCalendarView calendar = annualCalendarService.generateAnnualCalendar(
-                authenticatedUserId,
-                targetYear,
-                savedSplit.id()
-        );
+        int currentYear = LocalDate.now().getYear();
+        int targetYear = command.calendarYear() != null ? command.calendarYear() : currentYear;
+        // createSplit(activate=true) already synced currentYear in 1 fast UNNEST upsert; avoid double generation!
+        AnnualCalendarView calendar = (targetYear == currentYear)
+                ? annualCalendarService.getAnnualCalendar(authenticatedUserId, targetYear)
+                : annualCalendarService.generateAnnualCalendar(authenticatedUserId, targetYear, savedSplit.id());
 
         if (command.syncProfileToUser()) {
             List<String> syncedSports = resolveSportsFromAnswersOrCommand(command.practicedSports(), command.questionnaireAnswers());
@@ -603,10 +603,10 @@ public class LocalAiWorkoutService {
                 generated.days().stream().map(this::toDayInput).toList()
         );
         WorkoutSplitDetailView savedSplit = workoutSplitService.createSplit(authenticatedUserId, createCommand);
-        AnnualCalendarView calendar = annualCalendarService.generateAnnualCalendar(
+        // createSplit(activate=true) already synced current year; only read calendar view cleanly
+        AnnualCalendarView calendar = annualCalendarService.getAnnualCalendar(
                 authenticatedUserId,
-                LocalDate.now().getYear(),
-                savedSplit.id()
+                LocalDate.now().getYear()
         );
         return new LocalAiAppliedPlanView(savedSplit, calendar);
     }

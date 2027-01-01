@@ -3963,14 +3963,28 @@ public class LocalWorkoutEngine {
         return tierScore;
     }
 
+    private static final java.util.concurrent.ConcurrentHashMap<UUID, ClassifiedExercise> CLASSIFIED_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>(2048);
+
     private ClassifiedExercise classifyExercise(Exercise exercise) {
+        UUID id = exercise.getId();
+        if (id != null) {
+            ClassifiedExercise cached = CLASSIFIED_CACHE.get(id);
+            if (cached != null && cached.exercise().getNameEn().equals(exercise.getNameEn())) {
+                return cached;
+            }
+        }
         BiomechanicsProfile bio = ExerciseBiomechanicsClassifier.classify(exercise);
-        KinesiologyProfile kin = HumanKinesiologyAndExerciseBrain.analyze(exercise);
+        KinesiologyProfile kin = HumanKinesiologyAndExerciseBrain.analyze(exercise, bio);
         String bodyPart = exercise.getBodyPart();
         String target = exercise.getTargetMuscle();
         String nameEn = exercise.getNameEn().toLowerCase(Locale.ROOT);
         MuscleGroup primary = resolvePrimaryGroup(bodyPart, target, nameEn);
-        return new ClassifiedExercise(exercise, primary, bio, kin);
+        ClassifiedExercise result = new ClassifiedExercise(exercise, primary, bio, kin);
+        if (id != null && CLASSIFIED_CACHE.size() < 4096) {
+            CLASSIFIED_CACHE.put(id, result);
+        }
+        return result;
     }
 
     private MuscleGroup resolvePrimaryGroup(String bodyPart, String target, String nameEn) {

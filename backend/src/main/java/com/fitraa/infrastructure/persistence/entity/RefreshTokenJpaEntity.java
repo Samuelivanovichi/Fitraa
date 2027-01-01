@@ -45,6 +45,9 @@ public class RefreshTokenJpaEntity {
     @Column(name = "ip_address", length = 64)
     private String ipAddress;
 
+    @Column(name = "client_type", nullable = false, length = 16)
+    private String clientType = "WEB";
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 }

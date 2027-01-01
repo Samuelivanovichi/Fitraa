@@ -1,6 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -71,6 +74,18 @@ export default function OnboardingScreen() {
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEv = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEv = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const s1 = Keyboard.addListener(showEv, () => setKeyboardVisible(true));
+    const s2 = Keyboard.addListener(hideEv, () => setKeyboardVisible(false));
+    return () => {
+      s1.remove();
+      s2.remove();
+    };
+  }, []);
 
   const toggleItem = (
     list: string[],
@@ -85,7 +100,7 @@ export default function OnboardingScreen() {
     );
   };
 
-  const handleFinish = async (goToAi: boolean) => {
+  const handleFinish = async () => {
     setError(null);
     const w = Number(weightKg.replace(",", "."));
     const h = Number(heightCm.replace(",", "."));
@@ -121,7 +136,8 @@ export default function OnboardingScreen() {
       });
       setUser(updated);
       if (hapticsEnabled) fitraaNative.vibrate("workout_done");
-      router.replace(goToAi ? "/ai-builder" : "/(tabs)/today");
+      // Nunca cria treino automaticamente ao criar conta: leva direto para o app!
+      router.replace("/(tabs)/today");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao salvar perfil.");
     } finally {
@@ -131,6 +147,10 @@ export default function OnboardingScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.canvas }]}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
       <View style={styles.topBar}>
         {step > 1 ? (
           <Pressable
@@ -600,26 +620,26 @@ export default function OnboardingScreen() {
         )}
       </ScrollView>
 
-      <View
-        style={[
-          styles.bottomBar,
-          { backgroundColor: colors.canvas, borderTopColor: colors.border },
-        ]}
-      >
-        {step < 3 ? (
-          <Pressable
-            onPress={() => setStep((s) => (s + 1) as 1 | 2 | 3)}
-            style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
-          >
-            <Text style={[styles.primaryText, { color: colors.onAccent }]}>
-              Continuar
-            </Text>
-            <ArrowRight size={18} color={colors.onAccent} />
-          </Pressable>
-        ) : (
-          <View style={{ gap: 10, width: "100%" }}>
+      {!keyboardVisible ? (
+        <View
+          style={[
+            styles.bottomBar,
+            { backgroundColor: colors.canvas, borderTopColor: colors.border },
+          ]}
+        >
+          {step < 3 ? (
             <Pressable
-              onPress={() => handleFinish(true)}
+              onPress={() => setStep((s) => (s + 1) as 1 | 2 | 3)}
+              style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+            >
+              <Text style={[styles.primaryText, { color: colors.onAccent }]}>
+                Continuar
+              </Text>
+              <ArrowRight size={18} color={colors.onAccent} />
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => void handleFinish()}
               disabled={busy}
               style={[
                 styles.primaryBtn,
@@ -632,28 +652,15 @@ export default function OnboardingScreen() {
                 <>
                   <Check size={18} color={colors.onAccent} />
                   <Text style={[styles.primaryText, { color: colors.onAccent }]}>
-                    Salvar e montar treino
+                    Concluir e entrar no app
                   </Text>
                 </>
               )}
             </Pressable>
-            <Pressable
-              onPress={() => handleFinish(false)}
-              disabled={busy}
-              style={[
-                styles.secondaryBtn,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-            >
-              <Text
-                style={{ color: colors.ink, fontWeight: "700", fontSize: 14 }}
-              >
-                Ir direto para o app
-              </Text>
-            </Pressable>
-          </View>
-        )}
-      </View>
+          )}
+        </View>
+      ) : null}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

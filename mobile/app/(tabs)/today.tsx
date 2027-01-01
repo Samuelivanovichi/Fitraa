@@ -42,6 +42,7 @@ import { FitraaMark } from "../../src/components/FitraaMark";
 import { ExerciseGif } from "../../src/components/ExerciseGif";
 import { AppSheetModal, ConfirmDialog } from "../../src/components/AppModal";
 import { TactilePressable } from "../../src/components/MobilePrimitives";
+import { TutorialTarget } from "../../src/components/TutorialTarget";
 import {
   DraggableCardSurface,
   ReorderableExerciseList,
@@ -1004,16 +1005,18 @@ export default function TodayScreen() {
               </Text>
             </View>
           ) : null}
-          <TactilePressable
-            haptic="tick"
-            onPress={() => setToolsOpen(true)}
-            style={[
-              styles.iconCircle,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            <Calculator size={16} color={colors.ink} />
-          </TactilePressable>
+          <TutorialTarget id="today-tools">
+            <TactilePressable
+              haptic="tick"
+              onPress={() => setToolsOpen(true)}
+              style={[
+                styles.iconCircle,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <Calculator size={16} color={colors.ink} />
+            </TactilePressable>
+          </TutorialTarget>
           <TactilePressable
             haptic="tick"
             onPress={() => router.push("/settings")}
@@ -1052,46 +1055,48 @@ export default function TodayScreen() {
               {formatDateHeader(selectedDate)}
             </Text>
           </View>
-          <View style={styles.dateArrows}>
-            <Pressable
-              onPress={() => switchDate(shiftIsoDate(selectedDate, -1))}
-              style={[
-                styles.arrowBtn,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-            >
-              <ChevronLeft size={17} color={colors.ink} />
-            </Pressable>
-            <Pressable
-              onPress={() => switchDate(todayIso)}
-              style={[
-                styles.todayPill,
-                {
-                  backgroundColor: isToday ? colors.surfaceAlt : colors.accentSoft,
-                  borderColor: isToday ? colors.border : colors.accent,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: isToday ? colors.inkSecondary : colors.accent,
-                  fontSize: 11,
-                  fontWeight: "800",
-                }}
+          <TutorialTarget id="today-date">
+            <View style={styles.dateArrows}>
+              <Pressable
+                onPress={() => switchDate(shiftIsoDate(selectedDate, -1))}
+                style={[
+                  styles.arrowBtn,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
               >
-                HOJE
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => switchDate(shiftIsoDate(selectedDate, 1))}
-              style={[
-                styles.arrowBtn,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-            >
-              <ChevronRight size={17} color={colors.ink} />
-            </Pressable>
-          </View>
+                <ChevronLeft size={17} color={colors.ink} />
+              </Pressable>
+              <Pressable
+                onPress={() => switchDate(todayIso)}
+                style={[
+                  styles.todayPill,
+                  {
+                    backgroundColor: isToday ? colors.surfaceAlt : colors.accentSoft,
+                    borderColor: isToday ? colors.border : colors.accent,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: isToday ? colors.inkSecondary : colors.accent,
+                    fontSize: 11,
+                    fontWeight: "800",
+                  }}
+                >
+                  HOJE
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => switchDate(shiftIsoDate(selectedDate, 1))}
+                style={[
+                  styles.arrowBtn,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <ChevronRight size={17} color={colors.ink} />
+              </Pressable>
+            </View>
+          </TutorialTarget>
         </View>
 
         {!isToday ? (
@@ -1140,53 +1145,82 @@ export default function TodayScreen() {
             <ActivityIndicator size="large" color={colors.accent} />
           </View>
         ) : !workout || (workout.restDay && workout.items.length === 0) ? (
-          <View
-            style={[
-              styles.emptyCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-          >
-            <Text style={{ color: colors.ink, fontSize: 19, fontWeight: "900" }}>
-              {workout?.restDay ? "Dia de descanso" : "Sem treino planejado"}
-            </Text>
-            <Text
-              style={{
-                color: colors.inkSecondary,
-                fontSize: 13,
-                textAlign: "center",
-                lineHeight: 19,
-              }}
-            >
-              {workout?.restDay
-                ? "Sua sequência de dias é mantida automaticamente nos descansos."
-                : "Ative uma rotina ou monte um treino personalizado para hoje."}
-            </Text>
-            {isToday ? (
-              <View style={{ gap: 10, width: "100%", marginTop: 8 }}>
-                <Pressable
-                  onPress={handleOpenSwapModal}
-                  style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+          (() => {
+            const isTrueRestDay = Boolean(workout?.restDay && workout?.workoutSplitId);
+            return (
+              <View
+                style={[
+                  styles.emptyCard,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <Text style={{ color: colors.ink, fontSize: 19, fontWeight: "900" }}>
+                  {isTrueRestDay ? "Dia de descanso" : "Nenhuma rotina ativa ainda"}
+                </Text>
+                <Text
+                  style={{
+                    color: colors.inkSecondary,
+                    fontSize: 13,
+                    textAlign: "center",
+                    lineHeight: 19,
+                  }}
                 >
-                  <Plus size={17} color={colors.onAccent} />
-                  <Text style={{ color: colors.onAccent, fontSize: 14, fontWeight: "800" }}>
-                    Montar treino para hoje
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => router.push("/ai-builder")}
-                  style={[
-                    styles.secondaryBtn,
-                    { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-                  ]}
-                >
-                  <SlidersHorizontal size={15} color={colors.ink} />
-                  <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "700" }}>
-                    Criar rotina personalizada
-                  </Text>
-                </Pressable>
+                  {isTrueRestDay
+                    ? "Sua sequência de dias é mantida automaticamente nos descansos."
+                    : "Quando quiser começar, abra a aba Rotinas para montar seu treino manual ou personalizado."}
+                </Text>
+                {isToday ? (
+                  <View style={{ gap: 10, width: "100%", marginTop: 8 }}>
+                    {isTrueRestDay ? (
+                      <>
+                        <Pressable
+                          onPress={handleOpenSwapModal}
+                          style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+                        >
+                          <Plus size={17} color={colors.onAccent} />
+                          <Text style={{ color: colors.onAccent, fontSize: 14, fontWeight: "800" }}>
+                            Montar treino para hoje
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() =>
+                            router.navigate({
+                              pathname: "/(tabs)/calendar",
+                              params: { tab: "ROUTINES" },
+                            })
+                          }
+                          style={[
+                            styles.secondaryBtn,
+                            { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+                          ]}
+                        >
+                          <SlidersHorizontal size={15} color={colors.ink} />
+                          <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "700" }}>
+                            Ir para Rotinas
+                          </Text>
+                        </Pressable>
+                      </>
+                    ) : (
+                      <Pressable
+                        onPress={() =>
+                          router.navigate({
+                            pathname: "/(tabs)/calendar",
+                            params: { tab: "ROUTINES" },
+                          })
+                        }
+                        style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+                      >
+                        <SlidersHorizontal size={16} color={colors.onAccent} />
+                        <Text style={{ color: colors.onAccent, fontSize: 14, fontWeight: "800" }}>
+                          Ir para Rotinas
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                ) : null}
               </View>
-            ) : null}
-          </View>
+            );
+          })()
         ) : (
           <>
             {/* Card de Resumo / Detalhes */}

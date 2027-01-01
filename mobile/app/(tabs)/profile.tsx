@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -36,8 +38,10 @@ import {
 } from "lucide-react-native";
 import { useAuth } from "../../src/contexts/AuthContext";
 import { useTheme } from "../../src/contexts/ThemeContext";
+import { useTutorial } from "../../src/contexts/TutorialContext";
 import { AvatarView } from "../../src/components/AvatarView";
 import { AppSheetModal } from "../../src/components/AppModal";
+import { TutorialTarget } from "../../src/components/TutorialTarget";
 import {
   SectionLabel,
   SettingsRow,
@@ -95,6 +99,7 @@ export default function ProfileScreen() {
   const params = useLocalSearchParams<{ tab?: string }>();
   const { user, setUser, refreshProfile } = useAuth();
   const { colors, weightUnit, hapticsEnabled } = useTheme();
+  const { subTabDirective } = useTutorial();
   const now = new Date();
 
   const [subTab, setSubTab] = useState<ProfileSubTab>("PROGRESS");
@@ -188,6 +193,18 @@ export default function ProfileScreen() {
       setSubTab(requested);
     }
   }, [params.tab]);
+
+  useEffect(() => {
+    if (subTabDirective?.tab !== "profile") return;
+    const requested = subTabDirective.subTab?.toUpperCase();
+    if (
+      requested === "PROGRESS" ||
+      requested === "FICHA" ||
+      requested === "SHARES"
+    ) {
+      setSubTab(requested);
+    }
+  }, [subTabDirective]);
 
   useEffect(() => {
     if (!user) return;
@@ -592,19 +609,21 @@ export default function ProfileScreen() {
             </View>
           </View>
 
-          <TactilePressable
-            haptic="tick"
-            onPress={() => router.push("/settings")}
-            style={[
-              styles.iconCircle,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <Settings size={18} color={colors.ink} />
-          </TactilePressable>
+          <TutorialTarget id="profile-settings-btn">
+            <TactilePressable
+              haptic="tick"
+              onPress={() => router.push("/settings")}
+              style={[
+                styles.iconCircle,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Settings size={18} color={colors.ink} />
+            </TactilePressable>
+          </TutorialTarget>
         </View>
 
         {/* Segmented Control de 3 Abas: Evolução, Ficha e Convite */}
@@ -622,7 +641,7 @@ export default function ProfileScreen() {
             ] as { key: ProfileSubTab; label: string }[]
           ).map((item) => {
             const active = subTab === item.key;
-            return (
+            const btn = (
               <Pressable
                 key={item.key}
                 onPress={() => {
@@ -648,10 +667,25 @@ export default function ProfileScreen() {
                 </Text>
               </Pressable>
             );
+            return item.key === "FICHA" ? (
+              <TutorialTarget
+                key={item.key}
+                id="profile-subtab-ficha"
+                style={{ flex: 1 }}
+              >
+                {btn}
+              </TutorialTarget>
+            ) : (
+              btn
+            );
           })}
         </View>
       </View>
 
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
@@ -2030,6 +2064,7 @@ export default function ProfileScreen() {
           </View>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* Modal Histórico do Exercício */}
       <AppSheetModal

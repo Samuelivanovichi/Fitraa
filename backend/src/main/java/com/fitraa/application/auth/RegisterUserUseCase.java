@@ -11,8 +11,10 @@ import com.fitraa.domain.exception.BadRequestException;
 import com.fitraa.domain.exception.ConflictException;
 import com.fitraa.domain.model.RefreshToken;
 import com.fitraa.domain.model.User;
+import com.fitraa.domain.moderation.ContentModerationEngine;
 import com.fitraa.domain.repository.RefreshTokenRepository;
 import com.fitraa.domain.repository.UserRepository;
+import com.fitraa.domain.security.PasswordPolicyValidator;
 import com.fitraa.infrastructure.config.SecurityProperties;
 import java.time.Duration;
 import java.time.Instant;
@@ -62,13 +64,16 @@ public class RegisterUserUseCase {
     }
 
     public AuthSessionResult execute(RegisterCommand command) {
-        if (Boolean.FALSE.equals(command.lgpdConsentAccepted())) {
+        // LGPD Art. 7º I & Art. 8º: explicit opt-in required (rejects null AND false)
+        if (!Boolean.TRUE.equals(command.lgpdConsentAccepted())) {
             throw new BadRequestException(
                     "lgpd-consent-required",
-                    "É necessário aceitar a Política de Privacidade (LGPD) para criar sua conta."
+                    "É necessário aceitar expressamente a Política de Privacidade (LGPD) para criar sua conta."
             );
         }
         String normalizedEmail = User.normalizeEmail(command.email());
+        PasswordPolicyValidator.validateForAccount(command.password(), normalizedEmail, command.fullName());
+        ContentModerationEngine.assertTextAllowed(command.fullName());
         boolean existsBeforeHash = Boolean.TRUE.equals(
                 readOnlyTransaction.execute(status -> userRepository.existsByEmail(normalizedEmail))
         );
@@ -87,7 +92,8 @@ public class RegisterUserUseCase {
             }
             Instant now = Instant.now();
             User user = User.registerNew(normalizedEmail, passwordHash, command.fullName(), now);
-            boolean healthConsent = !Boolean.FALSE.equals(command.healthDataConsentAccepted());
+            // LGPD Art. 11º I: sensitive health data consent must be explicit opt-in (never silently assumed true)
+            boolean healthConsent = Boolean.TRUE.equals(command.healthDataConsentAccepted());
             user.updatePrivacyConsent(true, healthConsent, SecurityAuditService.CURRENT_LGPD_POLICY_VERSION, now);
             User persistedUser = userRepository.save(user);
 
@@ -98,7 +104,8 @@ public class RegisterUserUseCase {
                     now,
                     now.plus(refreshTokenTtl),
                     command.userAgent(),
-                    command.ipAddress()
+                    command.ipAddress(),
+                    command.mobileClient() ? "MOBILE" : "WEB"
             );
             refreshTokenRepository.save(refreshToken);
             return persistedUser;
@@ -112,7 +119,10 @@ public class RegisterUserUseCase {
                 "SUCCESS",
                 command.ipAddress(),
                 command.userAgent(),
-                Map.of("lgpdVersion", SecurityAuditService.CURRENT_LGPD_POLICY_VERSION)
+                Map.of(
+                        "lgpdVersion", SecurityAuditService.CURRENT_LGPD_POLICY_VERSION,
+                        "healthDataConsentAccepted", Boolean.TRUE.equals(command.healthDataConsentAccepted())
+                )
         );
         emailSender.sendWelcomeEmail(savedUser.getEmail(), savedUser.getFullName(), savedUser.getAppLanguage());
 
@@ -140,10 +150,23 @@ public class RegisterUserUseCase {
             String userAgent,
             String ipAddress,
             Boolean lgpdConsentAccepted,
-            Boolean healthDataConsentAccepted
+            Boolean healthDataConsentAccepted,
+            boolean mobileClient
     ) {
+        public RegisterCommand(
+                String email,
+                String password,
+                String fullName,
+                String userAgent,
+                String ipAddress,
+                Boolean lgpdConsentAccepted,
+                Boolean healthDataConsentAccepted
+        ) {
+            this(email, password, fullName, userAgent, ipAddress, lgpdConsentAccepted, healthDataConsentAccepted, false);
+        }
+
         public RegisterCommand(String email, String password, String fullName, String userAgent, String ipAddress) {
-            this(email, password, fullName, userAgent, ipAddress, true, true);
+            this(email, password, fullName, userAgent, ipAddress, true, true, false);
         }
     }
 }

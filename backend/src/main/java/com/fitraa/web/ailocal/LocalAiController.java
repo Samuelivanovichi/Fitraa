@@ -213,7 +213,10 @@ public class LocalAiController {
     }
 
     public record AskCoachRequest(
-            @NotBlank(message = "Informe uma pergunta para o Coach IA.") String question,
+            @NotBlank(message = "Informe uma pergunta para o Coach.")
+            @jakarta.validation.constraints.Size(max = 500, message = "Pergunta deve ter no máximo 500 caracteres.")
+            String question,
+            @jakarta.validation.constraints.Size(max = 16, message = "Idioma inválido.")
             String language
     ) {
     }

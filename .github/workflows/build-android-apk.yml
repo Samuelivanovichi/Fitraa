@@ -69,11 +69,11 @@ jobs:
           TAG="v${APP_VERSION}"
           # Padrão fixo de notas de atualização: lista curta, direta e humanizada
           NOTES=$(printf '%s\n' \
-            "- Bug corrigido: exercícios de mobilidade e catálogo sem imagem agora exibem demonstrações animadas;" \
-            "- Melhoria: nomes dos exercícios simplificados para os nomes populares de academia e duplicados removidos;" \
-            "- Melhoria: acompanhamento individual de cargas agora aprende padrões de subida, queda e oscilação de cada pessoa;" \
-            "- Novidade: stories no estilo Instagram com barra cronometrada por perfil e sem repetir os já vistos;" \
-            "- Novidade: feed atualizado com duplo toque para curtir, comentários e reações rápidas.")
+            "- Bug corrigido: teclado não empurra mais campos para fora da tela nos modais e formulários;" \
+            "- Bug corrigido: criação e exclusão de rotinas agora respondem rápido e sem erro de servidor;" \
+            "- Melhoria: contas novas começam sem treino automático — você cria sua rotina quando quiser na aba Rotinas;" \
+            "- Novidade: tutorial interativo aba por aba com explicações curtas e botão pular;" \
+            "- Melhoria: servidor otimizado e nova camada completa de segurança digital e privacidade LGPD.")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" FITRAA.apk --clobber
           else

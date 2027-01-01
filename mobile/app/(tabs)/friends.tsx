@@ -50,8 +50,10 @@ import {
 } from "lucide-react-native";
 import { useAuth } from "../../src/contexts/AuthContext";
 import { useTheme } from "../../src/contexts/ThemeContext";
+import { useTutorial } from "../../src/contexts/TutorialContext";
 import { AvatarView } from "../../src/components/AvatarView";
 import { AppSheetModal, ConfirmDialog } from "../../src/components/AppModal";
+import { TutorialTarget } from "../../src/components/TutorialTarget";
 import {
   ReactionIcon,
   UNISEX_REACTIONS,
@@ -187,9 +189,22 @@ export default function FriendsScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const { colors } = useTheme();
+  const { subTabDirective } = useTutorial();
   const insets = useSafeAreaInsets();
 
   const [tab, setTab] = useState<SocialTab>("FEED");
+
+  useEffect(() => {
+    if (subTabDirective?.tab === "friends") {
+      if (
+        subTabDirective.subTab === "FEED" ||
+        subTabDirective.subTab === "FRIENDS" ||
+        subTabDirective.subTab === "DUELS"
+      ) {
+        setTab(subTabDirective.subTab);
+      }
+    }
+  }, [subTabDirective]);
   const [overview, setOverview] = useState<SocialOverviewView | null>(() =>
     getCachedSync<SocialOverviewView>("social_overview")
   );
@@ -1226,15 +1241,17 @@ export default function FriendsScreen() {
         <View style={styles.headerTop}>
           <Text style={[styles.headerTitle, { color: colors.ink }]}>Amigos</Text>
           <View style={styles.headerActions}>
-            <Pressable
-              onPress={() => router.push("/camera-story?mode=STORY")}
-              style={[styles.camPill, { backgroundColor: colors.accent }]}
-            >
-              <Camera size={15} color={colors.onAccent} />
-              <Text style={{ color: colors.onAccent, fontSize: 12, fontWeight: "800" }}>
-                Story
-              </Text>
-            </Pressable>
+            <TutorialTarget id="friends-story-btn">
+              <Pressable
+                onPress={() => router.push("/camera-story?mode=STORY")}
+                style={[styles.camPill, { backgroundColor: colors.accent }]}
+              >
+                <Camera size={15} color={colors.onAccent} />
+                <Text style={{ color: colors.onAccent, fontSize: 12, fontWeight: "800" }}>
+                  Story
+                </Text>
+              </Pressable>
+            </TutorialTarget>
             <Pressable
               onPress={handlePickGalleryForFeed}
               style={[
@@ -1267,7 +1284,7 @@ export default function FriendsScreen() {
             ] as { key: SocialTab; label: string }[]
           ).map((item) => {
             const active = tab === item.key;
-            return (
+            const btn = (
               <Pressable
                 key={item.key}
                 onPress={() => setTab(item.key)}
@@ -1287,13 +1304,29 @@ export default function FriendsScreen() {
                 </Text>
               </Pressable>
             );
+            return item.key === "FRIENDS" ? (
+              <TutorialTarget
+                key={item.key}
+                id="friends-subtab-friends"
+                style={{ flex: 1 }}
+              >
+                {btn}
+              </TutorialTarget>
+            ) : (
+              btn
+            );
           })}
         </View>
       </View>
 
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -2338,6 +2371,7 @@ export default function FriendsScreen() {
           </>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* Full-Screen Authentic Instagram-Style Story Viewer */}
       <Modal
@@ -2349,7 +2383,7 @@ export default function FriendsScreen() {
       >
         {activeStory && activeStoryGroup && storySession ? (
           <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
             style={[
               styles.storyModalSafe,
               {
@@ -2365,7 +2399,7 @@ export default function FriendsScreen() {
                   source={{ uri: resolveMediaUrl(activeStory.mediaUrl)! }}
                   style={StyleSheet.absoluteFill}
                   contentFit="cover"
-                  cachePolicy="memory-disk"
+                  cachePolicy="memory"
                 />
               ) : null}
 

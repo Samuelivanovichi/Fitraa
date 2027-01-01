@@ -56,7 +56,6 @@ public class SharedWorkoutRepositoryAdapter implements SharedWorkoutRepository {
     @Override
     public void deleteAllBySourceSplitId(UUID sourceSplitId) {
         jpaRepository.deleteAllBySourceSplitId(sourceSplitId);
-        jpaRepository.flush();
     }
 
     private SharedWorkoutJpaEntity toEntity(SharedWorkout domain) {

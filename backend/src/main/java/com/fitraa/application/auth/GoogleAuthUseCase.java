@@ -108,7 +108,8 @@ public class GoogleAuthUseCase {
 
         String generatedPasswordHash = null;
         if (isNewUser) {
-            if (Boolean.FALSE.equals(command.lgpdConsentAccepted())) {
+            // LGPD Art. 7º I & Art. 8º: explicit opt-in required for new Google accounts too
+            if (!Boolean.TRUE.equals(command.lgpdConsentAccepted())) {
                 throw new BadRequestException(
                         "lgpd-consent-required",
                         "Aceite a Política de Privacidade (LGPD) para criar sua conta com Google."
@@ -129,7 +130,8 @@ public class GoogleAuthUseCase {
             User resolved = userRepository.findByEmail(normalizedEmail).orElseGet(() -> {
                 String safeName = sanitizeFullName(identity.fullName(), normalizedEmail);
                 User created = User.registerNew(normalizedEmail, finalPasswordHash, safeName, now);
-                created.updatePrivacyConsent(true, true, SecurityAuditService.CURRENT_LGPD_POLICY_VERSION, now);
+                boolean healthConsent = Boolean.TRUE.equals(command.healthDataConsentAccepted());
+                created.updatePrivacyConsent(true, healthConsent, SecurityAuditService.CURRENT_LGPD_POLICY_VERSION, now);
                 return userRepository.save(created);
             });
 
@@ -140,7 +142,8 @@ public class GoogleAuthUseCase {
                     now,
                     now.plus(refreshTokenTtl),
                     command.userAgent(),
-                    command.ipAddress()
+                    command.ipAddress(),
+                    command.mobileClient() ? "MOBILE" : "WEB"
             );
             refreshTokenRepository.save(refreshToken);
             return resolved;
@@ -242,9 +245,19 @@ public class GoogleAuthUseCase {
     public record GoogleAuthCommand(
             String idToken,
             Boolean lgpdConsentAccepted,
+            Boolean healthDataConsentAccepted,
             String userAgent,
-            String ipAddress
+            String ipAddress,
+            boolean mobileClient
     ) {
+        public GoogleAuthCommand(
+                String idToken,
+                Boolean lgpdConsentAccepted,
+                String userAgent,
+                String ipAddress
+        ) {
+            this(idToken, lgpdConsentAccepted, Boolean.FALSE, userAgent, ipAddress, false);
+        }
     }
 
     record VerifiedGoogleIdentity(String email, String fullName) {

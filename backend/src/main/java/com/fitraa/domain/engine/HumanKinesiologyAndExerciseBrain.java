@@ -80,7 +80,14 @@ public final class HumanKinesiologyAndExerciseBrain {
     private HumanKinesiologyAndExerciseBrain() {
     }
 
+    private static final java.util.concurrent.ConcurrentHashMap<java.util.UUID, KinesiologyProfile> KINESIOLOGY_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>(2048);
+
     public static KinesiologyProfile analyze(Exercise exercise) {
+        return analyze(exercise, null);
+    }
+
+    public static KinesiologyProfile analyze(Exercise exercise, BiomechanicsProfile precomputedBio) {
         if (exercise == null) {
             return new KinesiologyProfile(
                     "Musculatura geral",
@@ -94,13 +101,21 @@ public final class HumanKinesiologyAndExerciseBrain {
             );
         }
 
+        java.util.UUID id = exercise.getId();
+        if (id != null) {
+            KinesiologyProfile cached = KINESIOLOGY_CACHE.get(id);
+            if (cached != null) {
+                return cached;
+            }
+        }
+
         String extId = safeLower(exercise.getExternalId());
         String nameEn = safeLower(exercise.getNameEn());
         String namePt = safeLower(exercise.getNamePt());
         String bp = safeLower(exercise.getBodyPart());
         String target = safeLower(exercise.getTargetMuscle());
         String eq = safeLower(exercise.getEquipment());
-        BiomechanicsProfile bio = ExerciseBiomechanicsClassifier.classify(exercise);
+        BiomechanicsProfile bio = precomputedBio != null ? precomputedBio : ExerciseBiomechanicsClassifier.classify(exercise);
 
         PrepModality prepModality = classifyPrepModality(extId, nameEn, eq);
         MovementPlane plane = classifyMovementPlane(nameEn, bp, target);
@@ -122,7 +137,7 @@ public final class HumanKinesiologyAndExerciseBrain {
                 strengthScore, hypertrophyScore, powerScore, mobilityScore, flexibilityScore
         );
 
-        return new KinesiologyProfile(
+        KinesiologyProfile profile = new KinesiologyProfile(
                 anatomy,
                 jointActions,
                 plane,
@@ -137,6 +152,10 @@ public final class HumanKinesiologyAndExerciseBrain {
                 jointSafetyScore,
                 deepPurpose
         );
+        if (id != null && KINESIOLOGY_CACHE.size() < 4096) {
+            KINESIOLOGY_CACHE.put(id, profile);
+        }
+        return profile;
     }
 
     /**

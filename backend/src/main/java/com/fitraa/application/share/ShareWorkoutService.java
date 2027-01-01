@@ -219,14 +219,18 @@ public class ShareWorkoutService {
         sharedWorkoutRepository.save(shared);
 
         if (activate) {
+            int currentYear = LocalDate.now().getYear();
             int year = (command != null && command.calendarYear() != null)
                     ? command.calendarYear()
-                    : LocalDate.now().getYear();
-            annualCalendarService.generateAnnualCalendar(
-                    authenticatedUserId,
-                    year,
-                    importedSplit.id()
-            );
+                    : currentYear;
+            // createSplit(activate=true) already synced currentYear; only sync if importing for a different year
+            if (year != currentYear) {
+                annualCalendarService.generateAnnualCalendar(
+                        authenticatedUserId,
+                        year,
+                        importedSplit.id()
+                );
+            }
         }
 
         return importedSplit;

@@ -43,9 +43,10 @@ export function AppSheetModal({
   const [mounted, setMounted] = useState(visible);
   const [headerHeight, setHeaderHeight] = useState(76);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [rootLayoutHeight, setRootLayoutHeight] = useState(0);
   const fullWindowHeightRef = useRef(windowHeight);
   if (keyboardHeight === 0 && windowHeight > 0) {
-    fullWindowHeightRef.current = windowHeight;
+    fullWindowHeightRef.current = Math.max(windowHeight, rootLayoutHeight || 0);
   }
   const scrollRef = useRef<ScrollView | null>(null);
   const translateY = useRef(new Animated.Value(centered ? 0 : 420)).current;
@@ -211,27 +212,38 @@ export function AppSheetModal({
     return null;
   }
 
-  // Exact pixel sizing using live window dimensions + safe-area insets + keyboard
-  // Prevents Android Yoga bug where a ScrollView inside a percentage-maxHeight
-  // container fails to subtract the header height and clips the bottom content.
+  // Exact pixel sizing using REAL DialogRootViewGroup onLayout height + safe-area + keyboard.
+  // Fixes Android double-shift bug where RN Modal natively shrinks via SOFT_INPUT_ADJUST_RESIZE
+  // while useWindowDimensions().height stays unchanged, previously shoving inputs off-top.
   const safeTop = Math.max(insets.top, 28);
   const safeBottom = Math.max(insets.bottom, 22);
+  const fullH = Math.max(fullWindowHeightRef.current, windowHeight);
+  const dialogShrankNatively =
+    Platform.OS === "android" &&
+    keyboardHeight > 0 &&
+    rootLayoutHeight > 0 &&
+    fullH - rootLayoutHeight > 40;
   const windowResizedForKeyboard =
-    keyboardHeight > 0 && fullWindowHeightRef.current - windowHeight > 40;
+    dialogShrankNatively ||
+    (keyboardHeight > 0 && fullH - windowHeight > 40);
   const keyboardPad =
     keyboardHeight > 0 && !windowResizedForKeyboard ? keyboardHeight + 8 : 0;
   const visibleHeight =
     keyboardHeight > 0
-      ? Math.min(windowHeight, fullWindowHeightRef.current - keyboardHeight)
-      : windowHeight;
+      ? dialogShrankNatively
+        ? rootLayoutHeight
+        : Math.min(windowHeight, fullH - keyboardHeight)
+      : rootLayoutHeight > 0
+        ? Math.min(windowHeight, rootLayoutHeight)
+        : windowHeight;
   const usableHeight = Math.max(
-    240,
-    visibleHeight - safeTop - (centered ? safeBottom : 12)
+    220,
+    visibleHeight - safeTop - (centered ? safeBottom : 10)
   );
   const maxCardHeight = centered
-    ? Math.max(240, Math.floor(usableHeight * 0.9))
-    : Math.max(260, Math.floor(usableHeight * 0.92));
-  const maxScrollHeight = Math.max(140, maxCardHeight - headerHeight - 4);
+    ? Math.max(220, Math.floor(usableHeight * 0.92))
+    : Math.max(230, Math.floor(usableHeight * 0.94));
+  const maxScrollHeight = Math.max(120, maxCardHeight - headerHeight - 4);
 
   return (
     <Modal
@@ -242,6 +254,12 @@ export function AppSheetModal({
       onRequestClose={animateClose}
     >
       <View
+        onLayout={(e) => {
+          const h = Math.round(e.nativeEvent.layout.height);
+          if (h > 0 && Math.abs(h - rootLayoutHeight) > 2) {
+            setRootLayoutHeight(h);
+          }
+        }}
         style={[
           styles.root,
           centered ? styles.centeredBackdrop : styles.sheetBackdrop,

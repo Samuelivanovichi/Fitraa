@@ -12,11 +12,12 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { ArrowRight, Eye, EyeOff, Lock, Mail } from "lucide-react-native";
+import { ArrowRight, Check, Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react-native";
 import Svg, { Path } from "react-native-svg";
 import { useAuth } from "../../src/contexts/AuthContext";
 import { useTheme } from "../../src/contexts/ThemeContext";
 import { FitraaMark } from "../../src/components/FitraaMark";
+import { AppSheetModal } from "../../src/components/AppModal";
 import { fitraaNative } from "../../src/lib/nativeBridge";
 
 function GoogleLogoSvg() {
@@ -53,6 +54,9 @@ export default function LoginScreen() {
   const [busy, setBusy] = useState(false);
   const [slowHint, setSlowHint] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleConsentOpen, setGoogleConsentOpen] = useState(false);
+  const [googleLgpdAccepted, setGoogleLgpdAccepted] = useState(false);
+  const [googleHealthAccepted, setGoogleHealthAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const navigatePostAuth = (onboardingCompleted: boolean) => {
@@ -86,7 +90,44 @@ export default function LoginScreen() {
     setError(null);
     setGoogleBusy(true);
     try {
-      const signed = await signInWithGoogleNative(true);
+      // Existing Google accounts log in seamlessly in 1 tap.
+      // Brand-new Google accounts trigger LGPD explicit opt-in modal (Art. 7º I & Art. 11º I).
+      const signed = await signInWithGoogleNative(false, false);
+      fitraaNative.vibrate("tap");
+      navigatePostAuth(signed.onboardingCompleted);
+    } catch (err) {
+      if (err instanceof Error && err.message === "CANCELLED") {
+        return;
+      }
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Não foi possível entrar com Google.";
+      if (
+        msg.toLowerCase().includes("lgpd") ||
+        msg.toLowerCase().includes("privacidade")
+      ) {
+        setGoogleLgpdAccepted(false);
+        setGoogleHealthAccepted(false);
+        setGoogleConsentOpen(true);
+        return;
+      }
+      setError(msg);
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleConfirmGoogleConsent = async () => {
+    if (!googleLgpdAccepted) {
+      setError("Marque o aceite da Política de Privacidade (LGPD) para criar sua conta.");
+      return;
+    }
+    setGoogleConsentOpen(false);
+    setError(null);
+    setGoogleBusy(true);
+    try {
+      const signed = await signInWithGoogleNative(true, googleHealthAccepted);
       fitraaNative.vibrate("tap");
       navigatePostAuth(signed.onboardingCompleted);
     } catch (err) {
@@ -96,7 +137,7 @@ export default function LoginScreen() {
       setError(
         err instanceof Error
           ? err.message
-          : "Não foi possível entrar com Google."
+          : "Não foi possível criar sua conta com Google."
       );
     } finally {
       setGoogleBusy(false);
@@ -299,6 +340,143 @@ export default function LoginScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Modal de consentimento LGPD para contas novas via Google */}
+      <AppSheetModal
+        visible={googleConsentOpen}
+        onClose={() => setGoogleConsentOpen(false)}
+        title="Privacidade e LGPD"
+        subtitle="Primeiro acesso com esta conta Google"
+      >
+        <View style={{ gap: 14 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              padding: 12,
+              borderRadius: 12,
+              backgroundColor: colors.surfaceAlt,
+              borderWidth: 1,
+              borderColor: colors.border,
+            }}
+          >
+            <ShieldCheck size={18} color={colors.accent} />
+            <Text
+              style={{
+                flex: 1,
+                color: colors.inkSecondary,
+                fontSize: 12.5,
+                lineHeight: 18,
+              }}
+            >
+              Antes de criar sua conta no Fitraa, confirme seus termos de
+              privacidade conforme a Lei nº 13.709/2018 (LGPD).
+            </Text>
+          </View>
+
+          <Pressable
+            onPress={() => setGoogleLgpdAccepted((v) => !v)}
+            style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}
+          >
+            <View
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 6,
+                borderWidth: 1.5,
+                borderColor: googleLgpdAccepted ? colors.accent : colors.border,
+                backgroundColor: googleLgpdAccepted
+                  ? colors.accent
+                  : colors.canvas,
+                alignItems: "center",
+                justifyContent: "center",
+                marginTop: 1,
+              }}
+            >
+              {googleLgpdAccepted ? (
+                <Check size={14} color={colors.onAccent} strokeWidth={3} />
+              ) : null}
+            </View>
+            <Text
+              style={{
+                flex: 1,
+                color: colors.ink,
+                fontSize: 13,
+                lineHeight: 19,
+                fontWeight: "600",
+              }}
+            >
+              Li e aceito a Política de Privacidade e os Termos de Uso do Fitraa
+              (obrigatório · LGPD Art. 7º I).
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setGoogleHealthAccepted((v) => !v)}
+            style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}
+          >
+            <View
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 6,
+                borderWidth: 1.5,
+                borderColor: googleHealthAccepted
+                  ? colors.accent
+                  : colors.border,
+                backgroundColor: googleHealthAccepted
+                  ? colors.accent
+                  : colors.canvas,
+                alignItems: "center",
+                justifyContent: "center",
+                marginTop: 1,
+              }}
+            >
+              {googleHealthAccepted ? (
+                <Check size={14} color={colors.onAccent} strokeWidth={3} />
+              ) : null}
+            </View>
+            <Text
+              style={{
+                flex: 1,
+                color: colors.inkSecondary,
+                fontSize: 12.5,
+                lineHeight: 18,
+              }}
+            >
+              Autorizo o uso dos meus dados de saúde e biometria (peso, altura,
+              lesões e sono) para adaptar meus treinos (opcional · LGPD Art. 11º
+              I — revogável a qualquer momento em Configurações).
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleConfirmGoogleConsent}
+            disabled={!googleLgpdAccepted || googleBusy}
+            style={[
+              styles.primaryBtn,
+              {
+                backgroundColor: googleLgpdAccepted
+                  ? colors.accent
+                  : colors.surfaceAlt,
+                opacity: googleBusy ? 0.65 : 1,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.primaryText,
+                {
+                  color: googleLgpdAccepted ? colors.onAccent : colors.inkMuted,
+                },
+              ]}
+            >
+              Aceitar e continuar com Google
+            </Text>
+          </Pressable>
+        </View>
+      </AppSheetModal>
     </SafeAreaView>
   );
 }

@@ -31,6 +31,9 @@ public class JwtAccessTokenAdapter implements AccessTokenPort {
     private final Duration accessTokenTtl;
     private final Clock clock;
 
+    private static final String KNOWN_DEV_PLACEHOLDER =
+            "change-this-to-a-strong-256-bit-random-secret-key-at-least-32-chars";
+
     @Autowired
     public JwtAccessTokenAdapter(SecurityProperties properties) {
         this(properties, Clock.systemUTC());
@@ -38,9 +41,16 @@ public class JwtAccessTokenAdapter implements AccessTokenPort {
 
     JwtAccessTokenAdapter(SecurityProperties properties, Clock clock) {
         SecurityProperties.Jwt jwtProps = properties.jwt();
-        byte[] keyBytes = jwtProps.secret().getBytes(StandardCharsets.UTF_8);
+        String rawSecret = jwtProps.secret() == null ? "" : jwtProps.secret();
+        byte[] keyBytes = rawSecret.getBytes(StandardCharsets.UTF_8);
         if (keyBytes.length < 32) {
             throw new IllegalStateException("fitraa.security.jwt.secret must be at least 32 bytes (256 bits)");
+        }
+        boolean productionCookieSecure = properties.cookie() != null && properties.cookie().secure();
+        if (productionCookieSecure && KNOWN_DEV_PLACEHOLDER.equals(rawSecret)) {
+            throw new IllegalStateException(
+                    "Refusing to start in production (COOKIE_SECURE=true) with the default placeholder JWT_SECRET."
+            );
         }
         this.secretKey = Keys.hmacShaKeyFor(keyBytes);
         this.issuer = jwtProps.issuer();

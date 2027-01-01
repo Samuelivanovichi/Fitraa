@@ -16,8 +16,20 @@ export interface AppUpdateInfo {
   htmlUrl: string;
 }
 
+const STRICT_SEMVER_RE = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+const ALLOWED_APK_URL_PREFIXES = [
+  "https://github.com/Samuelivanovichi/Fitraa/releases/",
+  "https://objects.githubusercontent.com/",
+  "https://release-assets.githubusercontent.com/",
+];
+
+function isTrustedReleaseUrl(url: string | undefined): boolean {
+  if (!url || !url.startsWith("https://")) return false;
+  return ALLOWED_APK_URL_PREFIXES.some((prefix) => url.startsWith(prefix));
+}
+
 export function getInstalledAppVersion(): string {
-  return (Constants.expoConfig?.version || "3.5.0").trim();
+  return (Constants.expoConfig?.version || "3.6.0").trim();
 }
 
 export function compareSemver(a: string, b: string): number {
@@ -90,14 +102,18 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
     const data = (await res.json()) as GitHubReleaseResponse;
     const rawTag = (data.tag_name || "").trim();
     const latestVersion = rawTag.replace(/^v/i, "");
-    if (!latestVersion || compareSemver(latestVersion, currentVersion) <= 0) {
+    if (
+      !latestVersion ||
+      !STRICT_SEMVER_RE.test(latestVersion) ||
+      compareSemver(latestVersion, currentVersion) <= 0
+    ) {
       return null;
     }
 
     const apkAsset = (data.assets || []).find(
       (a) =>
         a.name?.toLowerCase().endsWith(".apk") &&
-        Boolean(a.browser_download_url)
+        isTrustedReleaseUrl(a.browser_download_url)
     );
     if (!apkAsset?.browser_download_url) return null;
 
@@ -131,7 +147,11 @@ export function startUpdateDownload(
   update: AppUpdateInfo,
   onProgress: (pct: number, downloadedMb: number, totalMb: number) => void
 ): ActiveDownloadHandle {
-  const targetUri = `${FileSystem.cacheDirectory}fitraa-v${update.latestVersion}.apk`;
+  const safeVersion = STRICT_SEMVER_RE.test(update.latestVersion)
+    ? update.latestVersion
+    : "latest";
+  const updatesDir = `${FileSystem.cacheDirectory}updates/`;
+  const targetUri = `${updatesDir}fitraa-v${safeVersion}.apk`;
 
   let lastEmitAt = 0;
   let lastPct = -1;
@@ -159,12 +179,17 @@ export function startUpdateDownload(
 
   const promise = (async () => {
     try {
+      await FileSystem.makeDirectoryAsync(updatesDir, { intermediates: true });
       const existing = await FileSystem.getInfoAsync(targetUri);
       if (existing.exists) {
         await FileSystem.deleteAsync(targetUri, { idempotent: true });
       }
     } catch {
       /* ignore cleanup failure */
+    }
+
+    if (!isTrustedReleaseUrl(update.downloadUrl)) {
+      throw new Error("URL de atualização não autorizada.");
     }
 
     const result = await downloadResumable.downloadAsync();
@@ -174,7 +199,9 @@ export function startUpdateDownload(
 
     const installResult = await fitraaNative.installApk(result.uri);
     if (installResult === "UNSUPPORTED") {
-      await Linking.openURL(update.downloadUrl);
+      if (isTrustedReleaseUrl(update.downloadUrl)) {
+        await Linking.openURL(update.downloadUrl);
+      }
       return { status: "FALLBACK_BROWSER" as const, localUri: result.uri };
     }
     return { status: installResult, localUri: result.uri };

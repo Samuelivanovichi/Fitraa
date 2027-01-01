@@ -1,24 +1,39 @@
 import React, { useEffect } from "react";
-import { Stack } from "expo-router";
+import { Stack, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as SplashScreen from "expo-splash-screen";
 import { AuthProvider, useAuth } from "../src/contexts/AuthContext";
 import { ThemeProvider, useTheme } from "../src/contexts/ThemeContext";
+import { TutorialProvider } from "../src/contexts/TutorialContext";
 import { AppUpdateModal } from "../src/components/AppUpdateModal";
+import { InteractiveTutorialOverlay } from "../src/components/InteractiveTutorialOverlay";
 
 void SplashScreen.preventAutoHideAsync();
 
 function RootNavigator() {
-  const { isLoading } = useAuth();
+  const { isLoading, isAuthenticated } = useAuth();
   const { colors, mode } = useTheme();
+  const segments = useSegments();
+  const router = useRouter();
 
   useEffect(() => {
     if (!isLoading) {
       void SplashScreen.hideAsync();
     }
   }, [isLoading]);
+
+  // Global deep-link authentication guard: blocks unauthenticated access via fitraa:// deep links
+  useEffect(() => {
+    if (isLoading) return;
+    const firstSegment = segments[0];
+    const isAuthGroup = firstSegment === "(auth)";
+    const isIndexGate = firstSegment === undefined || firstSegment === "index";
+    if (!isAuthenticated && !isAuthGroup && !isIndexGate) {
+      router.replace("/(auth)/login");
+    }
+  }, [isLoading, isAuthenticated, segments, router]);
 
   return (
     <>
@@ -48,6 +63,7 @@ function RootNavigator() {
         <Stack.Screen name="ai-builder" />
         <Stack.Screen name="routine-editor" />
       </Stack>
+      <InteractiveTutorialOverlay />
       <AppUpdateModal autoCheck />
     </>
   );
@@ -59,7 +75,9 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <AuthProvider>
           <ThemeProvider>
-            <RootNavigator />
+            <TutorialProvider>
+              <RootNavigator />
+            </TutorialProvider>
           </ThemeProvider>
         </AuthProvider>
       </SafeAreaProvider>

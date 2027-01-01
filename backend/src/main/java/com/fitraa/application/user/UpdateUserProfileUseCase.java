@@ -16,6 +16,7 @@ import com.fitraa.domain.model.ThemePreset;
 import com.fitraa.domain.model.TrainingGoal;
 import com.fitraa.domain.model.User;
 import com.fitraa.domain.model.WeightUnit;
+import com.fitraa.domain.moderation.ContentModerationEngine;
 import com.fitraa.domain.repository.UserRepository;
 import com.fitraa.domain.security.OwnershipGuard;
 import java.math.BigDecimal;
@@ -42,12 +43,18 @@ public class UpdateUserProfileUseCase {
                 .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado."));
         OwnershipGuard.assertOwnedBy(user.getId(), authenticatedUserId);
 
+        if (command.fullName() != null && !command.fullName().isBlank()) {
+            ContentModerationEngine.assertTextAllowed(command.fullName());
+        }
+        // LGPD Art. 11º I enforcement: only persist sensitive health/biometric fields when health-data consent is active
+        boolean healthAllowed = user.getHealthDataConsentAcceptedAt() != null;
+
         user.updateProfile(
                 command.fullName(),
-                command.weightKg(),
-                command.heightCm(),
+                healthAllowed ? command.weightKg() : null,
+                healthAllowed ? command.heightCm() : null,
                 command.age(),
-                command.sex(),
+                healthAllowed ? command.sex() : null,
                 command.fitnessLevel(),
                 command.sessionDurationMinutes(),
                 command.weightUnit(),
@@ -62,12 +69,12 @@ public class UpdateUserProfileUseCase {
                 command.trainingExperienceMonths(),
                 command.daysPerWeekAvailable(),
                 command.equipmentAccess(),
-                command.sleepHoursAvg(),
-                command.stressLevel(),
-                command.recoveryCapacity(),
-                command.bodyFatPercentage(),
+                healthAllowed ? command.sleepHoursAvg() : null,
+                healthAllowed ? command.stressLevel() : null,
+                healthAllowed ? command.recoveryCapacity() : null,
+                healthAllowed ? command.bodyFatPercentage() : null,
                 command.activityLevel(),
-                command.injuriesLimitations(),
+                healthAllowed ? command.injuriesLimitations() : null,
                 command.priorityMuscleGroups(),
                 command.preferredSplitType(),
                 Instant.now()

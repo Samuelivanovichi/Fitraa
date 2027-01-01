@@ -27,8 +27,22 @@ public class WorkoutItemRepositoryAdapter implements WorkoutItemRepository {
     }
 
     @Override
+    public WorkoutItem insertNew(WorkoutItem item) {
+        return toDomain(jpaRepository.saveAndFlush(toEntity(item).markNew()));
+    }
+
+    @Override
     public List<WorkoutItem> saveAll(List<WorkoutItem> items) {
         List<WorkoutItemJpaEntity> entities = items.stream().map(this::toEntity).toList();
+        return jpaRepository.saveAllAndFlush(entities).stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    public List<WorkoutItem> insertAllNew(List<WorkoutItem> items) {
+        if (items == null || items.isEmpty()) {
+            return List.of();
+        }
+        List<WorkoutItemJpaEntity> entities = items.stream().map(i -> toEntity(i).markNew()).toList();
         return jpaRepository.saveAllAndFlush(entities).stream().map(this::toDomain).toList();
     }
 
@@ -65,6 +79,14 @@ public class WorkoutItemRepositoryAdapter implements WorkoutItemRepository {
     @Override
     public void deleteAllBySplitDayId(UUID splitDayId) {
         jpaRepository.deleteAllBySplitDayId(splitDayId);
+    }
+
+    @Override
+    public void deleteAllBySplitDayIdIn(Collection<UUID> splitDayIds) {
+        if (splitDayIds == null || splitDayIds.isEmpty()) {
+            return;
+        }
+        jpaRepository.deleteAllBySplitDayIdIn(splitDayIds);
     }
 
     private WorkoutItemJpaEntity toEntity(WorkoutItem item) {

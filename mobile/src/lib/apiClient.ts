@@ -1,6 +1,7 @@
 import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Image } from "expo-image";
 import type { AuthResponse, ProblemDetail, UserProfile } from "./types";
 import { clearAllCache, setCacheOwner } from "./sqliteCache";
 import { clearLocalWorkoutMemory } from "./localWorkoutStore";
@@ -68,23 +69,37 @@ export function registerSessionInvalidatedHandler(fn: (() => void) | null) {
   onSessionInvalidated = fn;
 }
 
+const SECURE_STORE_OPTS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
 async function saveSecure(key: string, value: string | null | undefined) {
   try {
     if (value && value.trim()) {
-      await SecureStore.setItemAsync(key, value.trim());
+      await SecureStore.setItemAsync(key, value.trim(), SECURE_STORE_OPTS);
     } else {
-      await SecureStore.deleteItemAsync(key);
+      await SecureStore.deleteItemAsync(key, SECURE_STORE_OPTS);
     }
   } catch {
-    /* ignore secure store failure */
+    try {
+      if (!value || !value.trim()) {
+        await SecureStore.deleteItemAsync(key);
+      }
+    } catch {
+      /* ignore secure store fallback */
+    }
   }
 }
 
 async function readSecure(key: string): Promise<string | null> {
   try {
-    return await SecureStore.getItemAsync(key);
+    return await SecureStore.getItemAsync(key, SECURE_STORE_OPTS);
   } catch {
-    return null;
+    try {
+      return await SecureStore.getItemAsync(key);
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -98,10 +113,32 @@ export async function readRefreshToken(): Promise<string | null> {
 
 export async function saveCachedUser(user: UserProfile | null) {
   try {
+    // Always wipe legacy plaintext AsyncStorage copy (LGPD Art. 46 health data minimization)
+    void AsyncStorage.removeItem(CACHED_USER_STORE_KEY).catch(() => undefined);
     if (user) {
-      await AsyncStorage.setItem(CACHED_USER_STORE_KEY, JSON.stringify(user));
+      const json = JSON.stringify(user);
+      if (json.length <= 1900) {
+        await saveSecure(CACHED_USER_STORE_KEY, json);
+      } else {
+        // Store compact identity-only snapshot inside hardware-backed SecureStore
+        const minimal: Partial<UserProfile> = {
+          id: user.id,
+          email: user.email,
+          fullName: user.fullName,
+          onboardingCompleted: user.onboardingCompleted,
+          weightUnit: user.weightUnit,
+          soundEnabled: user.soundEnabled,
+          soundProfile: user.soundProfile,
+          accentColor: user.accentColor,
+          themeMode: user.themeMode,
+          themePreset: user.themePreset,
+          language: user.language,
+          avatarUrl: user.avatarUrl,
+        };
+        await saveSecure(CACHED_USER_STORE_KEY, JSON.stringify(minimal));
+      }
     } else {
-      await AsyncStorage.removeItem(CACHED_USER_STORE_KEY);
+      await saveSecure(CACHED_USER_STORE_KEY, null);
     }
   } catch {
     /* ignore */
@@ -114,11 +151,16 @@ export async function hydrateStoredSession(): Promise<{
   refreshToken: string;
 } | null> {
   try {
-    const [storedRefresh, storedAccess, rawUser] = await Promise.all([
+    const [storedRefresh, storedAccess, secureUser, legacyUser] = await Promise.all([
       readSecure(REFRESH_TOKEN_STORE_KEY),
       readSecure(ACCESS_TOKEN_STORE_KEY),
+      readSecure(CACHED_USER_STORE_KEY),
       AsyncStorage.getItem(CACHED_USER_STORE_KEY),
     ]);
+    const rawUser = secureUser || legacyUser;
+    if (legacyUser) {
+      void AsyncStorage.removeItem(CACHED_USER_STORE_KEY).catch(() => undefined);
+    }
     if (!storedRefresh || !rawUser) {
       return null;
     }
@@ -156,6 +198,9 @@ export async function applySession(
       saveSecure(ACCESS_TOKEN_STORE_KEY, null),
       saveCachedUser(null),
       clearAllCache(),
+      AsyncStorage.removeItem("fitraa_seen_story_ids_v1").catch(() => undefined),
+      Image.clearMemoryCache().catch(() => undefined),
+      Image.clearDiskCache().catch(() => undefined),
     ]);
   } else {
     await Promise.all([
@@ -173,7 +218,14 @@ export async function applySession(
 export function resolveMediaUrl(rawUrl: string | null | undefined): string | null {
   if (!rawUrl || !rawUrl.trim()) return null;
   const trimmed = rawUrl.trim();
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^https:\/\//i.test(trimmed)) return trimmed;
+  if (/^http:\/\//i.test(trimmed)) {
+    // Enforce HTTPS for all non-localhost URLs (cleartext transport protection)
+    if (/^http:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(:|\/|$)/i.test(trimmed)) {
+      return trimmed;
+    }
+    return trimmed.replace(/^http:\/\//i, "https://");
+  }
   if (trimmed.startsWith("/api/")) return `${API_BASE_URL}${trimmed}`;
   if (trimmed.startsWith("/media/")) {
     return `${API_BASE_URL}/api/v1/media/${trimmed.slice("/media/".length)}`;

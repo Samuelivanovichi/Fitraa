@@ -42,7 +42,14 @@ public class WorkoutSplitAssembler {
         List<SplitDay> days = splitDayRepository.findByWorkoutSplitIdOrderByDayOfWeekAsc(split.getId());
         List<UUID> dayIds = days.stream().map(SplitDay::getId).toList();
         List<WorkoutItem> allItems = workoutItemRepository.findBySplitDayIdInOrderByOrderIndexAsc(dayIds);
+        return toDetailView(split, days, allItems);
+    }
 
+    public WorkoutSplitDetailView toDetailView(
+            WorkoutSplit split,
+            List<SplitDay> days,
+            List<WorkoutItem> allItems
+    ) {
         Map<UUID, List<WorkoutItem>> itemsByDayId = new LinkedHashMap<>();
         for (WorkoutItem item : allItems) {
             itemsByDayId.computeIfAbsent(item.getSplitDayId(), k -> new ArrayList<>()).add(item);

@@ -47,20 +47,21 @@ public final class ContentModerationEngine {
             "pedofilo", "pedofilia", "zoofilia",
             // PT-BR ofensas graves / discurso de ódio / violência
             "viado", "viadinho", "bicha", "sapatona", "traveco", "boiola", "crioulo", "macaco",
-            "preto imundo", "nazista", "hitler", "suicidio", "suicidar", "matar", "assassinar",
+            "nazista", "hitler", "suicidio", "suicidar", "matar", "assassinar",
             "esfaquear", "degolar", "fuzilar", "metralhar", "terrorismo", "terrorista",
             "cocaina", "crack", "heroina", "maconha", "trembolona", "durateston", "deca", "hemogenin",
-            "anabolizante", "esteroides", "bomba venda",
+            "anabolizante", "esteroides",
             // EN profanity / explicit / violence
             "fuck", "fucking", "fucker", "motherfucker", "shit", "bitch", "whore", "slut",
             "cunt", "dick", "cock", "pussy", "blowjob", "handjob", "cumshot", "porn", "nsfw",
-            "nigger", "faggot", "retard", "rape", "rapist", "kill yourself", "kys", "gore"
+            "nigger", "faggot", "retard", "rape", "rapist", "kys", "gore"
     );
 
     /** Multi-word phrases (checked as normalized space-bounded substrings). */
     private static final List<String> BLOCKED_PHRASES = List.of(
             "vai tomar no cu", "tomar no cu", "toma no cu", "vtnc", "vai se foder", "vai se fuder",
             "vsf", "filho da puta", "filha da puta", "fdp", "pqp", "puta que pariu",
+            "preto imundo", "bomba venda",
             "chupa meu", "chupa minha", "manda nudes", "manda foto pelada", "foto pelado",
             "foto pelada", "sem roupa", "te matar", "vou te matar", "se mata", "se mate",
             "corta os pulsos", "dar um tiro", "vendo bomba", "vendo anabolizante", "vendo trembolona",
@@ -201,9 +202,18 @@ public final class ContentModerationEngine {
         try {
             decoded = ImageIO.read(new ByteArrayInputStream(imageBytes));
         } catch (IOException ex) {
-            return ModerationDecision.ok();
+            return ModerationDecision.blocked(
+                    "UNREADABLE_IMAGE",
+                    "Não foi possível verificar a imagem enviada com segurança. Envie um JPEG ou PNG válido."
+            );
         }
-        if (decoded == null || decoded.getWidth() < 16 || decoded.getHeight() < 16) {
+        if (decoded == null) {
+            return ModerationDecision.blocked(
+                    "UNREADABLE_IMAGE",
+                    "Formato de imagem não verificável. Envie um JPEG ou PNG válido."
+            );
+        }
+        if (decoded.getWidth() < 16 || decoded.getHeight() < 16) {
             // Very small icons/synthetic test images bypass spatial heuristic
             return ModerationDecision.ok();
         }

@@ -60,7 +60,29 @@ public class AnnualCalendarService {
 
         WorkoutSplit targetSplit = resolveSplitForGeneration(authenticatedUserId, splitId);
         List<SplitDay> splitDays = splitDayRepository.findByWorkoutSplitIdOrderByDayOfWeekAsc(targetSplit.getId());
-        Map<Integer, SplitDay> splitDayByDow = splitDays.stream()
+        syncAnnualCalendarOnly(authenticatedUserId, year, targetSplit, splitDays);
+        return getAnnualCalendar(authenticatedUserId, year);
+    }
+
+    /**
+     * Fast write-only annual calendar sync: executes the single UNNEST batch upsert without
+     * redundant split/day reloads or discarding a 365-row read-back.
+     */
+    @Transactional
+    public void syncAnnualCalendarOnly(
+            UUID authenticatedUserId,
+            int year,
+            WorkoutSplit targetSplit,
+            List<SplitDay> splitDays
+    ) {
+        validateYear(year);
+        if (targetSplit == null) {
+            return;
+        }
+        List<SplitDay> effectiveDays = splitDays != null
+                ? splitDays
+                : splitDayRepository.findByWorkoutSplitIdOrderByDayOfWeekAsc(targetSplit.getId());
+        Map<Integer, SplitDay> splitDayByDow = effectiveDays.stream()
                 .collect(Collectors.toMap(SplitDay::getDayOfWeek, Function.identity()));
 
         Map<LocalDate, BrazilianHoliday> holidayWindow = buildHolidayWindow(year);
@@ -108,7 +130,6 @@ public class AnnualCalendarService {
         }
 
         trainingLogRepository.upsertScheduledBatch(toUpsert);
-        return getAnnualCalendar(authenticatedUserId, year);
     }
 
     @Transactional(readOnly = true)

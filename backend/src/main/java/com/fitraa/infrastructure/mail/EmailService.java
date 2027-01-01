@@ -86,7 +86,10 @@ public class EmailService implements EmailSenderPort {
             return;
         }
 
-        dispatchMimeMessage("password-reset", recipientEmail, subject, plainText, htmlBody);
+        // Dispatch asynchronously to eliminate forgot-password timing-based email enumeration oracle
+        java.util.concurrent.CompletableFuture.runAsync(() ->
+                dispatchMimeMessage("password-reset", recipientEmail, subject, plainText, htmlBody)
+        );
     }
 
     @Override

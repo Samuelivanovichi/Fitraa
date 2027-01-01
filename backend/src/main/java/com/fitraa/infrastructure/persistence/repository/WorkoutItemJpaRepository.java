@@ -18,4 +18,8 @@ public interface WorkoutItemJpaRepository extends JpaRepository<WorkoutItemJpaEn
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("DELETE FROM WorkoutItemJpaEntity wi WHERE wi.splitDayId = :splitDayId")
     void deleteAllBySplitDayId(@Param("splitDayId") UUID splitDayId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("DELETE FROM WorkoutItemJpaEntity wi WHERE wi.splitDayId IN :splitDayIds")
+    void deleteAllBySplitDayIdIn(@Param("splitDayIds") Collection<UUID> splitDayIds);
 }

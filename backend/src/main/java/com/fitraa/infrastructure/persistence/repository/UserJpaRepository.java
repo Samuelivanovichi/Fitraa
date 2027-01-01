@@ -19,10 +19,11 @@ public interface UserJpaRepository extends JpaRepository<UserJpaEntity, UUID> {
 
     boolean existsByFriendCodeIgnoreCase(String friendCode);
 
-    @Query("SELECT u FROM UserJpaEntity u WHERE u.id <> :excludeUserId AND (LOWER(u.fullName) LIKE LOWER(CONCAT('%', :q, '%')) OR UPPER(u.friendCode) = UPPER(:q) OR UPPER(u.friendCode) = UPPER(CONCAT('FIT-', :q))) ORDER BY u.fullName ASC")
+    @Query("SELECT u FROM UserJpaEntity u WHERE u.id <> :excludeUserId AND (LOWER(u.fullName) LIKE LOWER(CONCAT('%', :escapedLike, '%')) ESCAPE '\\' OR UPPER(u.friendCode) = UPPER(:q) OR UPPER(u.friendCode) = UPPER(CONCAT('FIT-', :q))) ORDER BY u.fullName ASC")
     List<UserJpaEntity> searchDiscoverableUsers(
             @Param("excludeUserId") UUID excludeUserId,
             @Param("q") String query,
+            @Param("escapedLike") String escapedLike,
             Pageable pageable
     );
 }

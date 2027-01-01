@@ -1,7 +1,8 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -121,6 +122,20 @@ export default function GymEquipmentScreen() {
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener("keyboardDidShow", () =>
+      setKeyboardOpen(true)
+    );
+    const hideSub = Keyboard.addListener("keyboardDidHide", () =>
+      setKeyboardOpen(false)
+    );
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const missingSet = useMemo(() => new Set(missing), [missing]);
 
@@ -344,7 +359,8 @@ export default function GymEquipmentScreen() {
         windowSize={7}
       />
 
-      {/* Barra inferior fixa thumb-zone */}
+      {/* Barra inferior fixa thumb-zone (oculta com teclado aberto para dar espaço à busca) */}
+      {!keyboardOpen ? (
       <View
         style={[
           styles.bottomBar,
@@ -374,6 +390,7 @@ export default function GymEquipmentScreen() {
           )}
         </TactilePressable>
       </View>
+      ) : null}
     </SafeAreaView>
   );
 }

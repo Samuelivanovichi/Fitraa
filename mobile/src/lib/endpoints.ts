@@ -192,10 +192,30 @@ export const profileApi = {
     return apiRequest<SecurityAuditEventView[]>("/api/v1/me/security-events");
   },
 
-  async deleteAccount(currentPassword: string): Promise<{ message: string }> {
+  updatePrivacyConsent(
+    lgpdConsentAccepted: boolean,
+    healthDataConsentAccepted: boolean
+  ): Promise<UserProfile> {
+    return apiRequest<UserProfile>("/api/v1/me/privacy/consent", {
+      method: "PUT",
+      body: { lgpdConsentAccepted, healthDataConsentAccepted },
+    });
+  },
+
+  async deleteAccount(
+    payload:
+      | string
+      | {
+          currentPassword?: string;
+          confirmEmail?: string;
+          confirmationPhrase?: string;
+        }
+  ): Promise<{ message: string }> {
+    const body =
+      typeof payload === "string" ? { currentPassword: payload } : payload;
     const res = await apiRequest<{ message: string }>("/api/v1/me", {
       method: "DELETE",
-      body: { currentPassword },
+      body,
     });
     await applySession(null);
     return res;
@@ -256,6 +276,7 @@ export const splitsApi = {
     return apiRequest<WorkoutSplitDetailView>("/api/v1/splits", {
       method: "POST",
       body: payload,
+      timeoutMs: 35000,
     });
   },
 
@@ -266,6 +287,7 @@ export const splitsApi = {
     return apiRequest<WorkoutSplitDetailView>(`/api/v1/splits/${splitId}`, {
       method: "PUT",
       body: payload,
+      timeoutMs: 35000,
     });
   },
 
@@ -275,20 +297,21 @@ export const splitsApi = {
   ): Promise<WorkoutSplitDetailView> {
     return apiRequest<WorkoutSplitDetailView>(
       `/api/v1/splits/${splitId}/duplicate`,
-      { method: "POST", body: payload ?? {} }
+      { method: "POST", body: payload ?? {}, timeoutMs: 35000 }
     );
   },
 
   activate(splitId: string): Promise<WorkoutSplitDetailView> {
     return apiRequest<WorkoutSplitDetailView>(
       `/api/v1/splits/${splitId}/activate`,
-      { method: "POST" }
+      { method: "POST", timeoutMs: 35000 }
     );
   },
 
   delete(splitId: string): Promise<void> {
     return apiRequest<void>(`/api/v1/splits/${splitId}`, {
       method: "DELETE",
+      timeoutMs: 35000,
     });
   },
 
@@ -299,7 +322,7 @@ export const splitsApi = {
   ): Promise<SplitDayView> {
     return apiRequest<SplitDayView>(
       `/api/v1/splits/${splitId}/days/${dayOfWeek}`,
-      { method: "PUT", body: payload }
+      { method: "PUT", body: payload, timeoutMs: 35000 }
     );
   },
 

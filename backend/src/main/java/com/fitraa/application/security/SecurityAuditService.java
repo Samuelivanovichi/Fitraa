@@ -34,10 +34,34 @@ public class SecurityAuditService {
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final byte[] hmacPepper;
 
-    public SecurityAuditService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
+    public SecurityAuditService(
+            JdbcTemplate jdbcTemplate,
+            ObjectMapper objectMapper,
+            com.fitraa.infrastructure.config.SecurityProperties securityProperties
+    ) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
+        String base = (securityProperties != null && securityProperties.jwt() != null && securityProperties.jwt().secret() != null)
+                ? securityProperties.jwt().secret()
+                : "fitraa-audit-default-pepper";
+        this.hmacPepper = ("fitraa-audit-hmac-v1:" + base).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** LGPD Art. 13 §4º keyed pseudonymization (HMAC-SHA256 with server-side pepper). */
+    public String hmacHex(String input) {
+        if (input == null) {
+            return sha256Hex("null");
+        }
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(hmacPepper, "HmacSHA256"));
+            byte[] hash = mac.doFinal(input.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (Exception ex) {
+            return sha256Hex(input);
+        }
     }
 
     public void record(
@@ -49,7 +73,7 @@ public class SecurityAuditService {
             String rawUserAgent,
             Map<String, Object> details
     ) {
-        String subjectHash = sha256Hex(subjectIdentifier != null && !subjectIdentifier.isBlank()
+        String subjectHash = hmacHex(subjectIdentifier != null && !subjectIdentifier.isBlank()
                 ? subjectIdentifier
                 : (userId != null ? userId.toString() : "anonymous"));
         String maskedIp = maskIpAddress(rawIp);

@@ -23,9 +23,9 @@ services:
       - key: DB_PASSWORD
         sync: false
       - key: DB_POOL_MAX
-        value: "6"
+        value: "10"
       - key: DB_POOL_MIN_IDLE
-        value: "1"
+        value: "2"
       - key: REDIS_HOST
         value: evident-deer-261518.upstash.io
       - key: REDIS_PORT

@@ -55,6 +55,7 @@ public class RefreshTokenRepositoryAdapter implements RefreshTokenRepository {
         entity.setReplacedByTokenId(token.getReplacedByTokenId());
         entity.setUserAgent(token.getUserAgent());
         entity.setIpAddress(token.getIpAddress());
+        entity.setClientType(token.getClientType());
         entity.setCreatedAt(token.getCreatedAt());
         return entity;
     }
@@ -70,6 +71,7 @@ public class RefreshTokenRepositoryAdapter implements RefreshTokenRepository {
                 entity.getReplacedByTokenId(),
                 entity.getUserAgent(),
                 entity.getIpAddress(),
+                entity.getClientType(),
                 entity.getCreatedAt()
         );
     }

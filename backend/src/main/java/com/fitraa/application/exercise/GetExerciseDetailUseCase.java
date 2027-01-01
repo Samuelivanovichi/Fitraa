@@ -31,16 +31,12 @@ public class GetExerciseDetailUseCase {
     }
 
     public ExerciseDetailResult execute(UUID exerciseId) {
-        Optional<ExerciseDetailResult> cached = catalogCache.getDetail(exerciseId);
-        if (cached.isPresent()) {
-            return cached.get();
-        }
-
+        // Served from in-JVM RAM catalog cache (<1ms vs 200-400ms remote Redis TLS round-trips)
         Optional<Exercise> exerciseOpt = readOnlyTransaction.execute(status -> exerciseRepository.findById(exerciseId));
         Exercise exercise = (exerciseOpt != null ? exerciseOpt : Optional.<Exercise>empty())
                 .orElseThrow(() -> new ResourceNotFoundException("Exercício não encontrado."));
 
-        ExerciseDetailResult detail = new ExerciseDetailResult(
+        return new ExerciseDetailResult(
                 exercise.getId(),
                 exercise.getExternalId(),
                 exercise.getNameEn(),
@@ -64,9 +60,6 @@ public class GetExerciseDetailUseCase {
                 exercise.getCreatedAt(),
                 exercise.getUpdatedAt()
         );
-
-        catalogCache.putDetail(exerciseId, detail);
-        return detail;
     }
 
     private static TransactionTemplate buildReadOnlyTemplate(TransactionTemplate base) {

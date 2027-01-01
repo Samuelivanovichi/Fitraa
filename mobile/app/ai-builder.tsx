@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   StyleSheet,
   Switch,
@@ -401,6 +403,10 @@ export default function PersonalizedRoutineScreen() {
         <View style={{ width: 38 }} />
       </View>
 
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
       <ScrollView
         scrollEnabled={!isDraggingOrder}
         contentContainerStyle={[
@@ -1367,6 +1373,7 @@ export default function PersonalizedRoutineScreen() {
           </View>
         ) : null}
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* Barra inferior fixa na zona do polegar durante o Questionário */}
       {phase === "QUESTIONNAIRE" && currentQuestion ? (

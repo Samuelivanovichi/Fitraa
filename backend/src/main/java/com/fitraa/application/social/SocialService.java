@@ -46,6 +46,7 @@ import com.fitraa.infrastructure.persistence.repository.UserJpaRepository;
 import com.fitraa.infrastructure.persistence.repository.WorkoutPostCommentJpaRepository;
 import com.fitraa.infrastructure.persistence.repository.WorkoutPostJpaRepository;
 import com.fitraa.infrastructure.persistence.repository.WorkoutPostReactionJpaRepository;
+import com.fitraa.infrastructure.security.SignedMediaUrlService;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -101,6 +102,7 @@ public class SocialService {
     private final ExerciseRepository exerciseRepository;
     private final MediaStoragePort mediaStoragePort;
     private final EmailSenderPort emailSenderPort;
+    private final SignedMediaUrlService signedMediaUrlService;
 
     public SocialService(
             FriendshipJpaRepository friendshipRepository,
@@ -117,7 +119,8 @@ public class SocialService {
             WorkoutItemRepository workoutItemRepository,
             ExerciseRepository exerciseRepository,
             MediaStoragePort mediaStoragePort,
-            EmailSenderPort emailSenderPort
+            EmailSenderPort emailSenderPort,
+            SignedMediaUrlService signedMediaUrlService
     ) {
         this.friendshipRepository = friendshipRepository;
         this.jointInviteRepository = jointInviteRepository;
@@ -134,6 +137,7 @@ public class SocialService {
         this.exerciseRepository = exerciseRepository;
         this.mediaStoragePort = mediaStoragePort;
         this.emailSenderPort = emailSenderPort;
+        this.signedMediaUrlService = signedMediaUrlService;
     }
 
     @Transactional(readOnly = true)
@@ -200,7 +204,8 @@ public class SocialService {
             ownerByLogId.put(log.getId(), log.getUserId());
         }
 
-        List<WorkoutSetLog> circleSets = workoutSetLogRepository.findAllByUserIdInOrdered(circleIds);
+        // Bounded 60-day window query (prevents unbounded all-time history DoS and accelerates Social overview!)
+        List<WorkoutSetLog> circleSets = workoutSetLogRepository.findAllByUserIdInSinceOrdered(circleIds, since60);
         Map<UUID, List<WorkoutSetLog>> setsGroupedByUser = new HashMap<>();
         for (WorkoutSetLog s : circleSets) {
             UUID owner = ownerByLogId.get(s.getTrainingLogId());
@@ -576,10 +581,13 @@ public class SocialService {
     @Transactional(readOnly = true)
     public List<UserSearchResultView> searchUsers(UUID meId, String rawQuery) {
         String q = rawQuery == null ? "" : rawQuery.trim().replaceFirst("(?i)^FITRAA:", "").trim();
-        if (q.length() < 2 || q.length() > 100) {
+        // Strip SQL LIKE wildcard characters to block directory-scraping via "%%" or "__"
+        String alnumOnly = q.replaceAll("[^\\p{L}\\p{N}]", "");
+        if (q.length() < 2 || q.length() > 100 || alnumOnly.length() < 2) {
             return List.of();
         }
-        List<UserJpaEntity> found = userJpaRepository.searchDiscoverableUsers(meId, q, PageRequest.of(0, 12));
+        String escapedLike = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        List<UserJpaEntity> found = userJpaRepository.searchDiscoverableUsers(meId, q, escapedLike, PageRequest.of(0, 12));
         if (found.isEmpty()) {
             return List.of();
         }
@@ -780,7 +788,21 @@ public class SocialService {
             return toInviteView(invite, sender, receiver, true);
         }
 
+        // Re-verify active ACCEPTED friendship and non-past scheduled date (prevents post-unfriend cross-user IDOR mutation)
+        Optional<FriendshipJpaEntity> activeFriendship = friendshipRepository.findBetween(invite.getSenderId(), meId);
+        if (activeFriendship.isEmpty() || !"ACCEPTED".equals(activeFriendship.get().getStatus())) {
+            invite.setStatus("DECLINED");
+            invite.setRespondedAt(now);
+            jointInviteRepository.save(invite);
+            throw new ForbiddenOperationException("Você precisa ser amigo deste usuário para confirmar o treino em dupla.");
+        }
         LocalDate date = invite.getScheduledDate();
+        if (date != null && date.isBefore(LocalDate.now().minusDays(1))) {
+            invite.setStatus("DECLINED");
+            invite.setRespondedAt(now);
+            jointInviteRepository.save(invite);
+            throw new BusinessRuleException("invite-expired", "Este convite de treino expirou.");
+        }
         List<CustomWorkoutItemSpec> senderItems = resolveTodayWorkoutSpecs(invite.getSenderId(), date);
         List<CustomWorkoutItemSpec> receiverItems = resolveTodayWorkoutSpecs(invite.getReceiverId(), date);
 
@@ -925,7 +947,10 @@ public class SocialService {
     @Transactional(readOnly = true)
     public List<PostCommentView> listComments(UUID meId, UUID postId) {
         assertCanAccessPost(meId, postId);
-        List<WorkoutPostCommentJpaEntity> entities = commentRepository.findByPostIdOrderByCreatedAtAsc(postId);
+        List<WorkoutPostCommentJpaEntity> allEntities = commentRepository.findByPostIdOrderByCreatedAtAsc(postId);
+        List<WorkoutPostCommentJpaEntity> entities = allEntities.size() > 100
+                ? allEntities.subList(allEntities.size() - 100, allEntities.size())
+                : allEntities;
         if (entities.isEmpty()) {
             return List.of();
         }
@@ -1532,13 +1557,20 @@ public class SocialService {
                 myReaction = r.getEmoji();
             }
         }
+        Instant signedExpiry = Instant.now().plus(Duration.ofMinutes(60));
+        if (p.getExpiresAt() != null && p.getExpiresAt().isBefore(signedExpiry)) {
+            signedExpiry = p.getExpiresAt();
+        }
+        String resolvedSocialMediaUrl = (p.getMediaObjectKey() != null && !p.getMediaObjectKey().isBlank())
+                ? signedMediaUrlService.signObjectPath(p.getMediaObjectKey(), signedExpiry)
+                : null;
         return new WorkoutPostView(
                 p.getId(),
                 p.getUserId(),
                 author != null ? author.getFullName() : "Atleta",
                 resolveAvatar(author),
                 p.getPostType(),
-                mediaStoragePort.resolveUrl(p.getMediaObjectKey()),
+                resolvedSocialMediaUrl,
                 p.getCaption(),
                 p.getWorkoutTitle(),
                 p.getStreakDays(),

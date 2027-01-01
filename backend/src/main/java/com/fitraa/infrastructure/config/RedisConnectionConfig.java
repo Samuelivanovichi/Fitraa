@@ -63,7 +63,7 @@ public class RedisConnectionConfig {
                     }
                 }
             } catch (IllegalArgumentException ex) {
-                log.warn("Could not parse Redis URI value cleanly: {}", ex.getMessage());
+                log.warn("Could not parse Redis URI value cleanly (malformed URI syntax; details redacted).");
             }
         }
 

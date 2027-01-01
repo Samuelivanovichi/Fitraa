@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   StyleSheet,
   Switch,
@@ -48,6 +50,7 @@ import {
 import {
   getLocalSplitDetail,
   markLocalWindowDirty,
+  upsertLocalSplitDetail,
 } from "../src/lib/localWorkoutStore";
 import {
   searchLocalCatalog,
@@ -568,6 +571,7 @@ export default function RoutineEditorScreen() {
       setSplit(updated);
       syncDraftForDay(updated, selectedDow);
       await invalidateWorkoutCaches();
+      await upsertLocalSplitDetail(updated);
       await setCached(`split_detail_${split.id}`, updated);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
       setNotice(nextRest ? "Dia marcado como descanso." : "Dia de treino atualizado.");
@@ -638,6 +642,7 @@ export default function RoutineEditorScreen() {
       setSelectedExercise(null);
       setMode("DAYS");
       await invalidateWorkoutCaches();
+      await upsertLocalSplitDetail(updated);
       await setCached(`split_detail_${split.id}`, updated);
       if (hapticsEnabled) fitraaNative.vibrate("tap");
       setNotice(
@@ -665,6 +670,7 @@ export default function RoutineEditorScreen() {
       const updated = await splitsApi.getById(split.id);
       setSplit(updated);
       await invalidateWorkoutCaches();
+      await upsertLocalSplitDetail(updated);
       await setCached(`split_detail_${split.id}`, updated);
       if (hapticsEnabled) fitraaNative.vibrate("tick");
     } catch (err) {
@@ -686,6 +692,7 @@ export default function RoutineEditorScreen() {
         ),
       };
       setSplit(optimistic);
+      await upsertLocalSplitDetail(optimistic);
       await setCached(`split_detail_${split.id}`, optimistic);
       try {
         await splitsApi.reorderItems(
@@ -981,6 +988,10 @@ export default function RoutineEditorScreen() {
           renderItem={renderPickerItem}
         />
       ) : (
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
         <ScrollView
           scrollEnabled={!isDraggingOrder}
           contentContainerStyle={styles.scroll}
@@ -1703,6 +1714,7 @@ export default function RoutineEditorScreen() {
             </View>
           )}
         </ScrollView>
+        </KeyboardAvoidingView>
       )}
 
       <ExerciseInfoModal

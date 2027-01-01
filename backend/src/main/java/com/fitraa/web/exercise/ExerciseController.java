@@ -14,6 +14,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -50,11 +51,13 @@ public class ExerciseController {
     @GetMapping
     @Operation(summary = "Lista exercícios com paginação e filtros por nome, grupo muscular, músculo alvo e equipamento")
     public ResponseEntity<ExercisePageResponse> listExercises(
-            @RequestParam(required = false) String name,
-            @RequestParam(required = false) String bodyPart,
-            @RequestParam(required = false) String targetMuscle,
-            @RequestParam(required = false) String equipment,
-            @RequestParam(defaultValue = "0") @Min(value = 0, message = "Página deve ser >= 0.") int page,
+            @RequestParam(required = false) @Size(max = 100, message = "Filtro de nome muito longo.") String name,
+            @RequestParam(required = false) @Size(max = 64, message = "Grupo muscular muito longo.") String bodyPart,
+            @RequestParam(required = false) @Size(max = 64, message = "Músculo alvo muito longo.") String targetMuscle,
+            @RequestParam(required = false) @Size(max = 64, message = "Equipamento muito longo.") String equipment,
+            @RequestParam(defaultValue = "0")
+            @Min(value = 0, message = "Página deve ser >= 0.")
+            @Max(value = 1000, message = "Página deve ser <= 1000.") int page,
             @RequestParam(defaultValue = "20")
             @Min(value = 1, message = "Tamanho da página deve ser >= 1.")
             @Max(value = 100, message = "Tamanho da página deve ser <= 100.") int size

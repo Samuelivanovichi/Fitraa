@@ -54,15 +54,32 @@ public class ExerciseDbSourceParser {
         String currentUrl = initialUrl;
         int pageCount = 0;
 
+        URI initialUri = URI.create(initialUrl);
+        if (!HttpMediaDownloaderAdapter.isSafePublicUri(initialUri)) {
+            throw new IOException("Blocked unsafe ExerciseDB API URL (SSRF defense).");
+        }
+        String allowedScheme = initialUri.getScheme();
+        String allowedHost = initialUri.getHost();
+        int allowedPort = initialUri.getPort();
+
         while (currentUrl != null && !currentUrl.isBlank() && pageCount < MAX_API_PAGES) {
             pageCount++;
-            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(URI.create(currentUrl))
+            URI pageUri = URI.create(currentUrl);
+            if (!HttpMediaDownloaderAdapter.isSafePublicUri(pageUri)) {
+                throw new IOException("Blocked unsafe pagination URL (SSRF defense).");
+            }
+            boolean sameOrigin = allowedScheme != null && allowedScheme.equalsIgnoreCase(pageUri.getScheme())
+                    && allowedHost != null && allowedHost.equalsIgnoreCase(pageUri.getHost())
+                    && allowedPort == pageUri.getPort();
+
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(pageUri)
                     .GET()
                     .timeout(Duration.ofSeconds(20))
                     .header("Accept", "application/json")
                     .header("User-Agent", "FITRAA-Catalog-Ingestor/1.0");
 
-            if (apiKeyHeader != null && !apiKeyHeader.isBlank() && apiKey != null && !apiKey.isBlank()) {
+            // Never leak API keys to cross-origin nextPage URLs
+            if (sameOrigin && apiKeyHeader != null && !apiKeyHeader.isBlank() && apiKey != null && !apiKey.isBlank()) {
                 reqBuilder.header(apiKeyHeader.trim(), apiKey.trim());
             }
 

@@ -19,4 +19,8 @@ public interface WorkoutSplitJpaRepository extends JpaRepository<WorkoutSplitJpa
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE WorkoutSplitJpaEntity ws SET ws.active = false, ws.updatedAt = :updatedAt WHERE ws.userId = :userId AND ws.active = true")
     int deactivateAllByUserId(@Param("userId") UUID userId, @Param("updatedAt") Instant updatedAt);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("DELETE FROM WorkoutSplitJpaEntity ws WHERE ws.id = :id")
+    int deleteDirectById(@Param("id") UUID id);
 }

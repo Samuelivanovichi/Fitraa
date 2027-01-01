@@ -67,9 +67,20 @@ public class WorkoutSplitService {
         this.assembler = assembler;
     }
 
+    private static final int MAX_SPLITS_PER_USER = 30;
+    private static final int MAX_ITEMS_PER_DAY = 30;
+
     @Transactional
     public WorkoutSplitDetailView createSplit(UUID authenticatedUserId, CreateSplitCommand command) {
         Instant now = Instant.now();
+
+        List<WorkoutSplit> existingSplits = splitRepository.findAllByUserId(authenticatedUserId);
+        if (existingSplits.size() >= MAX_SPLITS_PER_USER) {
+            throw new BusinessRuleException(
+                    "max-splits-reached",
+                    "Limite de " + MAX_SPLITS_PER_USER + " rotinas atingido. Exclua uma rotina antiga antes de criar outra."
+            );
+        }
 
         List<DayInput> effectiveDays = (command.days() != null && !command.days().isEmpty())
                 ? normalizeAndCompleteWeek(command.days())
@@ -85,7 +96,7 @@ public class WorkoutSplitService {
         validateRestDaysHaveNoItems(effectiveDays);
 
         boolean shouldActivate = command.activate();
-        if (shouldActivate) {
+        if (shouldActivate && existingSplits.stream().anyMatch(WorkoutSplit::isActive)) {
             splitRepository.deactivateAllByUserId(authenticatedUserId, now);
         }
 
@@ -100,17 +111,18 @@ public class WorkoutSplitService {
                 command.aiRationale(),
                 now
         );
-        WorkoutSplit savedSplit = splitRepository.save(split);
+        WorkoutSplit savedSplit = splitRepository.insertNew(split);
 
-        persistDaysAndItems(savedSplit.getId(), effectiveDays, now);
+        PersistedDaysAndItems persisted = persistDaysAndItems(savedSplit.getId(), effectiveDays, now);
         if (shouldActivate) {
-            annualCalendarService.generateAnnualCalendar(
+            annualCalendarService.syncAnnualCalendarOnly(
                     authenticatedUserId,
                     LocalDate.now().getYear(),
-                    savedSplit.getId()
+                    savedSplit,
+                    persisted.days()
             );
         }
-        return assembler.toDetailView(savedSplit);
+        return assembler.toDetailView(savedSplit, persisted.days(), persisted.items());
     }
 
     @Transactional(readOnly = true)
@@ -194,22 +206,43 @@ public class WorkoutSplitService {
             Map<Integer, SplitDay> existingByDow = existingDays.stream()
                     .collect(Collectors.toMap(SplitDay::getDayOfWeek, Function.identity()));
 
+            List<SplitDay> daysToInsert = new ArrayList<>();
+            List<SplitDay> daysToUpdate = new ArrayList<>();
+            List<SplitDay> finalDays = new ArrayList<>(7);
+            List<UUID> existingDayIdsToClear = new ArrayList<>();
+            List<WorkoutItem> allNewItems = new ArrayList<>();
+
             for (DayInput input : normalizedDays) {
                 SplitDay day = existingByDow.get(input.dayOfWeek());
                 if (day == null) {
                     day = SplitDay.createNew(splitId, input.dayOfWeek(), input.name(), input.restDay(), input.notes(), now);
-                    day = splitDayRepository.save(day);
+                    daysToInsert.add(day);
                 } else {
                     day.update(input.name(), input.restDay(), input.notes(), now);
-                    day = splitDayRepository.save(day);
+                    daysToUpdate.add(day);
+                    existingDayIdsToClear.add(day.getId());
                 }
+                finalDays.add(day);
 
-                workoutItemRepository.deleteAllBySplitDayId(day.getId());
                 if (!input.restDay() && input.items() != null && !input.items().isEmpty()) {
-                    List<WorkoutItem> newItems = buildWorkoutItems(day.getId(), input.items(), now);
-                    workoutItemRepository.saveAll(newItems);
+                    allNewItems.addAll(buildWorkoutItems(day.getId(), input.items(), now));
                 }
             }
+
+            if (!daysToInsert.isEmpty()) {
+                splitDayRepository.insertAllNew(daysToInsert);
+            }
+            if (!daysToUpdate.isEmpty()) {
+                splitDayRepository.saveAll(daysToUpdate);
+            }
+            if (!existingDayIdsToClear.isEmpty()) {
+                workoutItemRepository.deleteAllBySplitDayIdIn(existingDayIdsToClear);
+            }
+            if (!allNewItems.isEmpty()) {
+                workoutItemRepository.insertAllNew(allNewItems);
+            }
+            finalDays.sort(Comparator.comparingInt(SplitDay::getDayOfWeek));
+            return assembler.toDetailView(saved, finalDays, allNewItems);
         }
 
         return assembler.toDetailView(saved);
@@ -225,12 +258,16 @@ public class WorkoutSplitService {
             target = splitRepository.save(target);
         }
         // Immediately sync the current year's annual calendar & today's planned workouts to this routine
-        annualCalendarService.generateAnnualCalendar(
+        List<SplitDay> days = splitDayRepository.findByWorkoutSplitIdOrderByDayOfWeekAsc(target.getId());
+        annualCalendarService.syncAnnualCalendarOnly(
                 authenticatedUserId,
                 LocalDate.now().getYear(),
-                target.getId()
+                target,
+                days
         );
-        return assembler.toDetailView(target);
+        List<UUID> dayIds = days.stream().map(SplitDay::getId).toList();
+        List<WorkoutItem> items = workoutItemRepository.findBySplitDayIdInOrderByOrderIndexAsc(dayIds);
+        return assembler.toDetailView(target, days, items);
     }
 
     @Transactional
@@ -261,7 +298,7 @@ public class WorkoutSplitService {
                 null,
                 now
         );
-        WorkoutSplit savedCopy = splitRepository.save(copySplit);
+        WorkoutSplit savedCopy = splitRepository.insertNew(copySplit);
 
         List<SplitDay> copiedDays = new ArrayList<>();
         List<WorkoutItem> copiedItems = new ArrayList<>();
@@ -301,12 +338,12 @@ public class WorkoutSplitService {
             }
         }
 
-        splitDayRepository.saveAll(copiedDays);
+        splitDayRepository.insertAllNew(copiedDays);
         if (!copiedItems.isEmpty()) {
-            workoutItemRepository.saveAll(copiedItems);
+            workoutItemRepository.insertAllNew(copiedItems);
         }
 
-        return assembler.toDetailView(savedCopy);
+        return assembler.toDetailView(savedCopy, copiedDays, copiedItems);
     }
 
     @Transactional
@@ -315,30 +352,42 @@ public class WorkoutSplitService {
         WorkoutSplit split = loadOwnedSplit(authenticatedUserId, splitId);
         boolean wasActive = split.isActive();
 
-        // Remove any shared codes tied to this split so deleted routines never linger in Profile
+        // Remove shared codes tied to this split in a single bulk DELETE (indexed FK)
         sharedWorkoutRepository.deleteAllBySourceSplitId(split.getId());
-        // Remove uncompleted PLANNED/REST logs tied to this split (preserves COMPLETED/SKIPPED history)
-        trainingLogRepository.deleteUncompletedStandardByUserIdAndSplitId(authenticatedUserId, split.getId());
 
-        splitRepository.deleteById(split.getId());
+        if (!wasActive) {
+            // Inactive routine: just clear any lingering uncompleted logs for it and drop split directly
+            trainingLogRepository.deleteUncompletedStandardByUserIdAndSplitId(authenticatedUserId, split.getId());
+            splitRepository.deleteById(split.getId());
+            return;
+        }
 
-        if (wasActive) {
-            List<WorkoutSplit> remaining = splitRepository.findAllByUserId(authenticatedUserId);
-            if (!remaining.isEmpty()) {
-                WorkoutSplit nextActive = remaining.stream()
-                        .max(Comparator.comparing(WorkoutSplit::getUpdatedAt))
-                        .orElse(remaining.get(0));
-                splitRepository.deactivateAllByUserId(authenticatedUserId, now);
-                nextActive.activate(now);
-                nextActive = splitRepository.save(nextActive);
-                annualCalendarService.generateAnnualCalendar(
-                        authenticatedUserId,
-                        LocalDate.now().getYear(),
-                        nextActive.getId()
-                );
-            } else {
-                trainingLogRepository.deleteOrphanedUncompletedStandardByUserId(authenticatedUserId);
-            }
+        // Check remaining routines BEFORE deleting 365 calendar rows so we can overwrite in-place when another exists
+        List<WorkoutSplit> remaining = splitRepository.findAllByUserId(authenticatedUserId).stream()
+                .filter(s -> !s.getId().equals(split.getId()))
+                .toList();
+
+        if (!remaining.isEmpty()) {
+            splitRepository.deleteById(split.getId());
+            WorkoutSplit nextActive = remaining.stream()
+                    .max(Comparator.comparing(WorkoutSplit::getUpdatedAt))
+                    .orElse(remaining.get(0));
+            nextActive.activate(now);
+            nextActive = splitRepository.save(nextActive);
+            List<SplitDay> nextDays = splitDayRepository.findByWorkoutSplitIdOrderByDayOfWeekAsc(nextActive.getId());
+            // Overwrites current year's uncompleted STANDARD rows in-place via single UNNEST upsert!
+            annualCalendarService.syncAnnualCalendarOnly(
+                    authenticatedUserId,
+                    LocalDate.now().getYear(),
+                    nextActive,
+                    nextDays
+            );
+            // Clean any remaining orphaned uncompleted rows (e.g. other years)
+            trainingLogRepository.deleteOrphanedUncompletedStandardByUserId(authenticatedUserId);
+        } else {
+            trainingLogRepository.deleteUncompletedStandardByUserIdAndSplitId(authenticatedUserId, split.getId());
+            splitRepository.deleteById(split.getId());
+            trainingLogRepository.deleteOrphanedUncompletedStandardByUserId(authenticatedUserId);
         }
     }
 
@@ -391,20 +440,28 @@ public class WorkoutSplitService {
         if (day.isRestDay()) {
             workoutItemRepository.deleteAllBySplitDayId(day.getId());
             if (split.isActive()) {
-                annualCalendarService.generateAnnualCalendar(
+                List<SplitDay> updatedDays = allDays.stream()
+                        .map(d -> d.getDayOfWeek() == dayOfWeek ? day : d)
+                        .toList();
+                annualCalendarService.syncAnnualCalendarOnly(
                         authenticatedUserId,
                         LocalDate.now().getYear(),
-                        split.getId()
+                        split,
+                        updatedDays
                 );
             }
             return new SplitDayView(day.getId(), day.getDayOfWeek(), day.getName(), true, day.getNotes(), List.of());
         }
 
         if (split.isActive()) {
-            annualCalendarService.generateAnnualCalendar(
+            List<SplitDay> updatedDays = allDays.stream()
+                    .map(d -> d.getDayOfWeek() == dayOfWeek ? day : d)
+                    .toList();
+            annualCalendarService.syncAnnualCalendarOnly(
                     authenticatedUserId,
                     LocalDate.now().getYear(),
-                    split.getId()
+                    split,
+                    updatedDays
             );
         }
 
@@ -441,6 +498,12 @@ public class WorkoutSplitService {
                 .orElseThrow(() -> new ResourceNotFoundException("Exercício informado não foi encontrado."));
 
         List<WorkoutItem> existingItems = workoutItemRepository.findBySplitDayIdOrderByOrderIndexAsc(dayId);
+        if (existingItems.size() >= MAX_ITEMS_PER_DAY) {
+            throw new BusinessRuleException(
+                    "max-items-per-day",
+                    "Limite de " + MAX_ITEMS_PER_DAY + " exercícios por dia atingido."
+            );
+        }
         int nextOrderIndex = existingItems.isEmpty()
                 ? 0
                 : existingItems.get(existingItems.size() - 1).getOrderIndex() + 1;
@@ -465,7 +528,7 @@ public class WorkoutSplitService {
         );
         item.updateItemRole(input.itemRole(), now);
 
-        WorkoutItem saved = workoutItemRepository.save(item);
+        WorkoutItem saved = workoutItemRepository.insertNew(item);
         return assembler.toItemView(saved, exercise);
     }
 
@@ -595,7 +658,9 @@ public class WorkoutSplitService {
         return item;
     }
 
-    private void persistDaysAndItems(UUID splitId, List<DayInput> dayInputs, Instant now) {
+    private record PersistedDaysAndItems(List<SplitDay> days, List<WorkoutItem> items) {}
+
+    private PersistedDaysAndItems persistDaysAndItems(UUID splitId, List<DayInput> dayInputs, Instant now) {
         validateAllExercisesExist(dayInputs);
 
         List<SplitDay> daysToSave = new ArrayList<>(dayInputs.size());
@@ -623,10 +688,11 @@ public class WorkoutSplitService {
             }
         }
 
-        splitDayRepository.saveAll(daysToSave);
-        if (!itemsToSave.isEmpty()) {
-            workoutItemRepository.saveAll(itemsToSave);
-        }
+        List<SplitDay> savedDays = splitDayRepository.insertAllNew(daysToSave);
+        List<WorkoutItem> savedItems = itemsToSave.isEmpty()
+                ? List.of()
+                : workoutItemRepository.insertAllNew(itemsToSave);
+        return new PersistedDaysAndItems(savedDays, savedItems);
     }
 
     private List<WorkoutItem> buildWorkoutItems(UUID splitDayId, List<WorkoutItemInput> inputs, Instant now) {

@@ -1,7 +1,8 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -121,6 +122,20 @@ export default function HomeEquipmentScreen() {
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener("keyboardDidShow", () =>
+      setKeyboardOpen(true)
+    );
+    const hideSub = Keyboard.addListener("keyboardDidHide", () =>
+      setKeyboardOpen(false)
+    );
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const ownedSet = useMemo(() => new Set(owned), [owned]);
 
@@ -384,6 +399,7 @@ export default function HomeEquipmentScreen() {
         windowSize={7}
       />
 
+      {!keyboardOpen ? (
       <View
         style={[
           styles.bottomBar,
@@ -407,12 +423,13 @@ export default function HomeEquipmentScreen() {
               <Text style={{ color: colors.onAccent, fontSize: 15, fontWeight: "800" }}>
                 {owned.length === 0
                   ? "Salvar (Só peso corporal)"
-                  : `Salvar (${owned.length} item${owned.length > 1 ? "ns" : ""} em casa)`}
+                  : `Salvar (${owned.length === 1 ? "1 item" : `${owned.length} itens`} em casa)`}
               </Text>
             </>
           )}
         </TactilePressable>
       </View>
+      ) : null}
     </SafeAreaView>
   );
 }

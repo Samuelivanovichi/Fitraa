@@ -11,13 +11,16 @@ import com.fitraa.domain.model.User;
 import com.fitraa.domain.repository.RefreshTokenRepository;
 import com.fitraa.domain.repository.UserRepository;
 import com.fitraa.domain.security.OwnershipGuard;
+import com.fitraa.infrastructure.config.SecurityProperties;
 import com.fitraa.infrastructure.persistence.entity.WorkoutPostJpaEntity;
 import com.fitraa.infrastructure.persistence.repository.WorkoutPostJpaRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,8 +28,9 @@ import org.springframework.transaction.annotation.Transactional;
  * LGPD Art. 18, VI — Right to Erasure ("Eliminação dos dados pessoais").
  *
  * <p>Permanently deletes the authenticated user's account and all associated personal,
- * biometric, health, routine, workout, and media records after verifying their current password.
- * Revokes all active JWT and refresh sessions immediately and logs an anonymized audit record.
+ * biometric, health, routine, workout, moderation, and media records. Supports both
+ * password verification AND explicit email + "EXCLUIR" confirmation for Google OAuth accounts.
+ * Revokes all active JWTs for the full JWT TTL window and logs an anonymized audit record.
  */
 @Service
 public class DeleteAccountUseCase {
@@ -39,6 +43,8 @@ public class DeleteAccountUseCase {
     private final MediaStoragePort mediaStoragePort;
     private final SecurityAuditService securityAuditService;
     private final WorkoutPostJpaRepository workoutPostJpaRepository;
+    private final JdbcTemplate jdbcTemplate;
+    private final Duration jwtRevocationTtl;
 
     public DeleteAccountUseCase(
             UserRepository userRepository,
@@ -48,7 +54,9 @@ public class DeleteAccountUseCase {
             TokenBlacklistPort tokenBlacklistPort,
             MediaStoragePort mediaStoragePort,
             SecurityAuditService securityAuditService,
-            WorkoutPostJpaRepository workoutPostJpaRepository
+            WorkoutPostJpaRepository workoutPostJpaRepository,
+            JdbcTemplate jdbcTemplate,
+            SecurityProperties securityProperties
     ) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
@@ -58,6 +66,11 @@ public class DeleteAccountUseCase {
         this.mediaStoragePort = mediaStoragePort;
         this.securityAuditService = securityAuditService;
         this.workoutPostJpaRepository = workoutPostJpaRepository;
+        this.jdbcTemplate = jdbcTemplate;
+        long accessMin = (securityProperties != null && securityProperties.jwt() != null)
+                ? securityProperties.jwt().accessTokenTtlMinutes()
+                : 60L;
+        this.jwtRevocationTtl = Duration.ofMinutes(Math.max(15L, accessMin)).plusMinutes(5);
     }
 
     @Transactional
@@ -68,11 +81,34 @@ public class DeleteAccountUseCase {
             String clientIp,
             String userAgent
     ) {
+        execute(authenticatedUserId, currentPassword, null, null, rawAccessToken, clientIp, userAgent);
+    }
+
+    @Transactional
+    public void execute(
+            UUID authenticatedUserId,
+            String currentPassword,
+            String confirmEmail,
+            String confirmationPhrase,
+            String rawAccessToken,
+            String clientIp,
+            String userAgent
+    ) {
         User user = userRepository.findById(authenticatedUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuário não encontrado."));
         OwnershipGuard.assertOwnedBy(user.getId(), authenticatedUserId);
 
-        if (currentPassword == null || !passwordHasher.matches(currentPassword, user.getPasswordHash())) {
+        boolean passwordMatch = currentPassword != null
+                && !currentPassword.isBlank()
+                && currentPassword.length() <= 128
+                && passwordHasher.matches(currentPassword, user.getPasswordHash());
+        boolean oauthExplicitMatch = confirmEmail != null
+                && !confirmEmail.isBlank()
+                && confirmEmail.trim().equalsIgnoreCase(user.getEmail())
+                && confirmationPhrase != null
+                && "EXCLUIR".equalsIgnoreCase(confirmationPhrase.trim());
+
+        if (!passwordMatch && !oauthExplicitMatch) {
             securityAuditService.record(
                     user.getId(),
                     user.getId().toString(),
@@ -80,9 +116,9 @@ public class DeleteAccountUseCase {
                     "FAILURE",
                     clientIp,
                     userAgent,
-                    Map.of("reason", "invalid-password")
+                    Map.of("reason", "invalid-confirmation")
             );
-            throw new UnauthorizedException("Senha atual incorreta. Exclusão não autorizada.");
+            throw new UnauthorizedException("Confirmação inválida. Informe sua senha atual ou confirme seu e-mail digitando EXCLUIR.");
         }
 
         Instant now = Instant.now();
@@ -93,9 +129,22 @@ public class DeleteAccountUseCase {
                 .filter(k -> k != null && !k.isBlank())
                 .toList();
 
-        // 1. Revoke all refresh tokens and invalidate active JWTs immediately
+        // Also locate any moderation evidence S3 objects tied to this user before cascade deletion
+        List<String> moderationKeys = List.of();
+        try {
+            moderationKeys = jdbcTemplate.queryForList(
+                    "SELECT media_object_key FROM social_moderation_tickets WHERE (reporter_user_id = ? OR reported_user_id = ?) AND media_object_key IS NOT NULL",
+                    String.class,
+                    deletedUserId,
+                    deletedUserId
+            );
+        } catch (Exception ignored) {
+            // Do not fail erasure if table/column unavailable in minimal test setups
+        }
+
+        // 1. Revoke all refresh tokens and invalidate active JWTs for the FULL JWT TTL window
         refreshTokenRepository.revokeAllActiveByUserId(deletedUserId, now);
-        tokenBlacklistPort.markUserTokensRevokedBefore(deletedUserId, now, Duration.ofHours(2));
+        tokenBlacklistPort.markUserTokensRevokedBefore(deletedUserId, now, jwtRevocationTtl);
         if (rawAccessToken != null && !rawAccessToken.isBlank()) {
             accessTokenPort.parseAndVerify(rawAccessToken).ifPresent(verified ->
                     tokenBlacklistPort.blacklistAccessToken(verified.jti(), verified.expiresAt())
@@ -105,15 +154,20 @@ public class DeleteAccountUseCase {
         // 2. Delete user (DB ON DELETE CASCADE removes splits, days, items, logs, sets, tokens, shares, social)
         userRepository.deleteById(deletedUserId);
 
-        // 3. Remove avatar and social post binaries from S3/MinIO storage
+        // 3. Remove avatar, social posts, and moderation evidence binaries from S3/MinIO storage
         if (avatarKey != null && !avatarKey.isBlank()) {
             mediaStoragePort.delete(avatarKey);
         }
         for (String key : socialMediaKeys) {
             mediaStoragePort.delete(key);
         }
+        for (String key : moderationKeys) {
+            if (key != null && !key.isBlank()) {
+                mediaStoragePort.delete(key);
+            }
+        }
 
-        // 4. Record anonymized audit event (user_id = null, SHA-256 subject hash only — zero PII retained)
+        // 4. Record anonymized audit event (user_id = null, HMAC subject hash only — zero PII retained)
         securityAuditService.record(
                 null,
                 deletedUserId.toString(),
@@ -121,7 +175,7 @@ public class DeleteAccountUseCase {
                 "SUCCESS",
                 clientIp,
                 userAgent,
-                Map.of("basis", "LGPD_ART_18_VI")
+                Map.of("basis", "LGPD_ART_18_VI", "method", passwordMatch ? "password" : "email_phrase")
         );
     }
 }

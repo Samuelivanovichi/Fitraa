@@ -19,8 +19,8 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import java.util.List;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -193,7 +193,7 @@ public class MeController {
     }
 
     @DeleteMapping
-    @Operation(summary = "LGPD Art. 18, VI — Exclui permanentemente a conta e todos os dados pessoais após confirmar senha")
+    @Operation(summary = "LGPD Art. 18, VI — Exclui permanentemente a conta e todos os dados pessoais")
     public ResponseEntity<MessageResponse> deleteMyAccount(
             @AuthenticationPrincipal AuthenticatedUser currentUser,
             @Valid @RequestBody DeleteAccountRequest request,
@@ -202,6 +202,8 @@ public class MeController {
         deleteAccountUseCase.execute(
                 currentUser.userId(),
                 request.currentPassword(),
+                request.confirmEmail(),
+                request.confirmationPhrase(),
                 extractBearerToken(httpRequest),
                 clientIpResolver.resolve(httpRequest),
                 httpRequest.getHeader(HttpHeaders.USER_AGENT)
@@ -222,9 +224,16 @@ public class MeController {
     }
 
     public record DeleteAccountRequest(
-            @NotBlank(message = "Informe sua senha atual para confirmar a exclusão da conta.")
-            String currentPassword
+            @Size(max = 128, message = "Senha atual inválida.")
+            String currentPassword,
+            @Size(max = 255, message = "E-mail inválido.")
+            String confirmEmail,
+            @Size(max = 32, message = "Frase de confirmação inválida.")
+            String confirmationPhrase
     ) {
+        public DeleteAccountRequest(String currentPassword) {
+            this(currentPassword, null, null);
+        }
     }
 
     public record UpdatePrivacyConsentRequest(

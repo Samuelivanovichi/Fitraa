@@ -57,12 +57,19 @@ public class WorkoutController {
         if (zone == null || zone.isBlank()) {
             return ZoneId.systemDefault();
         }
+        String trimmed = zone.trim();
+        if (trimmed.length() > 64) {
+            throw new BusinessRuleException(
+                    "invalid-timezone",
+                    "Fuso horário inválido. Utilize um identificador IANA válido (ex.: America/Sao_Paulo)."
+            );
+        }
         try {
-            return ZoneId.of(zone.trim());
+            return ZoneId.of(trimmed);
         } catch (DateTimeException ex) {
             throw new BusinessRuleException(
                     "invalid-timezone",
-                    "Fuso horário inválido: '" + zone + "'. Utilize um identificador IANA válido (ex.: America/Sao_Paulo)."
+                    "Fuso horário inválido. Utilize um identificador IANA válido (ex.: America/Sao_Paulo)."
             );
         }
     }
@@ -73,6 +80,9 @@ public class WorkoutController {
             @AuthenticationPrincipal AuthenticatedUser currentUser,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date
     ) {
+        if (date == null || date.getYear() < 2020 || date.getYear() > 2100) {
+            throw new BusinessRuleException("invalid-date", "Data fora do intervalo suportado (2020-2100).");
+        }
         return ResponseEntity.ok(dailyWorkoutService.getWorkoutByDate(currentUser.userId(), date));
     }
 

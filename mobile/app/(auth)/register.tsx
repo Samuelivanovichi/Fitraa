@@ -63,6 +63,7 @@ export default function RegisterScreen() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [lgpdAccepted, setLgpdAccepted] = useState(false);
+  const [healthConsentAccepted, setHealthConsentAccepted] = useState(false);
   const [lgpdModalOpen, setLgpdModalOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [slowHint, setSlowHint] = useState(false);
@@ -101,7 +102,7 @@ export default function RegisterScreen() {
         email: email.trim().toLowerCase(),
         password,
         lgpdConsentAccepted: true,
-        healthDataConsentAccepted: true,
+        healthDataConsentAccepted: healthConsentAccepted,
       });
       fitraaNative.vibrate("tap");
       router.replace("/onboarding");
@@ -122,7 +123,7 @@ export default function RegisterScreen() {
     }
     setGoogleBusy(true);
     try {
-      const signed = await signInWithGoogleNative(true);
+      const signed = await signInWithGoogleNative(true, healthConsentAccepted);
       fitraaNative.vibrate("tap");
       router.replace(signed.onboardingCompleted ? "/(tabs)/today" : "/onboarding");
     } catch (err) {
@@ -284,6 +285,7 @@ export default function RegisterScreen() {
               </View>
             </View>
 
+            {/* LGPD Art. 7º/8º: Consentimento separado obrigatório da Política de Privacidade */}
             <Pressable
               onPress={() => setLgpdAccepted((v) => !v)}
               style={[
@@ -307,14 +309,46 @@ export default function RegisterScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.consentText, { color: colors.inkSecondary }]}>
-                  Concordo com a{" "}
+                  Li e concordo com a{" "}
                   <Text
                     onPress={() => setLgpdModalOpen(true)}
                     style={{ color: colors.accent, fontWeight: "700" }}
                   >
-                    Política de Privacidade (LGPD)
+                    Política de Privacidade e Termos (LGPD)
                   </Text>{" "}
-                  e autorizo o uso dos meus dados físicos para montar meus treinos.
+                  (obrigatório).
+                </Text>
+              </View>
+            </Pressable>
+
+            {/* LGPD Art. 11º I: Consentimento específico e destacado para dados sensíveis de saúde */}
+            <Pressable
+              onPress={() => setHealthConsentAccepted((v) => !v)}
+              style={[
+                styles.consentBox,
+                {
+                  backgroundColor: colors.canvas,
+                  borderColor: healthConsentAccepted ? colors.accent : colors.border,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.checkbox,
+                  {
+                    backgroundColor: healthConsentAccepted ? colors.accent : "transparent",
+                    borderColor: healthConsentAccepted ? colors.accent : colors.inkMuted,
+                  },
+                ]}
+              >
+                {healthConsentAccepted ? <Check size={14} color={colors.onAccent} /> : null}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.consentText, { color: colors.inkSecondary }]}>
+                  <Text style={{ color: colors.ink, fontWeight: "700" }}>
+                    Dados de saúde (opcional):{" "}
+                  </Text>
+                  autorizo o uso de peso, altura, lesões e sono para personalizar cargas e cuidados nos treinos. Pode revogar quando quiser em Configurações.
                 </Text>
               </View>
             </Pressable>

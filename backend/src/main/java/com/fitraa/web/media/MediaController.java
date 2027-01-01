@@ -2,16 +2,22 @@ package com.fitraa.web.media;
 
 import com.fitraa.application.exercise.port.MediaStoragePort;
 import com.fitraa.domain.exception.BadRequestException;
+import com.fitraa.domain.exception.ForbiddenOperationException;
 import com.fitraa.domain.exception.ResourceNotFoundException;
+import com.fitraa.infrastructure.security.AuthenticatedUser;
+import com.fitraa.infrastructure.security.SignedMediaUrlService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.time.Instant;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -30,9 +36,14 @@ public class MediaController {
     );
 
     private final MediaStoragePort mediaStoragePort;
+    private final SignedMediaUrlService signedMediaUrlService;
 
-    public MediaController(MediaStoragePort mediaStoragePort) {
+    public MediaController(
+            MediaStoragePort mediaStoragePort,
+            SignedMediaUrlService signedMediaUrlService
+    ) {
         this.mediaStoragePort = mediaStoragePort;
+        this.signedMediaUrlService = signedMediaUrlService;
     }
 
     @GetMapping("/exercises/{filename:.+}")
@@ -70,10 +81,13 @@ public class MediaController {
     }
 
     @GetMapping("/social/{userId}/{filename:.+}")
-    @Operation(summary = "Transmite foto de treino (storie ou post) com validação estrita de UUID e nome de arquivo")
+    @Operation(summary = "Transmite foto de treino (storie ou post) protegida por assinatura temporária HMAC ou autenticação")
     public ResponseEntity<byte[]> getSocialMedia(
             @PathVariable String userId,
-            @PathVariable String filename
+            @PathVariable String filename,
+            @RequestParam(value = "exp", required = false) Long exp,
+            @RequestParam(value = "sig", required = false) String sig,
+            @AuthenticationPrincipal AuthenticatedUser currentUser
     ) {
         if (userId == null || !UUID_PATTERN.matcher(userId).matches()) {
             throw new BadRequestException("invalid-social-user-id", "Identificador de usuário inválido para mídia social.");
@@ -83,10 +97,16 @@ public class MediaController {
         }
 
         String objectKey = "social/" + userId + "/" + filename;
+        boolean validSignature = signedMediaUrlService.verifySignature(objectKey, exp, sig, Instant.now());
+        boolean isAuthenticatedOwner = currentUser != null && userId.equalsIgnoreCase(currentUser.userId().toString());
+        if (!validSignature && !isAuthenticatedOwner) {
+            throw new ForbiddenOperationException("Link de mídia expirado ou não autorizado.");
+        }
+
         MediaStoragePort.StoredMedia stored = mediaStoragePort.download(objectKey)
                 .orElseThrow(() -> new ResourceNotFoundException("Foto de treino não encontrada."));
 
-        return buildMediaResponse(stored, "private, max-age=86400, no-transform", true);
+        return buildMediaResponse(stored, "private, max-age=300, no-transform", true);
     }
 
     private ResponseEntity<byte[]> buildMediaResponse(MediaStoragePort.StoredMedia stored, String cacheControl) {
@@ -116,7 +136,7 @@ public class MediaController {
                 .contentLength(stored.content().length)
                 .header(HttpHeaders.CACHE_CONTROL, cacheControl)
                 .header("X-Content-Type-Options", "nosniff")
-                .header("Cross-Origin-Resource-Policy", "cross-origin");
+                .header("Cross-Origin-Resource-Policy", privateNoIndex ? "same-site" : "cross-origin");
 
         if ("image/svg+xml".equals(rawType)) {
             builder.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");

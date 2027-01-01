@@ -25,6 +25,11 @@ public class WorkoutSplitRepositoryAdapter implements WorkoutSplitRepository {
     }
 
     @Override
+    public WorkoutSplit insertNew(WorkoutSplit split) {
+        return toDomain(jpaRepository.saveAndFlush(toEntity(split).markNew()));
+    }
+
+    @Override
     public Optional<WorkoutSplit> findById(UUID id) {
         return jpaRepository.findById(id).map(this::toDomain);
     }
@@ -49,8 +54,7 @@ public class WorkoutSplitRepositoryAdapter implements WorkoutSplitRepository {
 
     @Override
     public void deleteById(UUID id) {
-        jpaRepository.deleteById(id);
-        jpaRepository.flush();
+        jpaRepository.deleteDirectById(id);
     }
 
     private WorkoutSplitJpaEntity toEntity(WorkoutSplit split) {

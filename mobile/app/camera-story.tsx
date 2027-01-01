@@ -1,12 +1,14 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -49,6 +51,34 @@ export default function CameraStoryScreen() {
   const [capturing, setCapturing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { height: windowHeight } = useWindowDimensions();
+  const [previewRootHeight, setPreviewRootHeight] = useState(0);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  // On Android fullScreenModal, only apply extra bottom padding if Android did not resize the window natively.
+  const androidNativeResize =
+    Platform.OS === "android" &&
+    previewRootHeight > 0 &&
+    windowHeight - previewRootHeight >= 80;
+  const androidExtraKbPadding =
+    Platform.OS === "android" && keyboardHeight > 0 && !androidNativeResize
+      ? keyboardHeight
+      : 0;
 
   const prepareCompressedUri = async (rawUri: string): Promise<string> => {
     try {
@@ -125,7 +155,15 @@ export default function CameraStoryScreen() {
   // Preview + Caption Screen after capture or gallery pick
   if (capturedUri) {
     return (
-      <SafeAreaView style={styles.blackSafe}>
+      <SafeAreaView
+        style={styles.blackSafe}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          if (h > 0 && Math.abs(h - previewRootHeight) > 4) {
+            setPreviewRootHeight(h);
+          }
+        }}
+      >
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -177,7 +215,14 @@ export default function CameraStoryScreen() {
             />
           </View>
 
-          <View style={styles.captionDock}>
+          <View
+            style={[
+              styles.captionDock,
+              androidExtraKbPadding > 0 && {
+                paddingBottom: 16 + androidExtraKbPadding,
+              },
+            ]}
+          >
             {error ? (
               <Text style={styles.errorBanner}>{error}</Text>
             ) : null}

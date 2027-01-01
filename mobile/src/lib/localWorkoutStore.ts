@@ -32,6 +32,7 @@ const dayRamCache = new Map<string, DailyWorkoutView>();
 const splitDayRamMap = new Map<string, SplitDayView>();
 let splitDayRamOwner: string | null = null;
 let syncInFlight: Promise<boolean> | null = null;
+let mutationEpoch = 0;
 const syncListeners = new Set<() => void>();
 
 export function subscribeLocalSync(listener: () => void): () => void {
@@ -81,8 +82,56 @@ export function clearLocalWorkoutMemory() {
 }
 
 export function markLocalWindowDirty() {
+  mutationEpoch += 1;
+  dayRamCache.clear();
   if (boundsMem) {
     boundsMem = { ...boundsMem, syncedAt: 0 };
+  }
+  const owner = getCacheOwner();
+  if (owner && owner !== "anon") {
+    void getSharedDb().then((db) =>
+      db?.runAsync("DELETE FROM local_daily_logs WHERE owner_id = ?", [owner]).catch(() => undefined)
+    );
+  }
+}
+
+export async function upsertLocalSplitDetail(
+  detail: WorkoutSplitDetailView
+): Promise<void> {
+  const owner = getCacheOwner();
+  if (!owner || owner === "anon") return;
+  mutationEpoch += 1;
+  resetMemoryIfOwnerChanged(owner);
+  for (const day of detail.days ?? []) {
+    splitDayRamMap.set(day.id, day);
+  }
+  await setCached(`split_detail_${detail.id}`, detail);
+  const db = await getSharedDb();
+  if (!db) return;
+  try {
+    await db.runAsync(
+      "INSERT OR REPLACE INTO local_split_details (owner_id, split_id, payload, updated_at) VALUES (?, ?, ?, ?)",
+      [owner, detail.id, JSON.stringify(detail), Date.now()]
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function removeLocalSplit(splitId: string): Promise<void> {
+  const owner = getCacheOwner();
+  if (!owner || owner === "anon") return;
+  mutationEpoch += 1;
+  dayRamCache.clear();
+  const db = await getSharedDb();
+  if (!db) return;
+  try {
+    await db.runAsync(
+      "DELETE FROM local_split_details WHERE owner_id = ? AND split_id = ?",
+      [owner, splitId]
+    );
+  } catch {
+    /* ignore */
   }
 }
 
@@ -271,9 +320,11 @@ export async function prewarmTodayFromLocalDisk(): Promise<void> {
 export async function syncFourMonthBundle(force = false): Promise<boolean> {
   const owner = getCacheOwner();
   if (!owner || owner === "anon") return false;
-  if (syncInFlight) return syncInFlight;
+  if (syncInFlight && !force) return syncInFlight;
 
-  syncInFlight = (async () => {
+  const startEpoch = mutationEpoch;
+  let runPromise: Promise<boolean> | null = null;
+  runPromise = (async () => {
     try {
       const existingMeta = await ensureMetaLoaded();
       if (
@@ -293,6 +344,11 @@ export async function syncFourMonthBundle(force = false): Promise<boolean> {
         futureDays: 62,
         zone: "America/Sao_Paulo",
       });
+
+      // If another mutation happened while this bootstrap was in-flight, discard stale response!
+      if (mutationEpoch !== startEpoch) {
+        return false;
+      }
 
       const db = await getSharedDb();
       const nowMs = Date.now();
@@ -434,11 +490,14 @@ export async function syncFourMonthBundle(force = false): Promise<boolean> {
     } catch {
       return false;
     } finally {
-      syncInFlight = null;
+      if (syncInFlight === runPromise) {
+        syncInFlight = null;
+      }
     }
   })();
 
-  return syncInFlight;
+  syncInFlight = runPromise;
+  return runPromise;
 }
 
 export async function isDateInSyncedWindow(dateIso: string): Promise<boolean> {

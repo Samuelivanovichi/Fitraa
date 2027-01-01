@@ -66,6 +66,16 @@ public class RefreshSessionUseCase {
                 .orElseThrow(() -> new UnauthorizedException("Sessão inválida. Faça login novamente."));
 
         if (existing.isRevoked() || existing.isReplaced() || tokenBlacklist.isRefreshTokenBlacklisted(presentedHash)) {
+            // Allow a brief 25-second grace window ONLY for native MOBILE tokens during flaky 4G retry races
+            // without triggering family-wide revocation; any replay beyond 25s or any WEB token replay revokes family.
+            boolean withinMobileRetryGrace = existing.isMobileClient()
+                    && command.mobilePersistent()
+                    && existing.isReplaced()
+                    && existing.getRevokedAt() != null
+                    && Duration.between(existing.getRevokedAt(), now).getSeconds() <= 25;
+            if (withinMobileRetryGrace) {
+                throw new UnauthorizedException("Sessão sincronizada recentemente. Tente novamente.");
+            }
             int revokedCount = refreshTokenRepository.revokeAllActiveByFamilyId(existing.getTokenFamilyId(), now);
             if (existing.isReplaced() || revokedCount > 0) {
                 tokenBlacklist.markUserTokensRevokedBefore(existing.getUserId(), now, accessTokenTtl);
@@ -91,20 +101,8 @@ public class RefreshSessionUseCase {
                     return new UnauthorizedException("Usuário não encontrado para esta sessão.");
                 });
 
-        // For persistent mobile clients (Android Keystore), keep the refresh token stable
-        // and extend its expiration so flaky 4G/retries never trigger false reuse revocations.
-        if (command.mobilePersistent()) {
-            existing.extendExpiration(now.plus(refreshTokenTtl));
-            refreshTokenRepository.save(existing);
-            AccessTokenPort.IssuedAccessToken accessToken = accessTokenPort.issue(user);
-            return new AuthSessionResult(
-                    accessToken.token(),
-                    accessToken.expiresInSeconds(),
-                    command.rawRefreshToken(),
-                    UserProfileResult.from(user, mediaStoragePort.resolveUrl(user.getAvatarObjectKey()))
-            );
-        }
-
+        // Always enforce refresh token rotation for BOTH WEB and MOBILE sessions!
+        // Bind replacement clientType strictly to existing token's clientType (prevents X-Fitraa-Client header spoofing).
         String nextRawRefreshToken = refreshTokenGenerator.generateOpaqueToken();
         String nextRefreshHash = refreshTokenGenerator.hashToken(nextRawRefreshToken);
 
@@ -115,7 +113,8 @@ public class RefreshSessionUseCase {
                 now,
                 now.plus(refreshTokenTtl),
                 command.userAgent(),
-                command.ipAddress()
+                command.ipAddress(),
+                existing.getClientType()
         );
         // Persist replacement first to satisfy self-referencing FK replaced_by_token_id
         refreshTokenRepository.save(replacement);

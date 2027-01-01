@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -10,12 +12,15 @@ import {
   TextInput,
   View,
 } from "react-native";
+import * as FileSystem from "expo-file-system";
+import * as Sharing from "expo-sharing";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import {
   ArrowLeft,
   Building2,
   Check,
+  Compass,
   Download,
   FileText,
   HeartPulse,
@@ -33,6 +38,7 @@ import {
 } from "lucide-react-native";
 import { useAuth } from "../src/contexts/AuthContext";
 import { useTheme } from "../src/contexts/ThemeContext";
+import { useTutorial } from "../src/contexts/TutorialContext";
 import { AppSheetModal, ConfirmDialog } from "../src/components/AppModal";
 import { AppUpdateModal } from "../src/components/AppUpdateModal";
 import { SectionLabel, SettingsRow } from "../src/components/MobilePrimitives";
@@ -59,7 +65,8 @@ import type { SecurityAuditEventView, SupportTicketView } from "../src/lib/types
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { user, logout } = useAuth();
+  const { user, setUser, logout, logoutAll, deleteAccount } = useAuth();
+  const { startTutorial } = useTutorial();
   const {
     mode,
     accentColor,
@@ -112,6 +119,9 @@ export default function SettingsScreen() {
   const [manualUpdate, setManualUpdate] = useState<AppUpdateInfo | null>(null);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [exportingData, setExportingData] = useState(false);
+  const [savingConsent, setSavingConsent] = useState(false);
+  const [deleteMode, setDeleteMode] = useState<"PASSWORD" | "GOOGLE">("PASSWORD");
+  const [deletePhrase, setDeletePhrase] = useState("");
 
   useEffect(() => {
     void supportApi.listMyTickets().then(setTickets).catch(() => undefined);
@@ -122,19 +132,56 @@ export default function SettingsScreen() {
   const homeGearCount = user?.homeEquipment?.length ?? 0;
   const activeInjuriesCount = normalizeInjuryCodes(user?.injuriesLimitations).length;
   const practicedSportsCount = user?.practicedSports?.length ?? 0;
+  const healthConsentActive = Boolean(user?.healthDataConsentAcceptedAt);
+
+  const handleToggleHealthConsent = async (nextVal: boolean) => {
+    setSavingConsent(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await profileApi.updatePrivacyConsent(true, nextVal);
+      setUser(updated);
+      fitraaNative.vibrate("tap");
+      setNotice(
+        nextVal
+          ? "Consentimento para dados sensíveis de saúde ativado (LGPD Art. 11º)."
+          : "Consentimento para dados sensíveis revogado (LGPD Art. 8º §5º). Novos dados físicos não serão gravados."
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível atualizar seu consentimento agora."
+      );
+    } finally {
+      setSavingConsent(false);
+    }
+  };
 
   const handleExportLgpdData = async () => {
     setExportingData(true);
     setError(null);
     setNotice(null);
+    const tempUri = `${FileSystem.cacheDirectory}fitraa_meus_dados_lgpd_${Date.now()}.json`;
     try {
       const payload = await profileApi.exportData();
       const json = JSON.stringify(payload, null, 2);
-      await Share.share({
-        title: "Meus dados Fitraa (LGPD)",
-        message: json,
-      });
-      setNotice("Cópia dos seus dados gerada conforme a LGPD.");
+      const canShareFile = await Sharing.isAvailableAsync();
+      if (canShareFile) {
+        await FileSystem.writeAsStringAsync(tempUri, json, {
+          encoding: FileSystem.EncodingType.UTF8,
+        });
+        await Sharing.shareAsync(tempUri, {
+          mimeType: "application/json",
+          dialogTitle: "Exportar meus dados Fitraa (LGPD)",
+        });
+      } else {
+        await Share.share({
+          title: "Meus dados Fitraa (LGPD)",
+          message: json.slice(0, 200_000),
+        });
+      }
+      setNotice("Arquivo JSON dos seus dados gerado conforme a LGPD (Art. 18, V).");
     } catch (err) {
       setError(
         err instanceof Error
@@ -142,6 +189,7 @@ export default function SettingsScreen() {
           : "Não foi possível exportar seus dados agora."
       );
     } finally {
+      void FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => undefined);
       setExportingData(false);
     }
   };
@@ -196,7 +244,7 @@ export default function SettingsScreen() {
     setSendingSupport(true);
     try {
       const ticket = await supportApi.createTicket({
-        category: "APP_MOBILE",
+        category: "OUTRO",
         subject: supportSubject.trim(),
         message: supportMessage.trim(),
       });
@@ -222,20 +270,41 @@ export default function SettingsScreen() {
 
   const handleLogoutAll = async () => {
     setLogoutAllConfirm(false);
-    await authApi.logoutAll();
+    await logoutAll();
     router.replace("/(auth)/login");
   };
 
   const handleDeleteAccount = async () => {
-    if (!deletePassword) return;
-    setDeletingAccount(true);
     setError(null);
+    if (deleteMode === "PASSWORD") {
+      if (!deletePassword) {
+        setError("Digite sua senha atual para confirmar.");
+        return;
+      }
+    } else if (deletePhrase.trim().toUpperCase() !== "EXCLUIR") {
+      setError('Digite a palavra EXCLUIR em maiúsculas para confirmar.');
+      return;
+    }
+    setDeletingAccount(true);
     try {
-      await profileApi.deleteAccount(deletePassword);
+      await deleteAccount(
+        deleteMode === "PASSWORD"
+          ? { currentPassword: deletePassword }
+          : {
+              confirmEmail: user?.email ?? "",
+              confirmationPhrase: deletePhrase.trim(),
+            }
+      );
       setDeleteModalOpen(false);
+      setDeletePassword("");
+      setDeletePhrase("");
       router.replace("/(auth)/login");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Senha incorreta.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível confirmar a exclusão."
+      );
     } finally {
       setDeletingAccount(false);
     }
@@ -258,6 +327,10 @@ export default function SettingsScreen() {
         </Text>
         <View style={{ width: 40 }} />
       </View>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
 
       <ScrollView
         contentContainerStyle={styles.scroll}
@@ -830,6 +903,17 @@ export default function SettingsScreen() {
           ]}
         >
           <SettingsRow
+            icon={<Compass size={18} color={colors.accent} />}
+            iconBg={colors.accentSoft}
+            title="Rever tutorial interativo"
+            subtitle="Passo a passo guiado por todas as abas do app"
+            onPress={() => {
+              router.replace("/(tabs)/today");
+              setTimeout(() => startTutorial(true), 220);
+            }}
+            showDivider
+          />
+          <SettingsRow
             icon={
               checkingUpdate ? (
                 <ActivityIndicator size="small" color={colors.accent} />
@@ -845,6 +929,36 @@ export default function SettingsScreen() {
             }}
             showDivider
           />
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingHorizontal: 14,
+              paddingVertical: 13,
+              borderBottomWidth: StyleSheet.hairlineWidth,
+              borderBottomColor: colors.border,
+              gap: 12,
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
+                Consentimento dados de saúde (LGPD)
+              </Text>
+              <Text style={{ color: colors.inkMuted, fontSize: 11.5, marginTop: 2 }}>
+                {healthConsentActive
+                  ? "Ativo · Peso, altura, lesões e sono liberados para sua ficha"
+                  : "Revogado · Novos dados sensíveis não são gravados"}
+              </Text>
+            </View>
+            <Switch
+              value={healthConsentActive}
+              disabled={savingConsent}
+              onValueChange={(v) => void handleToggleHealthConsent(v)}
+              trackColor={{ false: colors.border, true: colors.accent }}
+              thumbColor="#FFFFFF"
+            />
+          </View>
           <SettingsRow
             icon={<KeyRound size={18} color={colors.ink} />}
             title="Alterar senha"
@@ -933,6 +1047,7 @@ export default function SettingsScreen() {
           </View>
         ) : null}
       </ScrollView>
+      </KeyboardAvoidingView>
 
       <AppSheetModal
         visible={passModalOpen}
@@ -1010,25 +1125,100 @@ export default function SettingsScreen() {
         visible={deleteModalOpen}
         onClose={() => setDeleteModalOpen(false)}
         title="Excluir conta definitivamente"
-        subtitle="Todos os seus dados serão removidos permanentemente"
+        subtitle="Todos os seus dados serão removidos permanentemente (LGPD Art. 18, VI)"
         centered
       >
         <View style={{ gap: 12 }}>
-          <TextInput
-            value={deletePassword}
-            onChangeText={setDeletePassword}
-            placeholder="Digite sua senha atual"
-            placeholderTextColor={colors.inkMuted}
-            secureTextEntry
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.canvas,
-                borderColor: colors.border,
-                color: colors.ink,
-              },
-            ]}
-          />
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Pressable
+              onPress={() => setDeleteMode("PASSWORD")}
+              style={{
+                flex: 1,
+                paddingVertical: 9,
+                borderRadius: 11,
+                borderWidth: 1,
+                alignItems: "center",
+                backgroundColor:
+                  deleteMode === "PASSWORD" ? colors.accentSoft : colors.canvas,
+                borderColor:
+                  deleteMode === "PASSWORD" ? colors.accent : colors.border,
+              }}
+            >
+              <Text
+                style={{
+                  color: deleteMode === "PASSWORD" ? colors.accent : colors.inkSecondary,
+                  fontSize: 12.5,
+                  fontWeight: "800",
+                }}
+              >
+                Com senha
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setDeleteMode("GOOGLE")}
+              style={{
+                flex: 1,
+                paddingVertical: 9,
+                borderRadius: 11,
+                borderWidth: 1,
+                alignItems: "center",
+                backgroundColor:
+                  deleteMode === "GOOGLE" ? colors.accentSoft : colors.canvas,
+                borderColor:
+                  deleteMode === "GOOGLE" ? colors.accent : colors.border,
+              }}
+            >
+              <Text
+                style={{
+                  color: deleteMode === "GOOGLE" ? colors.accent : colors.inkSecondary,
+                  fontSize: 12.5,
+                  fontWeight: "800",
+                }}
+              >
+                Conta Google
+              </Text>
+            </Pressable>
+          </View>
+
+          {deleteMode === "PASSWORD" ? (
+            <TextInput
+              value={deletePassword}
+              onChangeText={setDeletePassword}
+              placeholder="Digite sua senha atual"
+              placeholderTextColor={colors.inkMuted}
+              secureTextEntry
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.canvas,
+                  borderColor: colors.border,
+                  color: colors.ink,
+                },
+              ]}
+            />
+          ) : (
+            <View style={{ gap: 8 }}>
+              <Text style={{ color: colors.inkSecondary, fontSize: 12.5, lineHeight: 18 }}>
+                Conta: <Text style={{ color: colors.ink, fontWeight: "800" }}>{user?.email}</Text>.
+                {"\n"}Digite <Text style={{ color: colors.danger, fontWeight: "900" }}>EXCLUIR</Text> abaixo para confirmar a eliminação permanente.
+              </Text>
+              <TextInput
+                value={deletePhrase}
+                onChangeText={setDeletePhrase}
+                placeholder="Digite EXCLUIR"
+                placeholderTextColor={colors.inkMuted}
+                autoCapitalize="characters"
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.canvas,
+                    borderColor: colors.border,
+                    color: colors.ink,
+                  },
+                ]}
+              />
+            </View>
+          )}
           <Pressable
             onPress={handleDeleteAccount}
             disabled={deletingAccount}
@@ -1070,29 +1260,28 @@ export default function SettingsScreen() {
 
           <View style={{ gap: 4 }}>
             <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
-              2. Privacidade e LGPD (Lei nº 13.709/2018)
+              2. Privacidade, Operadores e LGPD (Lei nº 13.709/2018)
             </Text>
             <Text style={{ color: colors.inkSecondary, fontSize: 12.5, lineHeight: 18.5 }}>
-              Seus dados corporais, limitações articulares e equipamentos são
-              usados exclusivamente para estruturar seus treinos e sua evolução
-              pessoal. Seu e-mail, dados de saúde e lesões nunca são exibidos a
-              outros usuários nem compartilhados com terceiros. Você pode
-              exportar seus dados ou excluir permanentemente sua conta a qualquer
-              momento nesta tela.
+              Seus dados corporais, lesões e equipamentos são tratados mediante
+              consentimento específico e revogável a qualquer momento nesta tela.
+              Para hospedagem e segurança, utilizamos operadores criptografados
+              (Render, Supabase, Upstash Redis e Google para login/e-mail). Seus
+              dados nunca são vendidos nem enviados para anúncios ou IAs externas.
+              Stories expiram em 24h e posts do feed em 7 dias com exclusão automática.
             </Text>
           </View>
 
           <View style={{ gap: 4 }}>
             <Text style={{ color: colors.ink, fontSize: 14, fontWeight: "800" }}>
-              3. Propriedade Intelectual e Direitos Autorais
+              3. Decisões Automatizadas, Direitos e Contato (DPO)
             </Text>
             <Text style={{ color: colors.inkSecondary, fontSize: 12.5, lineHeight: 18.5 }}>
-              A marca, identidade visual, emblema e código do Fitraa são
-              originais e próprios. Fotos publicadas por usuários na aba Amigos
-              pertencem aos respectivos autores, são visíveis apenas para amigos
-              confirmados e podem ser excluídas a qualquer instante pelo autor.
-              Para solicitações legais ou de privacidade, contate
-              fitraa.suporte.oficial@gmail.com.
+              Você pode editar manualmente qualquer treino ou carga sugerida
+              (Art. 20), exportar seus dados em JSON (Art. 18, V), revogar
+              consentimentos ou excluir definitivamente sua conta aqui.
+              A marca, emblema e código do Fitraa são autorais. Encarregado
+              de Dados (DPO) e suporte: fitraa.suporte.oficial@gmail.com.
             </Text>
           </View>
         </View>

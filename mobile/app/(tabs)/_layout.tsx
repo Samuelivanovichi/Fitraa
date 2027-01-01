@@ -42,6 +42,7 @@ export default function TabsLayout() {
         headerShown: false,
         lazy: false,
         animation: "none",
+        tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.inkMuted,
         tabBarStyle: {

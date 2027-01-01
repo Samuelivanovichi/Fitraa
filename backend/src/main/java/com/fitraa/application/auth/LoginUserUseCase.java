@@ -27,6 +27,17 @@ public class LoginUserUseCase {
 
     private static final int ACCOUNT_LOCKOUT_MAX_FAILURES = 10;
     private static final Duration ACCOUNT_LOCKOUT_WINDOW = Duration.ofMinutes(15);
+    private final java.util.concurrent.ConcurrentHashMap<String, LockoutState> localLockoutMap =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final class LockoutState {
+        final long expiresAtMs;
+        final java.util.concurrent.atomic.AtomicInteger failures = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        LockoutState(long expiresAtMs) {
+            this.expiresAtMs = expiresAtMs;
+        }
+    }
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -67,13 +78,36 @@ public class LoginUserUseCase {
 
     public AuthSessionResult execute(LoginCommand command) {
         String normalizedEmail = User.normalizeEmail(command.email());
-        String emailHash = SecurityAuditService.sha256Hex(normalizedEmail);
+        String emailHash = securityAuditService.hmacHex(normalizedEmail);
+
+        // 1. Pre-check per-account lockout BEFORE verifying password (blocks brute-force & email enumeration oracle)
+        if (isAccountLockedOut(emailHash)) {
+            passwordHasher.performDummyCheck(command.password());
+            securityAuditService.record(
+                    null,
+                    emailHash,
+                    "LOGIN_LOCKED_BLOCKED",
+                    "FAILURE",
+                    command.ipAddress(),
+                    command.userAgent(),
+                    Map.of("reason", "account-lockout-active")
+            );
+            throw new UnauthorizedException(
+                    "Muitas tentativas incorretas nesta conta. Aguarde alguns minutos e tente novamente."
+            );
+        }
+
         Optional<User> userOpt = readOnlyTransaction.execute(status -> userRepository.findByEmail(normalizedEmail));
 
         // Execute Argon2id verification outside any DB transaction to avoid holding HikariCP connections
         if (userOpt == null || userOpt.isEmpty()) {
             passwordHasher.performDummyCheck(command.password());
-            recordFailureAndCheckLockout(null, emailHash, command);
+            boolean locked = recordFailureAndCheckLockout(null, emailHash, command);
+            if (locked) {
+                throw new UnauthorizedException(
+                        "Muitas tentativas incorretas nesta conta. Aguarde alguns minutos e tente novamente."
+                );
+            }
             throw new UnauthorizedException("E-mail ou senha inválidos.");
         }
 
@@ -81,10 +115,15 @@ public class LoginUserUseCase {
         if (!passwordHasher.matches(command.password(), user.getPasswordHash())) {
             boolean locked = recordFailureAndCheckLockout(user.getId(), emailHash, command);
             if (locked) {
-                throw new UnauthorizedException("Muitas tentativas incorretas nesta conta. Aguarde alguns minutos e tente novamente.");
+                throw new UnauthorizedException(
+                        "Muitas tentativas incorretas nesta conta. Aguarde alguns minutos e tente novamente."
+                );
             }
             throw new UnauthorizedException("E-mail ou senha inválidos.");
         }
+
+        // Reset local lockout state on verified login
+        localLockoutMap.remove(emailHash);
 
         Instant now = Instant.now();
         String rawRefreshToken = refreshTokenGenerator.generateOpaqueToken();
@@ -97,7 +136,8 @@ public class LoginUserUseCase {
                 now,
                 now.plus(refreshTokenTtl),
                 command.userAgent(),
-                command.ipAddress()
+                command.ipAddress(),
+                command.mobileClient() ? "MOBILE" : "WEB"
         );
         writeTransaction.executeWithoutResult(status -> refreshTokenRepository.save(refreshToken));
 
@@ -109,7 +149,7 @@ public class LoginUserUseCase {
                 "SUCCESS",
                 command.ipAddress(),
                 command.userAgent(),
-                Map.of()
+                Map.of("clientType", command.mobileClient() ? "MOBILE" : "WEB")
         );
 
         return new AuthSessionResult(
@@ -120,17 +160,45 @@ public class LoginUserUseCase {
         );
     }
 
+    private boolean isAccountLockedOut(String emailHash) {
+        long nowMs = System.currentTimeMillis();
+        LockoutState state = localLockoutMap.get(emailHash);
+        if (state != null) {
+            if (state.expiresAtMs > nowMs && state.failures.get() >= ACCOUNT_LOCKOUT_MAX_FAILURES) {
+                return true;
+            }
+            if (state.expiresAtMs <= nowMs) {
+                localLockoutMap.remove(emailHash, state);
+            }
+        }
+        return false;
+    }
+
     private boolean recordFailureAndCheckLockout(UUID userId, String emailHash, LoginCommand command) {
-        boolean locked = false;
+        long nowMs = System.currentTimeMillis();
+        if (localLockoutMap.size() > 4096) {
+            localLockoutMap.entrySet().removeIf(e -> e.getValue().expiresAtMs <= nowMs);
+        }
+        LockoutState state = localLockoutMap.compute(emailHash, (k, existing) -> {
+            if (existing == null || existing.expiresAtMs <= nowMs) {
+                return new LockoutState(nowMs + ACCOUNT_LOCKOUT_WINDOW.toMillis());
+            }
+            return existing;
+        });
+        int localCount = state.failures.incrementAndGet();
+        boolean locked = localCount >= ACCOUNT_LOCKOUT_MAX_FAILURES;
         try {
             RateLimiterPort.RateLimitDecision decision = rateLimiter.checkAndConsume(
                     "auth:acct-fail:" + emailHash,
                     ACCOUNT_LOCKOUT_MAX_FAILURES,
                     ACCOUNT_LOCKOUT_WINDOW
             );
-            locked = !decision.allowed();
+            if (!decision.allowed()) {
+                locked = true;
+                state.failures.set(ACCOUNT_LOCKOUT_MAX_FAILURES);
+            }
         } catch (DataAccessException ignored) {
-            // Do not block auth if Redis lockout counter is transiently unavailable
+            // Local lockout state continues enforcing account lockout even if Redis is unreachable
         }
         securityAuditService.record(
                 userId,
@@ -157,7 +225,11 @@ public class LoginUserUseCase {
             String email,
             String password,
             String userAgent,
-            String ipAddress
+            String ipAddress,
+            boolean mobileClient
     ) {
+        public LoginCommand(String email, String password, String userAgent, String ipAddress) {
+            this(email, password, userAgent, ipAddress, false);
+        }
     }
 }

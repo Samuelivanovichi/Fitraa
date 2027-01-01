@@ -10,6 +10,10 @@ public interface WorkoutSplitRepository {
 
     WorkoutSplit save(WorkoutSplit split);
 
+    default WorkoutSplit insertNew(WorkoutSplit split) {
+        return save(split);
+    }
+
     Optional<WorkoutSplit> findById(UUID id);
 
     List<WorkoutSplit> findAllByUserId(UUID userId);

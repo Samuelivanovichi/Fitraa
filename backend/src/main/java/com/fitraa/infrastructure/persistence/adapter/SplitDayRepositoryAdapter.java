@@ -31,6 +31,15 @@ public class SplitDayRepositoryAdapter implements SplitDayRepository {
     }
 
     @Override
+    public List<SplitDay> insertAllNew(List<SplitDay> days) {
+        if (days == null || days.isEmpty()) {
+            return List.of();
+        }
+        List<SplitDayJpaEntity> entities = days.stream().map(d -> toEntity(d).markNew()).toList();
+        return jpaRepository.saveAllAndFlush(entities).stream().map(this::toDomain).toList();
+    }
+
+    @Override
     public Optional<SplitDay> findById(UUID id) {
         return jpaRepository.findById(id).map(this::toDomain);
     }

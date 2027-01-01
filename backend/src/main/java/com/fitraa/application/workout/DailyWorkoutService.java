@@ -287,10 +287,13 @@ public class DailyWorkoutService {
             }
         }
 
+        boolean neededStartUpdate = log.getStartedAt() == null;
         log.markStartedIfNeeded(now);
-        trainingLogRepository.save(log);
+        if (neededStartUpdate) {
+            trainingLogRepository.save(log);
+        }
 
-        WorkoutSetLog saved = workoutSetLogRepository.save(WorkoutSetLog.record(
+        WorkoutSetLog saved = workoutSetLogRepository.insertNew(WorkoutSetLog.record(
                 log.getId(),
                 persistedWorkoutItemId,
                 command.exerciseId(),
@@ -396,10 +399,7 @@ public class DailyWorkoutService {
         if (log.getStatus() == TrainingLogStatus.COMPLETED) {
             throw new BusinessRuleException("workout-already-completed", "Não é possível alterar um treino já concluído.");
         }
-        List<WorkoutSetLog> existingSets = workoutSetLogRepository.findByTrainingLogIdOrderByCompletedAtAsc(log.getId());
-        for (WorkoutSetLog s : existingSets) {
-            workoutSetLogRepository.deleteById(s.getId());
-        }
+        workoutSetLogRepository.deleteAllByTrainingLogId(log.getId());
         HomeSwapPreview preview = buildHomeSwapForLog(authenticatedUserId, log);
         log.activateHomeCalisthenics(preview.title(), preview.customItems(), preview.howItWorks(), Instant.now());
         TrainingLog saved = trainingLogRepository.save(log);
@@ -412,10 +412,7 @@ public class DailyWorkoutService {
         if (log.getStatus() == TrainingLogStatus.COMPLETED) {
             throw new BusinessRuleException("workout-already-completed", "Não é possível reverter um treino já concluído.");
         }
-        List<WorkoutSetLog> existingSets = workoutSetLogRepository.findByTrainingLogIdOrderByCompletedAtAsc(log.getId());
-        for (WorkoutSetLog s : existingSets) {
-            workoutSetLogRepository.deleteById(s.getId());
-        }
+        workoutSetLogRepository.deleteAllByTrainingLogId(log.getId());
         SplitDay splitDay = log.getSplitDayId() != null
                 ? splitDayRepository.findById(log.getSplitDayId()).orElse(null)
                 : null;
@@ -672,8 +669,8 @@ public class DailyWorkoutService {
         if (log.getStatus() == TrainingLogStatus.COMPLETED && !loggedSets.isEmpty()) {
             throw new BusinessRuleException("workout-already-completed", "Este dia já possui um treino concluído.");
         }
-        for (WorkoutSetLog s : loggedSets) {
-            workoutSetLogRepository.deleteById(s.getId());
+        if (!loggedSets.isEmpty()) {
+            workoutSetLogRepository.deleteAllByTrainingLogId(log.getId());
         }
         if (log.getStatus() == TrainingLogStatus.COMPLETED) {
             log.resetOrphanedEmptyLog(Instant.now());

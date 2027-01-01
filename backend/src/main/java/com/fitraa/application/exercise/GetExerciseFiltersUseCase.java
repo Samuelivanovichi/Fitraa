@@ -24,21 +24,15 @@ public class GetExerciseFiltersUseCase {
     }
 
     public ExerciseFiltersResult execute() {
-        Optional<ExerciseFiltersResult> cached = catalogCache.getFilters();
-        if (cached.isPresent()) {
-            return cached.get();
-        }
-
+        // Served directly from in-JVM RAM ExerciseRepositoryAdapter (<1ms, zero remote Redis RTT)
         ExerciseRepository.DistinctFilters filters = readOnlyTransaction.execute(
                 status -> exerciseRepository.findDistinctFilters()
         );
-        ExerciseFiltersResult result = new ExerciseFiltersResult(
+        return new ExerciseFiltersResult(
                 filters.bodyParts(),
                 filters.targetMuscles(),
                 filters.equipments()
         );
-        catalogCache.putFilters(result);
-        return result;
     }
 
     private static TransactionTemplate buildReadOnlyTemplate(TransactionTemplate base) {

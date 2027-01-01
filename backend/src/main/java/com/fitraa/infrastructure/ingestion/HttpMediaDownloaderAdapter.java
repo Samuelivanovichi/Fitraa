@@ -3,6 +3,7 @@ package com.fitraa.infrastructure.ingestion;
 import com.fitraa.application.exercise.port.MediaDownloaderPort;
 import com.fitraa.infrastructure.config.ExerciseIngestionProperties;
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -29,7 +30,7 @@ public class HttpMediaDownloaderAdapter implements MediaDownloaderPort {
         this.downloadEnabled = properties.downloadMedia();
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(this.requestTimeout)
-                .followRedirects(HttpClient.Redirect.NORMAL)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
     }
 
@@ -42,8 +43,8 @@ public class HttpMediaDownloaderAdapter implements MediaDownloaderPort {
         URI uri;
         try {
             uri = URI.create(sourceUrl.trim());
-            String scheme = uri.getScheme();
-            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            if (!isSafePublicUri(uri)) {
+                log.warn("Blocked unsafe/internal media URL (SSRF defense): {}", uri.getHost());
                 return Optional.empty();
             }
         } catch (IllegalArgumentException ex) {
@@ -105,6 +106,53 @@ public class HttpMediaDownloaderAdapter implements MediaDownloaderPort {
 
         log.debug("Rejected non-image payload (Content-Type='{}')", headerContentType);
         return Optional.empty();
+    }
+
+    public static boolean isSafePublicUri(URI uri) {
+        if (uri == null || uri.getHost() == null || uri.getHost().isBlank()) {
+            return false;
+        }
+        String scheme = uri.getScheme();
+        if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
+            return false;
+        }
+        String host = uri.getHost().trim().toLowerCase(Locale.ROOT);
+        if ("localhost".equals(host) || host.endsWith(".local") || host.endsWith(".internal")
+                || "metadata.google.internal".equals(host)) {
+            return false;
+        }
+        try {
+            InetAddress[] addresses = InetAddress.getAllByName(host);
+            if (addresses.length == 0) {
+                return false;
+            }
+            for (InetAddress addr : addresses) {
+                if (addr.isAnyLocalAddress()
+                        || addr.isLoopbackAddress()
+                        || addr.isLinkLocalAddress()
+                        || addr.isSiteLocalAddress()
+                        || addr.isMulticastAddress()) {
+                    return false;
+                }
+                byte[] raw = addr.getAddress();
+                // Block CGNAT 100.64.0.0/10 & AWS/GCP metadata 169.254.169.254 & IPv6 ULA fc00::/7
+                if (raw.length == 4) {
+                    int b0 = raw[0] & 0xFF;
+                    int b1 = raw[1] & 0xFF;
+                    if (b0 == 0 || (b0 == 100 && b1 >= 64 && b1 <= 127) || (b0 == 169 && b1 == 254)) {
+                        return false;
+                    }
+                } else if (raw.length == 16) {
+                    int b0 = raw[0] & 0xFF;
+                    if ((b0 & 0xFE) == 0xFC) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     private byte[] readBounded(InputStream input, int maxBytes) throws Exception {

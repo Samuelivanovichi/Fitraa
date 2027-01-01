@@ -24,6 +24,9 @@ spring:
       maximum-pool-size: ${DB_POOL_MAX:10}
       minimum-idle: ${DB_POOL_MIN_IDLE:2}
       connection-timeout: 10000
+      keepalive-time: 60000
+      max-lifetime: 600000
+      idle-timeout: 300000
       data-source-properties:
         reWriteBatchedInserts: true
 
@@ -142,8 +145,8 @@ fitraa:
     jwt:
       secret: ${JWT_SECRET:change-this-to-a-strong-256-bit-random-secret-key-at-least-32-chars}
       issuer: fitraa-api
-      access-token-ttl-minutes: ${JWT_ACCESS_TTL_MINUTES:1440}
-      refresh-token-ttl-days: ${JWT_REFRESH_TTL_DAYS:3650}
+      access-token-ttl-minutes: ${JWT_ACCESS_TTL_MINUTES:60}
+      refresh-token-ttl-days: ${JWT_REFRESH_TTL_DAYS:90}
     cookie:
       refresh-token-name: fitraa_refresh_token
       path: /api/v1/auth
@@ -153,7 +156,7 @@ fitraa:
       salt-length: 16
       hash-length: 32
       parallelism: 1
-      memory-kb: 7168
+      memory-kb: 19456
       iterations: 2
     rate-limit:
       enabled: ${AUTH_RATE_LIMIT_ENABLED:true}

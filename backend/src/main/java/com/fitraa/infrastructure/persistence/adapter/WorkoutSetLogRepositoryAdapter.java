@@ -5,6 +5,7 @@ import com.fitraa.domain.model.WorkoutSetLog;
 import com.fitraa.domain.repository.WorkoutSetLogRepository;
 import com.fitraa.infrastructure.persistence.entity.WorkoutSetLogJpaEntity;
 import com.fitraa.infrastructure.persistence.repository.WorkoutSetLogJpaRepository;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -23,6 +24,11 @@ public class WorkoutSetLogRepositoryAdapter implements WorkoutSetLogRepository {
     @Override
     public WorkoutSetLog save(WorkoutSetLog setLog) {
         return toDomain(jpaRepository.saveAndFlush(toEntity(setLog)));
+    }
+
+    @Override
+    public WorkoutSetLog insertNew(WorkoutSetLog setLog) {
+        return toDomain(jpaRepository.saveAndFlush(toEntity(setLog).markNew()));
     }
 
     @Override
@@ -58,6 +64,17 @@ public class WorkoutSetLogRepositoryAdapter implements WorkoutSetLogRepository {
     }
 
     @Override
+    public List<WorkoutSetLog> findAllByUserIdInSinceOrdered(Collection<UUID> userIds, LocalDate sinceDate) {
+        if (userIds == null || userIds.isEmpty()) {
+            return List.of();
+        }
+        return jpaRepository.findAllByUserIdInSinceOrdered(userIds, sinceDate)
+                .stream()
+                .map(this::toDomain)
+                .toList();
+    }
+
+    @Override
     public List<WorkoutSetLog> findAllByUserIdAndExerciseIdOrdered(UUID userId, UUID exerciseId) {
         return jpaRepository.findAllByUserIdAndExerciseIdOrdered(userId, exerciseId)
                 .stream()
@@ -69,6 +86,11 @@ public class WorkoutSetLogRepositoryAdapter implements WorkoutSetLogRepository {
     public void deleteById(UUID id) {
         jpaRepository.deleteById(id);
         jpaRepository.flush();
+    }
+
+    @Override
+    public void deleteAllByTrainingLogId(UUID trainingLogId) {
+        jpaRepository.deleteAllByTrainingLogId(trainingLogId);
     }
 
     private WorkoutSetLogJpaEntity toEntity(WorkoutSetLog setLog) {

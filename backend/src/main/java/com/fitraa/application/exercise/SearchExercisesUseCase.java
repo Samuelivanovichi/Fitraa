@@ -35,17 +35,13 @@ public class SearchExercisesUseCase {
     }
 
     public PageResult<ExerciseSummaryResult> execute(ExerciseRepository.SearchCriteria criteria) {
-        Optional<PageResult<ExerciseSummaryResult>> cached = catalogCache.getPage(criteria);
-        if (cached.isPresent()) {
-            return cached.get();
-        }
-
+        // Serve directly from JVM RAM-indexed ExerciseRepositoryAdapter (<1ms, zero remote Redis RTT & no Redis cache-flood vector)
         PageResult<Exercise> page = readOnlyTransaction.execute(status -> exerciseRepository.search(criteria));
         List<ExerciseSummaryResult> summaries = page.content().stream()
                 .map(this::toSummary)
                 .toList();
 
-        PageResult<ExerciseSummaryResult> result = new PageResult<>(
+        return new PageResult<>(
                 summaries,
                 page.page(),
                 page.size(),
@@ -54,9 +50,6 @@ public class SearchExercisesUseCase {
                 page.hasNext(),
                 page.hasPrevious()
         );
-
-        catalogCache.putPage(criteria, result);
-        return result;
     }
 
     public record CompactExerciseItem(

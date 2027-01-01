@@ -12,6 +12,10 @@ public interface SplitDayRepository {
 
     List<SplitDay> saveAll(List<SplitDay> days);
 
+    default List<SplitDay> insertAllNew(List<SplitDay> days) {
+        return saveAll(days);
+    }
+
     Optional<SplitDay> findById(UUID id);
 
     List<SplitDay> findAllById(Collection<UUID> ids);

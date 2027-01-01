@@ -7,6 +7,7 @@ import com.fitraa.application.auth.port.TokenBlacklistPort;
 import com.fitraa.infrastructure.security.AuthRateLimitFilter;
 import com.fitraa.infrastructure.security.ClientIpResolver;
 import com.fitraa.infrastructure.security.JwtAuthenticationFilter;
+import com.fitraa.infrastructure.security.WebAttackShieldFilter;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.URI;
@@ -67,6 +68,11 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        WebAttackShieldFilter wafFilter = new WebAttackShieldFilter(
+                corsProperties,
+                objectMapper,
+                securityProperties.cookie().refreshTokenName()
+        );
         AuthRateLimitFilter rateLimitFilter = new AuthRateLimitFilter(
                 rateLimiterPort,
                 securityProperties,
@@ -112,6 +118,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> {
                     auth
                             .requestMatchers(HttpMethod.GET, "/api/v1/health", "/actuator/health").permitAll()
+                            .requestMatchers("/api/v1/media/moderation/**").denyAll()
                             .requestMatchers(HttpMethod.GET, "/api/v1/media/**").permitAll()
                             .requestMatchers(HttpMethod.GET, "/api/v1/shares/mine").authenticated()
                             .requestMatchers(HttpMethod.GET, "/api/v1/shares/*").permitAll()
@@ -140,6 +147,7 @@ public class SecurityConfig {
                     }
                     auth.anyRequest().authenticated();
                 })
+                .addFilterBefore(wafFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
                 .exceptionHandling(exceptions -> exceptions

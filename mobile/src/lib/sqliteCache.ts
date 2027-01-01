@@ -147,10 +147,12 @@ export async function clearAllCache() {
   if (!db) return;
   try {
     await db.execAsync(`
+      PRAGMA secure_delete = ON;
       DELETE FROM kv_cache;
       DELETE FROM local_daily_logs;
       DELETE FROM local_split_details;
       DELETE FROM local_sync_meta;
+      VACUUM;
     `);
   } catch {
     /* ignore */

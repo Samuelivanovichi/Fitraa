@@ -151,11 +151,12 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
                 matched.sort(Comparator.comparingInt(ScoredMatch::score).reversed()
                         .thenComparing(m -> m.exercise().getNamePt() != null ? m.exercise().getNamePt() : ""));
             }
-            int page = Math.max(0, criteria.page());
-            int size = Math.max(1, criteria.size());
+            int page = Math.max(0, Math.min(1000, criteria.page()));
+            int size = Math.max(1, Math.min(100, criteria.size()));
             int total = matched.size();
-            int from = Math.min(page * size, total);
-            int to = Math.min(from + size, total);
+            long rawFrom = (long) page * (long) size;
+            int from = (int) Math.min(rawFrom, (long) total);
+            int to = (int) Math.min((long) from + size, (long) total);
             int totalPages = total == 0 ? 0 : (int) Math.ceil((double) total / size);
             List<Exercise> pageItems = matched.subList(from, to).stream().map(ScoredMatch::exercise).toList();
             return new PageResult<>(

@@ -81,7 +81,13 @@ public final class HumanKinesiologyAndExerciseBrain {
     }
 
     private static final java.util.concurrent.ConcurrentHashMap<java.util.UUID, KinesiologyProfile> KINESIOLOGY_CACHE =
-            new java.util.concurrent.ConcurrentHashMap<>(2048);
+            new java.util.concurrent.ConcurrentHashMap<>(1536);
+
+    public static int clearCache() {
+        int size = KINESIOLOGY_CACHE.size();
+        KINESIOLOGY_CACHE.clear();
+        return size;
+    }
 
     public static KinesiologyProfile analyze(Exercise exercise) {
         return analyze(exercise, null);
@@ -152,7 +158,7 @@ public final class HumanKinesiologyAndExerciseBrain {
                 jointSafetyScore,
                 deepPurpose
         );
-        if (id != null && KINESIOLOGY_CACHE.size() < 4096) {
+        if (id != null && KINESIOLOGY_CACHE.size() < 1536) {
             KINESIOLOGY_CACHE.put(id, profile);
         }
         return profile;

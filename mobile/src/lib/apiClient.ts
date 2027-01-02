@@ -345,9 +345,9 @@ async function fetchWithTimeout(
 
 export function warmUpBackend() {
   void fetchWithTimeout(
-    `${API_BASE_URL}/api/v1/health`,
+    `${API_BASE_URL}/api/v1/health/live`,
     { method: "GET", headers: { Accept: "application/json" } },
-    90000
+    60000
   ).catch(() => undefined);
 }
 
@@ -418,6 +418,8 @@ export interface ApiRequestOptions {
   extraHeaders?: Record<string, string>;
 }
 
+const inFlightGets = new Map<string, Promise<unknown>>();
+
 export async function apiRequest<T>(
   path: string,
   options: ApiRequestOptions = {}
@@ -433,6 +435,16 @@ export async function apiRequest<T>(
   } = options;
 
   const url = buildUrl(path, query);
+  const canDedupe = method === "GET" && body === undefined && !extraHeaders;
+  const dedupeKey = canDedupe ? `${sessionGeneration}:${auth ? 1 : 0}:${url}` : "";
+  if (canDedupe) {
+    const existing = inFlightGets.get(dedupeKey);
+    if (existing) {
+      return existing as Promise<T>;
+    }
+  }
+
+  const runPromise = (async (): Promise<T> => {
   const isFormData = body instanceof FormData;
 
   const buildHeaders = (token: string | null): Record<string, string> => {
@@ -462,9 +474,16 @@ export async function apiRequest<T>(
             : JSON.stringify(body),
     };
     try {
-      return await fetchWithTimeout(url, init, timeoutMs);
+      const first = await fetchWithTimeout(url, init, timeoutMs);
+      // Auto-retry once on transient Render gateway 502/503/504 (before backend processed request)
+      if (first.status === 502 || first.status === 503 || first.status === 504) {
+        await new Promise((r) => setTimeout(r, 1200));
+        return fetchWithTimeout(url, init, Math.max(timeoutMs, 30000));
+      }
+      return first;
     } catch (err) {
       if (method === "GET") {
+        await new Promise((r) => setTimeout(r, 600));
         return fetchWithTimeout(url, init, Math.max(timeoutMs, 30000));
       }
       throw err;
@@ -527,4 +546,15 @@ export async function apiRequest<T>(
   }
 
   return json as T;
+  })();
+
+  if (canDedupe) {
+    inFlightGets.set(dedupeKey, runPromise);
+    runPromise.finally(() => {
+      if (inFlightGets.get(dedupeKey) === runPromise) {
+        inFlightGets.delete(dedupeKey);
+      }
+    });
+  }
+  return runPromise;
 }

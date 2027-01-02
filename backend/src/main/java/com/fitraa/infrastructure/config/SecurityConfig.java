@@ -117,7 +117,7 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> {
                     auth
-                            .requestMatchers(HttpMethod.GET, "/api/v1/health", "/actuator/health").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/api/v1/health", "/api/v1/health/live", "/actuator/health").permitAll()
                             .requestMatchers("/api/v1/media/moderation/**").denyAll()
                             .requestMatchers(HttpMethod.GET, "/api/v1/media/**").permitAll()
                             .requestMatchers(HttpMethod.GET, "/api/v1/shares/mine").authenticated()

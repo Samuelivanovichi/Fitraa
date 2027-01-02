@@ -28,4 +28,10 @@ public class HealthController {
         HttpStatus status = health.isUp() ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE;
         return ResponseEntity.status(status).body(HealthResponse.from(health));
     }
+
+    @GetMapping("/live")
+    @Operation(summary = "Sonda leve de disponibilidade do processo JVM (zero alocação externa)")
+    public ResponseEntity<java.util.Map<String, String>> getLiveness() {
+        return ResponseEntity.ok(java.util.Map.of("status", "UP"));
+    }
 }

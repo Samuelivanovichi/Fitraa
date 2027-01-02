@@ -48,6 +48,12 @@ public class ExerciseIngestionCliRunner implements ApplicationRunner {
     public void run(ApplicationArguments args) throws Exception {
         if (!properties.runOnStartup()) {
             Thread.ofVirtual().name("fitraa-catalog-seed").start(() -> {
+                try {
+                    // Let Spring Boot finish startup & pass Render health checks before warming RAM cache
+                    Thread.sleep(10_000L);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
                 runAutoSeedIfEmpty();
                 try {
                     exerciseCatalogAuditService.runAuditIfNeeded();

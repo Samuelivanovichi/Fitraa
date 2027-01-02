@@ -357,9 +357,11 @@ export default function CalendarScreen() {
 
       try {
         // Desacopla splits e calendário para a aba Rotinas responder instantaneamente sem esperar 365 dias
+        let loadedSplitsCount = 0;
         const splitsReq = splitsApi
           .list()
           .then(async (freshSplits) => {
+            loadedSplitsCount = freshSplits.length;
             setSplits(freshSplits);
             await setCached(spKey, freshSplits);
           });
@@ -371,8 +373,8 @@ export default function CalendarScreen() {
           });
         await Promise.all([splitsReq, calReq]);
 
-        // Busca sugestões pontuais em paralelo e desacoplada sem bloquear a aba
-        if (force || !isCacheFresh("athlete_intel", 600_000)) {
+        // Busca sugestões pontuais apenas quando o usuário já possui ao menos uma rotina
+        if (loadedSplitsCount > 0 && (force || !isCacheFresh("athlete_intel", 600_000))) {
           void aiLocalApi
             .getIntelligence("pt-BR")
             .then((freshIntel) => {
@@ -789,7 +791,7 @@ export default function CalendarScreen() {
           </View>
         ) : null}
 
-        {loading && !calendar ? (
+        {tab === "CALENDAR" && loading && !calendar ? (
           <ActivityIndicator
             size="large"
             color={colors.accent}

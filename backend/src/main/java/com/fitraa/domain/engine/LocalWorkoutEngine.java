@@ -3964,7 +3964,13 @@ public class LocalWorkoutEngine {
     }
 
     private static final java.util.concurrent.ConcurrentHashMap<UUID, ClassifiedExercise> CLASSIFIED_CACHE =
-            new java.util.concurrent.ConcurrentHashMap<>(2048);
+            new java.util.concurrent.ConcurrentHashMap<>(1536);
+
+    public static int clearCache() {
+        int size = CLASSIFIED_CACHE.size();
+        CLASSIFIED_CACHE.clear();
+        return size;
+    }
 
     private ClassifiedExercise classifyExercise(Exercise exercise) {
         UUID id = exercise.getId();
@@ -3981,7 +3987,7 @@ public class LocalWorkoutEngine {
         String nameEn = exercise.getNameEn().toLowerCase(Locale.ROOT);
         MuscleGroup primary = resolvePrimaryGroup(bodyPart, target, nameEn);
         ClassifiedExercise result = new ClassifiedExercise(exercise, primary, bio, kin);
-        if (id != null && CLASSIFIED_CACHE.size() < 4096) {
+        if (id != null && CLASSIFIED_CACHE.size() < 1536) {
             CLASSIFIED_CACHE.put(id, result);
         }
         return result;

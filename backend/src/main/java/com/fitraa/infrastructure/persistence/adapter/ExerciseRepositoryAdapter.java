@@ -347,6 +347,10 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
         return entity;
     }
 
+    private static String internSafe(String value) {
+        return value != null ? value.intern() : null;
+    }
+
     private Exercise toDomain(ExerciseJpaEntity entity) {
         return new Exercise(
                 entity.getId(),
@@ -354,10 +358,10 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
                 entity.getNameEn(),
                 entity.getNamePt(),
                 entity.getNameEs(),
-                entity.getBodyPart(),
-                entity.getTargetMuscle(),
+                internSafe(entity.getBodyPart()),
+                internSafe(entity.getTargetMuscle()),
                 entity.getSecondaryMuscles(),
-                entity.getEquipment(),
+                internSafe(entity.getEquipment()),
                 entity.getInstructionsPt(),
                 entity.getInstructionsEn(),
                 entity.getInstructionsEs(),
@@ -368,7 +372,7 @@ public class ExerciseRepositoryAdapter implements ExerciseRepository {
                 entity.getPurposeEn(),
                 entity.getPurposeEs(),
                 entity.getMediaObjectKey(),
-                entity.getMediaContentType(),
+                internSafe(entity.getMediaContentType()),
                 entity.getSourceMediaUrl(),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()

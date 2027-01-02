@@ -1,6 +1,13 @@
 server:
   port: ${PORT:${SERVER_PORT:8080}}
   shutdown: graceful
+  tomcat:
+    threads:
+      max: ${TOMCAT_MAX_THREADS:24}
+      min-spare: 4
+    max-connections: 256
+    accept-count: 50
+    keep-alive-timeout: 15s
   compression:
     enabled: true
     min-response-size: 1024
@@ -21,12 +28,12 @@ spring:
     password: ${DB_PASSWORD:fitraa_dev_password_change_me}
     driver-class-name: org.postgresql.Driver
     hikari:
-      maximum-pool-size: ${DB_POOL_MAX:10}
+      maximum-pool-size: ${DB_POOL_MAX:6}
       minimum-idle: ${DB_POOL_MIN_IDLE:2}
-      connection-timeout: 10000
+      connection-timeout: 8000
       keepalive-time: 60000
-      max-lifetime: 600000
-      idle-timeout: 300000
+      max-lifetime: 540000
+      idle-timeout: 240000
       data-source-properties:
         reWriteBatchedInserts: true
 
@@ -57,7 +64,7 @@ spring:
       password: ${REDIS_PASSWORD:fitraa_redis_password_change_me}
       ssl:
         enabled: ${REDIS_SSL_ENABLED:false}
-      timeout: 5s
+      timeout: 2s
 
   jackson:
     serialization:
@@ -156,8 +163,8 @@ fitraa:
       salt-length: 16
       hash-length: 32
       parallelism: 1
-      memory-kb: 19456
-      iterations: 2
+      memory-kb: 12288
+      iterations: 3
     rate-limit:
       enabled: ${AUTH_RATE_LIMIT_ENABLED:true}
       trust-proxy-headers: ${TRUST_PROXY_HEADERS:false}

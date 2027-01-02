@@ -10,10 +10,11 @@ interface TutorialTargetProps {
 
 /**
  * Marks an interactive button/control as a measurable spotlight target
- * for the guided tab-by-tab app tutorial.
+ * for the guided tab-by-tab app tutorial and re-syncs layout immediately when active.
  */
 export function TutorialTarget({ id, style, children }: TutorialTargetProps) {
-  const { registerTarget } = useTutorial();
+  const { registerTarget, isActive, currentStep, remeasureActiveTarget } =
+    useTutorial();
   const nodeRef = useRef<View | null>(null);
 
   const handleRef = useCallback(
@@ -24,8 +25,19 @@ export function TutorialTarget({ id, style, children }: TutorialTargetProps) {
     [id, registerTarget]
   );
 
+  const handleLayout = useCallback(() => {
+    if (isActive && currentStep?.targetId === id) {
+      remeasureActiveTarget();
+    }
+  }, [isActive, currentStep?.targetId, id, remeasureActiveTarget]);
+
   return (
-    <View ref={handleRef} collapsable={false} style={style}>
+    <View
+      ref={handleRef}
+      collapsable={false}
+      onLayout={handleLayout}
+      style={style}
+    >
       {children}
     </View>
   );

@@ -15,10 +15,10 @@ public class RedisTokenBlacklistAdapter implements TokenBlacklistPort {
     private static final String REFRESH_BLACKLIST_PREFIX = "fitraa:auth:blacklist:rt:";
     private static final String USER_REVOKED_BEFORE_PREFIX = "fitraa:auth:revoked-before:";
 
-    // Cache curto em memória (30s) evita 2 roundtrips ao Upstash Redis em cada requisição HTTP.
+    // Cache curto em memória (60s) evita 2 roundtrips ao Upstash Redis em cada requisição HTTP.
     // Qualquer logout / logout-all / alteração de senha invalida imediatamente este cache local.
-    private static final long LOCAL_CACHE_TTL_MS = 30_000L;
-    private static final int MAX_LOCAL_ENTRIES = 4_000;
+    private static final long LOCAL_CACHE_TTL_MS = 60_000L;
+    private static final int MAX_LOCAL_ENTRIES = 2_000;
 
     private final StringRedisTemplate redisTemplate;
     private final ConcurrentHashMap<String, CachedBool> jtiBlacklistCache = new ConcurrentHashMap<>();
@@ -122,5 +122,14 @@ public class RedisTokenBlacklistAdapter implements TokenBlacklistPort {
         }
         userRevokedCache.put(userId, new CachedLong(revokedBeforeMs, now + LOCAL_CACHE_TTL_MS));
         return revokedBeforeMs > 0 && tokenIssuedAt.toEpochMilli() < revokedBeforeMs;
+    }
+
+    public int evictExpiredLocalEntries() {
+        long now = System.currentTimeMillis();
+        int before = jtiBlacklistCache.size() + userRevokedCache.size();
+        jtiBlacklistCache.entrySet().removeIf(e -> now >= e.getValue().expiresAtMs());
+        userRevokedCache.entrySet().removeIf(e -> now >= e.getValue().expiresAtMs());
+        int after = jtiBlacklistCache.size() + userRevokedCache.size();
+        return Math.max(0, before - after);
     }
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
   Easing,
@@ -25,6 +25,9 @@ export function InteractiveTutorialOverlay() {
     currentStep,
     phase,
     targetRect,
+    overlaySize,
+    registerOverlayNode,
+    remeasureActiveTarget,
     skipTutorial,
     onTargetTapped,
     advanceStep,
@@ -36,8 +39,28 @@ export function InteractiveTutorialOverlay() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const pulseAnim = useRef(new Animated.Value(0)).current;
   const autoBarAnim = useRef(new Animated.Value(1)).current;
+  const cardFadeAnim = useRef(new Animated.Value(0)).current;
   const advanceRef = useRef(advanceStep);
   advanceRef.current = advanceStep;
+
+  const handleOverlayRef = useCallback(
+    (node: View | null) => {
+      registerOverlayNode(node);
+    },
+    [registerOverlayNode]
+  );
+
+  // Smooth card entrance on every step/phase change
+  useEffect(() => {
+    if (!isActive) return;
+    cardFadeAnim.setValue(0);
+    Animated.timing(cardFadeAnim, {
+      toValue: 1,
+      duration: 210,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [isActive, stepIndex, phase, cardFadeAnim]);
 
   // Pulse glow ring while waiting for the user to tap the highlighted button
   useEffect(() => {
@@ -47,13 +70,13 @@ export function InteractiveTutorialOverlay() {
       Animated.sequence([
         Animated.timing(pulseAnim, {
           toValue: 1,
-          duration: 750,
+          duration: 720,
           easing: Easing.inOut(Easing.ease),
           useNativeDriver: true,
         }),
         Animated.timing(pulseAnim, {
           toValue: 0,
-          duration: 750,
+          duration: 720,
           easing: Easing.inOut(Easing.ease),
           useNativeDriver: true,
         }),
@@ -99,34 +122,75 @@ export function InteractiveTutorialOverlay() {
     };
   }, [isActive, phase, stepIndex, autoBarAnim]);
 
+  // Always mount a tiny hidden zero-size root ref? No, only render when active —
+  // and immediately re-measure when the overlay root mounts and finishes layout!
   if (!isActive || !currentStep) {
     return null;
   }
 
-  const hasRect = Boolean(targetRect && targetRect.width > 4 && targetRect.height > 4);
-  const spotX = hasRect ? Math.max(4, targetRect!.x - SPOTLIGHT_PAD) : winW * 0.25;
-  const spotY = hasRect ? Math.max(insets.top + 4, targetRect!.y - SPOTLIGHT_PAD) : winH * 0.35;
-  const spotW = hasRect
-    ? Math.min(winW - spotX - 4, targetRect!.width + SPOTLIGHT_PAD * 2)
-    : winW * 0.5;
-  const spotH = hasRect
-    ? Math.min(winH - spotY - 4, targetRect!.height + SPOTLIGHT_PAD * 2)
-    : 48;
+  const canvasW = overlaySize.width > 50 ? overlaySize.width : winW;
+  const canvasH = overlaySize.height > 50 ? overlaySize.height : winH;
+  const hasRect = Boolean(
+    targetRect && targetRect.width > 8 && targetRect.height > 8
+  );
 
-  const isTargetInUpperHalf = spotY + spotH / 2 < winH * 0.48;
+  const pad = currentStep.spotlightShape === "tab" ? 4 : SPOTLIGHT_PAD;
+  const spotX = hasRect ? Math.max(2, targetRect!.x - pad) : 0;
+  const spotY = hasRect ? Math.max(2, targetRect!.y - pad) : 0;
+  const spotW = hasRect
+    ? Math.min(canvasW - spotX - 2, targetRect!.width + pad * 2)
+    : 0;
+  const spotH = hasRect
+    ? Math.min(canvasH - spotY - 2, targetRect!.height + pad * 2)
+    : 0;
+
+  const spotRadius =
+    currentStep.spotlightShape === "tab"
+      ? 16
+      : currentStep.spotlightShape === "pill"
+        ? Math.min(24, Math.max(14, spotH / 2))
+        : Math.min(18, Math.max(12, spotH / 3));
+
+  const isTargetInUpperHalf = !hasRect || spotY + spotH / 2 < canvasH * 0.5;
   const unlockRemaining = Math.max(0, READ_UNLOCK_SECONDS - elapsedSec);
   const autoRemaining = Math.max(0, AUTO_ADVANCE_SECONDS - elapsedSec);
   const canClickNext = unlockRemaining === 0;
   const isLastStep = stepIndex === totalSteps - 1;
 
-  // Card placement: always opposite half from spotlight so the button stays 100% visible
-  const cardTopPosition = isTargetInUpperHalf
-    ? Math.min(winH - insets.bottom - 220, spotY + spotH + 22)
-    : Math.max(insets.top + 56, spotY - (phase === "EXPLAINING" ? 210 : 120));
+  // Smart "pular" placement: always transparent in top-right corner,
+  // nudging cleanly below the target ONLY when the highlighted button itself sits in the top-right corner.
+  const defaultSkipTop = Math.max(insets.top + 8, 16);
+  const targetCollidesTopRight =
+    hasRect &&
+    spotX + spotW > canvasW - 96 &&
+    spotY < defaultSkipTop + 40;
+  const skipTop = targetCollidesTopRight
+    ? spotY + spotH + 10
+    : defaultSkipTop;
+
+  // Smart card placement: strictly opposite side from the spotlight so the button stays 100% clear
+  const estimatedCardHeight = phase === "EXPLAINING" ? 218 : 124;
+  const cardTopPosition = !hasRect
+    ? Math.max(insets.top + 70, (canvasH - estimatedCardHeight) * 0.42)
+    : isTargetInUpperHalf
+      ? Math.min(
+          canvasH - insets.bottom - estimatedCardHeight - 16,
+          Math.max(skipTop + 40, spotY + spotH + 20)
+        )
+      : Math.max(
+          defaultSkipTop + 42,
+          spotY - estimatedCardHeight - 20
+        );
 
   return (
-    <View style={styles.root} pointerEvents="box-none">
-      {/* 4-quadrant dimmed scrim forming an illuminated cutout window around target button */}
+    <View
+      ref={handleOverlayRef}
+      collapsable={false}
+      onLayout={() => remeasureActiveTarget()}
+      style={styles.root}
+      pointerEvents="box-none"
+    >
+      {/* 4-quadrant dimmed scrim forming a pixel-exact illuminated window around the real button */}
       {hasRect ? (
         <>
           <View
@@ -159,7 +223,7 @@ export function InteractiveTutorialOverlay() {
         <View style={[styles.scrim, StyleSheet.absoluteFill]} pointerEvents="auto" />
       )}
 
-      {/* Illuminated interactive target cutout */}
+      {/* Pixel-exact illuminated interactive button cutout */}
       {hasRect ? (
         <Pressable
           onPress={onTargetTapped}
@@ -170,7 +234,7 @@ export function InteractiveTutorialOverlay() {
               top: spotY,
               width: spotW,
               height: spotH,
-              borderRadius: Math.min(20, Math.max(12, spotH / 2)),
+              borderRadius: spotRadius,
               borderColor: colors.accent,
             },
           ]}
@@ -183,16 +247,16 @@ export function InteractiveTutorialOverlay() {
                 styles.pulseRing,
                 {
                   borderColor: colors.accent,
-                  borderRadius: Math.min(22, Math.max(12, spotH / 2)),
+                  borderRadius: spotRadius + 2,
                   opacity: pulseAnim.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [0.95, 0.2],
+                    outputRange: [0.95, 0.18],
                   }),
                   transform: [
                     {
                       scale: pulseAnim.interpolate({
                         inputRange: [0, 1],
-                        outputRange: [1, 1.12],
+                        outputRange: [1, 1.1],
                       }),
                     },
                   ],
@@ -203,23 +267,31 @@ export function InteractiveTutorialOverlay() {
         </Pressable>
       ) : null}
 
-      {/* Transparent "pular" button strictly in top-right corner */}
+      {/* Botão transparente apenas escrito "pular" no canto superior direito */}
       <Pressable
         onPress={skipTutorial}
         hitSlop={16}
-        style={[
-          styles.skipBtn,
-          { top: Math.max(insets.top + 8, 28) },
-        ]}
+        style={[styles.skipBtn, { top: skipTop }]}
       >
         <Text style={styles.skipText}>pular</Text>
       </Pressable>
 
-      {/* Step Prompt (Phase 1: Tap Target) OR Explanation Card (Phase 2: 5s Next / 15s Auto) */}
-      <View
+      {/* Cartão do passo (Fase 1: toque no botão | Fase 2: explicação curta com 5s / 15s) */}
+      <Animated.View
         style={[
           styles.cardWrap,
-          { top: cardTopPosition },
+          {
+            top: cardTopPosition,
+            opacity: cardFadeAnim,
+            transform: [
+              {
+                translateY: cardFadeAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [8, 0],
+                }),
+              },
+            ],
+          },
         ]}
         pointerEvents="box-none"
       >
@@ -249,7 +321,7 @@ export function InteractiveTutorialOverlay() {
                     fontWeight: "800",
                   }}
                 >
-                  Passo {stepIndex + 1} de {totalSteps}
+                  {currentStep.sectionLabel} · {stepIndex + 1} de {totalSteps}
                 </Text>
               </View>
             </View>
@@ -258,8 +330,8 @@ export function InteractiveTutorialOverlay() {
             </Text>
             <Text style={[styles.promptHint, { color: colors.inkSecondary }]}>
               {hasRect
-                ? "Toque no botão destacado para ver como funciona."
-                : "Toque aqui para ver o que esta função faz."}
+                ? "Toque no botão destacado para abrir e ver para que serve."
+                : "Carregando destaque... ou toque aqui para continuar."}
             </Text>
           </Pressable>
         ) : (
@@ -286,10 +358,16 @@ export function InteractiveTutorialOverlay() {
                     fontWeight: "800",
                   }}
                 >
-                  {stepIndex + 1}/{totalSteps}
+                  {currentStep.sectionLabel} · {stepIndex + 1}/{totalSteps}
                 </Text>
               </View>
-              <Text style={{ color: colors.inkMuted, fontSize: 11.5, fontWeight: "700" }}>
+              <Text
+                style={{
+                  color: colors.inkMuted,
+                  fontSize: 11.5,
+                  fontWeight: "700",
+                }}
+              >
                 Avança em {autoRemaining}s
               </Text>
             </View>
@@ -301,7 +379,7 @@ export function InteractiveTutorialOverlay() {
               {currentStep.description}
             </Text>
 
-            {/* 15-second visual countdown bar */}
+            {/* Barra visual de 15 segundos */}
             <View
               style={[
                 styles.progressTrack,
@@ -328,9 +406,11 @@ export function InteractiveTutorialOverlay() {
               style={[
                 styles.nextBtn,
                 {
-                  backgroundColor: canClickNext ? colors.accent : colors.surfaceAlt,
+                  backgroundColor: canClickNext
+                    ? colors.accent
+                    : colors.surfaceAlt,
                   borderColor: canClickNext ? colors.accent : colors.border,
-                  opacity: canClickNext ? 1 : 0.78,
+                  opacity: canClickNext ? 1 : 0.8,
                 },
               ]}
             >
@@ -365,7 +445,7 @@ export function InteractiveTutorialOverlay() {
             </Pressable>
           </View>
         )}
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -378,7 +458,7 @@ const styles = StyleSheet.create({
   },
   scrim: {
     position: "absolute",
-    backgroundColor: "rgba(0, 0, 0, 0.74)",
+    backgroundColor: "rgba(0, 0, 0, 0.72)",
   },
   cutoutTouch: {
     position: "absolute",
@@ -390,25 +470,25 @@ const styles = StyleSheet.create({
   },
   skipBtn: {
     position: "absolute",
-    right: 18,
+    right: 16,
     paddingHorizontal: 10,
     paddingVertical: 6,
     backgroundColor: "transparent",
-    zIndex: 10,
+    zIndex: 20,
   },
   skipText: {
-    color: "rgba(255, 255, 255, 0.88)",
+    color: "rgba(255, 255, 255, 0.92)",
     fontSize: 14.5,
     fontWeight: "700",
     letterSpacing: 0.3,
-    textShadowColor: "rgba(0, 0, 0, 0.65)",
+    textShadowColor: "rgba(0, 0, 0, 0.8)",
     textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
+    textShadowRadius: 4,
   },
   cardWrap: {
     position: "absolute",
-    left: 18,
-    right: 18,
+    left: 16,
+    right: 16,
   },
   promptCard: {
     borderRadius: 20,

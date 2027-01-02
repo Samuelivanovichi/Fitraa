@@ -7,11 +7,21 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Dimensions, View } from "react-native";
+import { View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter, useSegments } from "expo-router";
 import { useAuth } from "./AuthContext";
 import { fitraaNative } from "../lib/nativeBridge";
+
+/**
+ * MODO DE APROVAÇÃO TEMPORÁRIO:
+ * - true: abre o tutorial automaticamente toda vez que o app inicia (1x por abertura de app),
+ *         para que você possa testar e aprovar todos os passos.
+ * - false: exibe estritamente 1 única vez por usuário (gravado em AsyncStorage) e NUNCA MAIS depois.
+ */
+export const TUTORIAL_APPROVAL_ALWAYS_SHOW_ON_LAUNCH = true;
+
+export type MainTabKey = "today" | "calendar" | "friends" | "profile";
 
 export interface TutorialRect {
   x: number;
@@ -23,104 +33,162 @@ export interface TutorialRect {
 export interface TutorialStep {
   id: string;
   targetId: string;
-  tabRoute: "/(tabs)/today" | "/(tabs)/calendar" | "/(tabs)/friends" | "/(tabs)/profile";
-  tabKey: "today" | "calendar" | "friends" | "profile";
+  /** Aba que deve estar aberta para exibir este botão. */
+  requiredTab: MainTabKey;
+  /** Rótulo amigável exibido no topo do cartão. */
+  sectionLabel: string;
+  /** Sub-aba preparada antes de destacar o botão (ex: garantir que estamos em Calendário antes de pedir para tocar em Rotinas). */
   preSubTab?: string;
+  /** Ao tocar no botão destacado, abre de verdade esta aba principal! */
+  onTapOpenTab?: MainTabKey;
+  /** Ao tocar no botão destacado, abre de verdade esta sub-aba! */
   onTapSubTab?: string;
+  /** Curta instrução de ação (Fase 1). */
   tapPrompt: string;
+  /** Título curto e humanizado da explicação (Fase 2). */
   title: string;
+  /** Explicação curta, direta e humanizada (leitura fácil em menos de 5 segundos). */
   description: string;
+  /** Ajusta a borda do recorte para botões circulares/compactos ou pílulas. */
+  spotlightShape?: "pill" | "rounded" | "tab";
 }
 
 export const INTERACTIVE_TUTORIAL_STEPS: TutorialStep[] = [
   {
     id: "step-today-tools",
     targetId: "today-tools",
-    tabRoute: "/(tabs)/today",
-    tabKey: "today",
+    requiredTab: "today",
+    sectionLabel: "Aba Treino",
     tapPrompt: "Toque na calculadora",
-    title: "Ferramentas de treino",
+    title: "Calculadora e cronômetro",
     description:
-      "Calcule as anilhas da barra, descubra sua carga máxima (1RM) e use o cronômetro rápido.",
+      "Monte as anilhas da barra sem fazer conta de cabeça, estime sua carga máxima (1RM) e use o cronômetro livre.",
+    spotlightShape: "rounded",
   },
   {
     id: "step-today-date",
     targetId: "today-date",
-    tabRoute: "/(tabs)/today",
-    tabKey: "today",
-    tapPrompt: "Toque no seletor de dias",
-    title: "Navegue pelos dias",
+    requiredTab: "today",
+    sectionLabel: "Aba Treino",
+    tapPrompt: "Toque em HOJE ou nas setas",
+    title: "Navegue entre os dias",
     description:
-      "Volte para rever treinos concluídos ou avance para consultar o treino dos próximos dias.",
+      "Volte para rever treinos que você já concluiu ou avance para conferir o que vai treinar nos próximos dias.",
+    spotlightShape: "pill",
+  },
+  {
+    id: "step-open-calendar",
+    targetId: "tab-btn-calendar",
+    requiredTab: "today",
+    sectionLabel: "Aba Calendário",
+    onTapOpenTab: "calendar",
+    onTapSubTab: "CALENDAR",
+    tapPrompt: "Toque na aba Calendário",
+    title: "Seu calendário do ano",
+    description:
+      "Veja seus dias treinados, descansos e feriados do ano inteiro em um só lugar — tudo atualizado sozinho.",
+    spotlightShape: "tab",
   },
   {
     id: "step-calendar-routines",
     targetId: "calendar-subtab-routines",
-    tabRoute: "/(tabs)/calendar",
-    tabKey: "calendar",
+    requiredTab: "calendar",
+    sectionLabel: "Aba Calendário",
     preSubTab: "CALENDAR",
     onTapSubTab: "ROUTINES",
-    tapPrompt: "Toque na aba Rotinas",
-    title: "Suas fichas de treino",
+    tapPrompt: "Toque em Rotinas",
+    title: "Onde ficam suas fichas",
     description:
-      "Aqui ficam todas as suas fichas: ative, edite exercícios, gere código de envio ou exclua.",
+      "Aqui ficam todas as suas fichas de treino: troque a rotina ativa, edite os exercícios, compartilhe ou apague.",
+    spotlightShape: "pill",
   },
   {
     id: "step-calendar-create",
     targetId: "calendar-create-routine",
-    tabRoute: "/(tabs)/calendar",
-    tabKey: "calendar",
+    requiredTab: "calendar",
+    sectionLabel: "Aba Rotinas",
     preSubTab: "ROUTINES",
     tapPrompt: "Toque em Criar rotina",
     title: "Monte do seu jeito",
     description:
-      "Crie uma rotina manual do zero, gere uma ficha sob medida ou importe o código de um amigo.",
+      "Crie uma rotina manual do zero, gere uma ficha sob medida para seu objetivo ou importe o código de um amigo.",
+    spotlightShape: "rounded",
+  },
+  {
+    id: "step-open-friends",
+    targetId: "tab-btn-friends",
+    requiredTab: "calendar",
+    sectionLabel: "Aba Amigos",
+    onTapOpenTab: "friends",
+    onTapSubTab: "FEED",
+    tapPrompt: "Toque na aba Amigos",
+    title: "Feed e stories de treino",
+    description:
+      "Acompanhe os treinos dos seus amigos no feed de 7 dias e nos stories de 24 horas, com curtidas, reações e comentários.",
+    spotlightShape: "tab",
   },
   {
     id: "step-friends-story",
     targetId: "friends-story-btn",
-    tabRoute: "/(tabs)/friends",
-    tabKey: "friends",
+    requiredTab: "friends",
+    sectionLabel: "Aba Amigos",
     preSubTab: "FEED",
     tapPrompt: "Toque em Story",
-    title: "Stories de 24 horas",
+    title: "Poste seu treino rápido",
     description:
-      "Publique uma foto do treino por 24h para seus amigos curtirem, reagirem e comentarem.",
+      "Tire uma foto na hora ou escolha da galeria para postar nos seus stories por 24 horas ou no feed dos amigos.",
+    spotlightShape: "pill",
   },
   {
     id: "step-friends-list",
     targetId: "friends-subtab-friends",
-    tabRoute: "/(tabs)/friends",
-    tabKey: "friends",
+    requiredTab: "friends",
+    sectionLabel: "Aba Amigos",
     preSubTab: "FEED",
     onTapSubTab: "FRIENDS",
     tapPrompt: "Toque na aba Amigos",
-    title: "Conecte e treine junto",
+    title: "Adicione e treine junto",
     description:
-      "Adicione amigos pelo nome, código ou QR Code, convide para treinar junto e veja sequências.",
+      "Encontre amigos por nome, código ou QR Code, convide para treinar junto no mesmo dia e veja a sequência de cada um.",
+    spotlightShape: "pill",
+  },
+  {
+    id: "step-open-profile",
+    targetId: "tab-btn-profile",
+    requiredTab: "friends",
+    sectionLabel: "Aba Perfil",
+    onTapOpenTab: "profile",
+    onTapSubTab: "PROGRESS",
+    tapPrompt: "Toque na aba Perfil",
+    title: "Sua evolução em números",
+    description:
+      "Confira sua sequência de dias, gráficos de consistência mensal e o recorde de peso em cada exercício.",
+    spotlightShape: "tab",
   },
   {
     id: "step-profile-ficha",
     targetId: "profile-subtab-ficha",
-    tabRoute: "/(tabs)/profile",
-    tabKey: "profile",
+    requiredTab: "profile",
+    sectionLabel: "Aba Perfil",
     preSubTab: "PROGRESS",
     onTapSubTab: "FICHA",
-    tapPrompt: "Toque na aba Ficha",
-    title: "Sua ficha técnica",
+    tapPrompt: "Toque em Ficha",
+    title: "Sua ficha técnica completa",
     description:
-      "Informe aparelhos da academia, itens de casa, lesões e esportes para adaptar tudo ao seu corpo.",
+      "Informe peso, aparelhos que faltam na academia, itens de casa, lesões e esportes para adaptar seus treinos.",
+    spotlightShape: "pill",
   },
   {
     id: "step-profile-settings",
     targetId: "profile-settings-btn",
-    tabRoute: "/(tabs)/profile",
-    tabKey: "profile",
+    requiredTab: "profile",
+    sectionLabel: "Aba Perfil",
     preSubTab: "FICHA",
     tapPrompt: "Toque em Configurações",
     title: "Deixe com a sua cara",
     description:
-      "Mude temas e cores, escolha o som do alarme, controle sua privacidade LGPD ou reveja este guia.",
+      "Escolha tema e cores, troque o som do alarme de descanso e gerencie sua privacidade quando quiser.",
+    spotlightShape: "rounded",
   },
 ];
 
@@ -139,8 +207,12 @@ interface TutorialContextValue {
   currentStep: TutorialStep | null;
   phase: TutorialPhase;
   targetRect: TutorialRect | null;
+  overlaySize: { width: number; height: number };
   subTabDirective: SubTabDirective | null;
   registerTarget: (id: string, node: View | null) => void;
+  registerOverlayNode: (node: View | null) => void;
+  registerTabNavigator: (fn: ((tab: MainTabKey) => void) | null) => void;
+  remeasureActiveTarget: () => void;
   startTutorial: (manualReplay?: boolean) => void;
   skipTutorial: () => void;
   onTargetTapped: () => void;
@@ -150,7 +222,7 @@ interface TutorialContextValue {
 const TutorialContext = createContext<TutorialContextValue | null>(null);
 
 const storageKeyForUser = (userId: string) =>
-  `fitraa_interactive_tutorial_done_v1_${userId}`;
+  `fitraa_interactive_tutorial_done_v2_${userId}`;
 
 export function TutorialProvider({ children }: { children: React.ReactNode }) {
   const { user, isAuthenticated, isLoading } = useAuth();
@@ -161,14 +233,62 @@ export function TutorialProvider({ children }: { children: React.ReactNode }) {
   const [stepIndex, setStepIndex] = useState(0);
   const [phase, setPhase] = useState<TutorialPhase>("TAP_TARGET");
   const [targetRect, setTargetRect] = useState<TutorialRect | null>(null);
+  const [overlaySize, setOverlaySize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
   const [subTabDirective, setSubTabDirective] = useState<SubTabDirective | null>(null);
 
   const targetsRef = useRef<Map<string, View>>(new Map());
-  const autoCheckedUserRef = useRef<string | null>(null);
+  const overlayNodeRef = useRef<View | null>(null);
+  const tabNavFnRef = useRef<((tab: MainTabKey) => void) | null>(null);
+  const launchedSessionForUserRef = useRef<string | null>(null);
   const directiveSeqRef = useRef(0);
-  const measureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const measureTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  const currentTabFromSegments: MainTabKey | null = useMemo(() => {
+    const segs = segments as string[];
+    if (segs[0] !== "(tabs)") return null;
+    const second = segs[1];
+    if (
+      second === "today" ||
+      second === "calendar" ||
+      second === "friends" ||
+      second === "profile"
+    ) {
+      return second;
+    }
+    return "today";
+  }, [segments]);
+
+  const currentTabRef = useRef<MainTabKey | null>(currentTabFromSegments);
+  currentTabRef.current = currentTabFromSegments;
 
   const currentStep = isActive ? INTERACTIVE_TUTORIAL_STEPS[stepIndex] ?? null : null;
+  const currentStepRef = useRef<TutorialStep | null>(currentStep);
+  currentStepRef.current = currentStep;
+
+  const clearMeasureTimers = useCallback(() => {
+    for (const t of measureTimersRef.current) {
+      clearTimeout(t);
+    }
+    measureTimersRef.current = [];
+  }, []);
+
+  const switchMainTab = useCallback(
+    (tab: MainTabKey) => {
+      if (tabNavFnRef.current) {
+        try {
+          tabNavFnRef.current(tab);
+          return;
+        } catch {
+          /* fallback to expo-router below */
+        }
+      }
+      router.navigate(`/(tabs)/${tab}` as "/(tabs)/today");
+    },
+    [router]
+  );
 
   const registerTarget = useCallback((id: string, node: View | null) => {
     if (node) {
@@ -176,6 +296,14 @@ export function TutorialProvider({ children }: { children: React.ReactNode }) {
     } else {
       targetsRef.current.delete(id);
     }
+  }, []);
+
+  const registerOverlayNode = useCallback((node: View | null) => {
+    overlayNodeRef.current = node;
+  }, []);
+
+  const registerTabNavigator = useCallback((fn: ((tab: MainTabKey) => void) | null) => {
+    tabNavFnRef.current = fn;
   }, []);
 
   const markCompleted = useCallback(async () => {
@@ -187,56 +315,108 @@ export function TutorialProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user?.id]);
 
-  const measureCurrentTarget = useCallback((targetId: string, attempt = 0) => {
-    if (measureTimerRef.current) clearTimeout(measureTimerRef.current);
-    const delay = attempt === 0 ? 220 : 180;
-    measureTimerRef.current = setTimeout(() => {
-      const node = targetsRef.current.get(targetId);
-      const { width: winW, height: winH } = Dimensions.get("window");
-      if (!node) {
-        if (attempt < 6) {
-          measureCurrentTarget(targetId, attempt + 1);
-        } else {
-          setTargetRect(null);
-        }
-        return;
-      }
-      node.measureInWindow((x, y, width, height) => {
-        const isVisible =
-          width > 4 &&
-          height > 4 &&
-          x >= -4 &&
-          x < winW + 4 &&
-          y >= -4 &&
-          y < winH + 4;
-        if (isVisible) {
-          setTargetRect({ x, y, width, height });
-        } else if (attempt < 6) {
-          measureCurrentTarget(targetId, attempt + 1);
-        } else {
-          setTargetRect(null);
-        }
+  /**
+   * Mede o botão-alvo E o próprio container raiz do overlay via measureInWindow.
+   * Subtrair (overlayX, overlayY) cancela 100% qualquer diferença de StatusBar.currentHeight,
+   * notch ou edge-to-edge no Android e iOS — alinhamento exato de 0px!
+   */
+  const measureOnce = useCallback((targetId: string, expectedTab: MainTabKey) => {
+    const isTabBarBtn = targetId.startsWith("tab-btn-");
+    if (!isTabBarBtn && currentTabRef.current && currentTabRef.current !== expectedTab) {
+      return;
+    }
+
+    const overlayNode = overlayNodeRef.current;
+    const targetNode = targetsRef.current.get(targetId);
+    if (!overlayNode || !targetNode) {
+      return;
+    }
+
+    overlayNode.measureInWindow((ox, oy, ow, oh) => {
+      if (ow < 50 || oh < 50) return;
+      setOverlaySize((prev) =>
+        Math.abs(prev.width - ow) > 1 || Math.abs(prev.height - oh) > 1
+          ? { width: ow, height: oh }
+          : prev
+      );
+
+      targetNode.measureInWindow((tx, ty, tw, th) => {
+        if (tw < 8 || th < 8) return;
+        const relX = tx - ox;
+        const relY = ty - oy;
+        const withinScreen =
+          relX >= -6 &&
+          relX + tw <= ow + 6 &&
+          relY >= -6 &&
+          relY + th <= oh + 6;
+        if (!withinScreen) return;
+
+        setTargetRect((prev) => {
+          if (
+            prev &&
+            Math.abs(prev.x - relX) < 1 &&
+            Math.abs(prev.y - relY) < 1 &&
+            Math.abs(prev.width - tw) < 1 &&
+            Math.abs(prev.height - th) < 1
+          ) {
+            return prev;
+          }
+          return { x: relX, y: relY, width: tw, height: th };
+        });
       });
-    }, delay);
+    });
   }, []);
 
-  const navigateForStep = useCallback(
+  const scheduleMeasure = useCallback(
+    (targetId: string, expectedTab: MainTabKey) => {
+      clearMeasureTimers();
+      // 4 passadas curtas para pegar layout inicial + fim de animação de aba/sub-aba
+      const delays = [80, 220, 450, 820];
+      for (const delay of delays) {
+        const timer = setTimeout(() => {
+          measureOnce(targetId, expectedTab);
+        }, delay);
+        measureTimersRef.current.push(timer);
+      }
+    },
+    [clearMeasureTimers, measureOnce]
+  );
+
+  const remeasureActiveTarget = useCallback(() => {
+    const step = currentStepRef.current;
+    if (!step) return;
+    measureOnce(step.targetId, step.requiredTab);
+  }, [measureOnce]);
+
+  const prepareStep = useCallback(
     (step: TutorialStep) => {
       setTargetRect(null);
       setPhase("TAP_TARGET");
-      router.navigate(step.tabRoute);
-      if (step.preSubTab && step.tabKey !== "today") {
+      switchMainTab(step.requiredTab);
+      if (step.preSubTab && step.requiredTab !== "today") {
         directiveSeqRef.current += 1;
         setSubTabDirective({
-          tab: step.tabKey,
+          tab: step.requiredTab,
           subTab: step.preSubTab,
           seq: directiveSeqRef.current,
         });
       }
-      measureCurrentTarget(step.targetId, 0);
+      scheduleMeasure(step.targetId, step.requiredTab);
     },
-    [router, measureCurrentTarget]
+    [switchMainTab, scheduleMeasure]
   );
+
+  // Re-mede assim que a aba de fato mudar nos segments (garantia extra após troca de aba)
+  useEffect(() => {
+    if (!isActive || !currentStep) return;
+    const expectedTab =
+      phase === "EXPLAINING" && currentStep.onTapOpenTab
+        ? currentStep.onTapOpenTab
+        : currentStep.requiredTab;
+    if (currentTabFromSegments === expectedTab || currentStep.targetId.startsWith("tab-btn-")) {
+      scheduleMeasure(currentStep.targetId, expectedTab);
+    }
+  }, [isActive, currentStep, phase, currentTabFromSegments, scheduleMeasure]);
 
   const startTutorial = useCallback(
     (manualReplay = false) => {
@@ -246,70 +426,79 @@ export function TutorialProvider({ children }: { children: React.ReactNode }) {
       }
       setStepIndex(0);
       setIsActive(true);
-      navigateForStep(INTERACTIVE_TUTORIAL_STEPS[0]);
+      prepareStep(INTERACTIVE_TUTORIAL_STEPS[0]);
     },
-    [isAuthenticated, navigateForStep]
+    [isAuthenticated, prepareStep]
   );
 
   const skipTutorial = useCallback(() => {
-    if (measureTimerRef.current) clearTimeout(measureTimerRef.current);
+    clearMeasureTimers();
     fitraaNative.vibrate("tick");
     setIsActive(false);
     setTargetRect(null);
     void markCompleted();
-  }, [markCompleted]);
+  }, [clearMeasureTimers, markCompleted]);
 
   const onTargetTapped = useCallback(() => {
     if (!currentStep || phase !== "TAP_TARGET") return;
     fitraaNative.vibrate("tap");
-    if (currentStep.onTapSubTab && currentStep.tabKey !== "today") {
+
+    // Abre DE VERDADE a aba principal ou sub-aba ao tocar no botão destacado!
+    const destTab = currentStep.onTapOpenTab ?? currentStep.requiredTab;
+    if (currentStep.onTapOpenTab) {
+      switchMainTab(currentStep.onTapOpenTab);
+    }
+    if (currentStep.onTapSubTab && destTab !== "today") {
       directiveSeqRef.current += 1;
       setSubTabDirective({
-        tab: currentStep.tabKey,
+        tab: destTab,
         subTab: currentStep.onTapSubTab,
         seq: directiveSeqRef.current,
       });
     }
     setPhase("EXPLAINING");
-  }, [currentStep, phase]);
+  }, [currentStep, phase, switchMainTab]);
 
   const advanceStep = useCallback(() => {
     if (!isActive) return;
     const nextIdx = stepIndex + 1;
     if (nextIdx >= INTERACTIVE_TUTORIAL_STEPS.length) {
-      if (measureTimerRef.current) clearTimeout(measureTimerRef.current);
+      clearMeasureTimers();
       fitraaNative.vibrate("workout_done");
       setIsActive(false);
       setTargetRect(null);
       void markCompleted();
-      router.navigate("/(tabs)/today");
+      switchMainTab("today");
       return;
     }
     fitraaNative.vibrate("tick");
     setStepIndex(nextIdx);
-    navigateForStep(INTERACTIVE_TUTORIAL_STEPS[nextIdx]);
-  }, [isActive, stepIndex, markCompleted, navigateForStep, router]);
+    prepareStep(INTERACTIVE_TUTORIAL_STEPS[nextIdx]);
+  }, [isActive, stepIndex, clearMeasureTimers, markCompleted, prepareStep, switchMainTab]);
 
-  // Auto-launch once on first authenticated visit to main tabs after onboarding
+  // Dispara automaticamente ao entrar nas abas principais
   useEffect(() => {
     if (isLoading || !isAuthenticated || !user?.id || !user.onboardingCompleted) {
       return;
     }
     const inTabs = segments[0] === "(tabs)";
     if (!inTabs) return;
-    if (autoCheckedUserRef.current === user.id) return;
-    autoCheckedUserRef.current = user.id;
+    if (launchedSessionForUserRef.current === user.id) return;
+    launchedSessionForUserRef.current = user.id;
 
     let cancelled = false;
     void (async () => {
       try {
-        const done = await AsyncStorage.getItem(storageKeyForUser(user.id));
-        if (!done && !cancelled) {
+        if (!TUTORIAL_APPROVAL_ALWAYS_SHOW_ON_LAUNCH) {
+          const done = await AsyncStorage.getItem(storageKeyForUser(user.id));
+          if (done) return;
+        }
+        if (!cancelled) {
           setTimeout(() => {
             if (!cancelled) {
               startTutorial(false);
             }
-          }, 700);
+          }, 650);
         }
       } catch {
         /* ignore */
@@ -321,14 +510,16 @@ export function TutorialProvider({ children }: { children: React.ReactNode }) {
     };
   }, [isLoading, isAuthenticated, user?.id, user?.onboardingCompleted, segments, startTutorial]);
 
-  // Reset cleanly if user logs out
   useEffect(() => {
     if (!isAuthenticated) {
+      clearMeasureTimers();
       setIsActive(false);
       setTargetRect(null);
-      autoCheckedUserRef.current = null;
+      launchedSessionForUserRef.current = null;
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, clearMeasureTimers]);
+
+  useEffect(() => () => clearMeasureTimers(), [clearMeasureTimers]);
 
   const value = useMemo<TutorialContextValue>(
     () => ({
@@ -338,8 +529,12 @@ export function TutorialProvider({ children }: { children: React.ReactNode }) {
       currentStep,
       phase,
       targetRect,
+      overlaySize,
       subTabDirective,
       registerTarget,
+      registerOverlayNode,
+      registerTabNavigator,
+      remeasureActiveTarget,
       startTutorial,
       skipTutorial,
       onTargetTapped,
@@ -351,8 +546,12 @@ export function TutorialProvider({ children }: { children: React.ReactNode }) {
       currentStep,
       phase,
       targetRect,
+      overlaySize,
       subTabDirective,
       registerTarget,
+      registerOverlayNode,
+      registerTabNavigator,
+      remeasureActiveTarget,
       startTutorial,
       skipTutorial,
       onTargetTapped,

@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class GetSystemHealthUseCase {
 
-    private static final long HEALTH_CACHE_TTL_MS = 20_000L;
+    private static final long HEALTH_CACHE_TTL_MS = 60_000L;
     private static final ExecutorService HEALTH_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     private final HealthCheckPort healthCheckPort;

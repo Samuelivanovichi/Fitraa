@@ -5,6 +5,7 @@ import com.fitraa.application.auth.port.RefreshTokenGeneratorPort;
 import com.fitraa.application.auth.port.TokenBlacklistPort;
 import com.fitraa.application.exercise.port.MediaStoragePort;
 import com.fitraa.application.user.UserProfileResult;
+import com.fitraa.domain.exception.ConflictException;
 import com.fitraa.domain.exception.UnauthorizedException;
 import com.fitraa.domain.model.RefreshToken;
 import com.fitraa.domain.model.User;
@@ -53,7 +54,7 @@ public class RefreshSessionUseCase {
         this.accessTokenTtl = Duration.ofMinutes(securityProperties.jwt().accessTokenTtlMinutes());
     }
 
-    @Transactional(noRollbackFor = UnauthorizedException.class)
+    @Transactional(noRollbackFor = {UnauthorizedException.class, ConflictException.class})
     public AuthSessionResult execute(RefreshCommand command) {
         if (command.rawRefreshToken() == null || command.rawRefreshToken().isBlank()) {
             throw new UnauthorizedException("Token de atualização ausente.");
@@ -74,7 +75,7 @@ public class RefreshSessionUseCase {
                     && existing.getRevokedAt() != null
                     && Duration.between(existing.getRevokedAt(), now).getSeconds() <= 25;
             if (withinMobileRetryGrace) {
-                throw new UnauthorizedException("Sessão sincronizada recentemente. Tente novamente.");
+                throw new ConflictException("Sessão sincronizada recentemente. Tente novamente.");
             }
             int revokedCount = refreshTokenRepository.revokeAllActiveByFamilyId(existing.getTokenFamilyId(), now);
             if (existing.isReplaced() || revokedCount > 0) {

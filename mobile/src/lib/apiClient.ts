@@ -158,14 +158,17 @@ export async function hydrateStoredSession(): Promise<{
       AsyncStorage.getItem(CACHED_USER_STORE_KEY),
     ]);
     const rawUser = secureUser || legacyUser;
-    if (legacyUser) {
-      void AsyncStorage.removeItem(CACHED_USER_STORE_KEY).catch(() => undefined);
-    }
     if (!storedRefresh || !rawUser) {
       return null;
     }
     const parsedUser = JSON.parse(rawUser) as UserProfile;
     if (!parsedUser?.id) return null;
+    if (legacyUser && !secureUser) {
+      // Migrate legacy user safely into SecureStore BEFORE removing AsyncStorage copy
+      await saveCachedUser(parsedUser);
+    } else if (legacyUser) {
+      void AsyncStorage.removeItem(CACHED_USER_STORE_KEY).catch(() => undefined);
+    }
     accessToken = storedAccess;
     setCacheOwner(parsedUser.id);
     return {

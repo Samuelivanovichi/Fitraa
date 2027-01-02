@@ -29,7 +29,7 @@ function isTrustedReleaseUrl(url: string | undefined): boolean {
 }
 
 export function getInstalledAppVersion(): string {
-  return (Constants.expoConfig?.version || "3.7.0").trim();
+  return (Constants.expoConfig?.version || "3.7.1").trim();
 }
 
 export function compareSemver(a: string, b: string): number {

@@ -66,6 +66,8 @@ public class ExerciseIngestionCliRunner implements ApplicationRunner {
                 } catch (Exception ex) {
                     log.warn("Exercise catalog RAM pre-warm skipped: {}", ex.getMessage());
                 }
+                // Compact one-time Spring/Flyway/Hibernate boot garbage and return pages to Linux OS
+                System.gc();
             });
             return;
         }

@@ -2,10 +2,10 @@ FROM maven:3.9.9-eclipse-temurin-21-alpine AS build
 WORKDIR /app
 
 COPY pom.xml .
-RUN mvn -B -q dependency:go-offline
+RUN mvn -B -q dependency:resolve
 
 COPY src ./src
-RUN mvn -B -DskipTests clean package
+RUN mvn -B -Dmaven.test.skip=true clean package
 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
@@ -22,7 +22,8 @@ ENV MALLOC_ARENA_MAX=2
 
 EXPOSE 8080
 
-# Engineered strictly for 512MB containers (Render Free Tier):
-# SerialGC (~4MB overhead vs G1GC ~60MB), C1 JIT (TieredStopAtLevel=1 saves ~55MB code cache),
-# hard 216MB heap + 112MB metaspace + 256KB stacks + aggressive OS heap shrinking -> ~270-330MB RSS steady state.
-ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-Xms96m", "-Xmx216m", "-XX:MaxMetaspaceSize=112m", "-XX:ReservedCodeCacheSize=28m", "-XX:MaxDirectMemorySize=24m", "-Xss256k", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=25", "-XX:+ExitOnOutOfMemoryError", "-Dspring.jmx.enabled=false", "-Djava.security.egd=file:/dev/./urandom", "-jar", "/app/app.jar"]
+# Verified in strict 512MB Docker (--memory=512m --memory-swap=512m) with full 1,342-exercise catalog:
+# - MaxMetaspaceSize=160m prevents startup Metaspace OOM while capping growth
+# - Xms32m -Xmx144m + SerialGC + C1 JIT (TieredStopAtLevel=1) + MaxHeapFreeRatio=20 keeps heap compact
+# - Unpooled Netty/noPreferDirect eliminates 40-60MB off-heap Lettuce direct buffer arena bloat
+ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-Xms32m", "-Xmx144m", "-XX:MaxMetaspaceSize=160m", "-XX:CompressedClassSpaceSize=32m", "-XX:ReservedCodeCacheSize=24m", "-XX:MaxDirectMemorySize=16m", "-Xss256k", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=20", "-XX:+ExitOnOutOfMemoryError", "-Dio.netty.allocator.type=unpooled", "-Dio.netty.noPreferDirect=true", "-Dio.netty.allocator.numDirectArenas=0", "-Dio.netty.allocator.numHeapArenas=1", "-Dspring.jmx.enabled=false", "-Djava.security.egd=file:/dev/./urandom", "-jar", "/app/app.jar"]

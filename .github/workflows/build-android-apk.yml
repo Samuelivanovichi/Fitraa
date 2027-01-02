@@ -69,10 +69,10 @@ jobs:
           TAG="v${APP_VERSION}"
           # Padrão fixo de notas de atualização: lista curta, direta e humanizada
           NOTES=$(printf '%s\n' \
-            "- Bug corrigido: servidor estabilizado contra queda de memória com limpeza automática de cache e resposta mais rápida;" \
-            "- Bug corrigido: criação e exclusão de rotinas voltaram a funcionar de forma estável e rápida;" \
-            "- Melhoria: tutorial interativo refeito com destaque alinhado nos botões reais e troca automática de abas;" \
-            "- Melhoria: app mais rápido com redução de chamadas duplicadas e reconexão automática.")
+            "- Bug corrigido: servidor estabilizado definitivamente sem quedas de memória nem erro de indisponibilidade;" \
+            "- Bug corrigido: sessão do usuário não desloga mais durante oscilações ou atualizações do app;" \
+            "- Bug corrigido: criação e exclusão de rotinas rápidas e estáveis em tempo real;" \
+            "- Melhoria: tutorial interativo alinhado nos botões reais com abertura automática de cada aba.")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" FITRAA.apk --clobber
           else

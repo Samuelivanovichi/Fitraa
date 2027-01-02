@@ -1,5 +1,7 @@
 package com.fitraa.infrastructure.config;
 
+import io.lettuce.core.ClientOptions;
+import io.lettuce.core.SocketOptions;
 import java.net.URI;
 import java.time.Duration;
 import org.slf4j.Logger;
@@ -100,9 +102,20 @@ public class RedisConnectionConfig {
             standalone.setPassword(RedisPassword.of(password));
         }
 
-        Duration timeout = properties.getTimeout() != null ? properties.getTimeout() : Duration.ofSeconds(5);
+        Duration timeout = properties.getTimeout() != null ? properties.getTimeout() : Duration.ofMillis(1500);
+        SocketOptions socketOptions = SocketOptions.builder()
+                .connectTimeout(Duration.ofMillis(1500))
+                .keepAlive(true)
+                .build();
+        ClientOptions clientOptions = ClientOptions.builder()
+                .socketOptions(socketOptions)
+                .autoReconnect(true)
+                .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+                .build();
+
         LettuceClientConfiguration.LettuceClientConfigurationBuilder clientBuilder = LettuceClientConfiguration.builder()
-                .commandTimeout(timeout);
+                .commandTimeout(timeout)
+                .clientOptions(clientOptions);
         if (useSsl) {
             clientBuilder.useSsl();
         }

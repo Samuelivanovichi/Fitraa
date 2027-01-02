@@ -3,6 +3,7 @@ package com.fitraa.infrastructure.security;
 import com.fitraa.application.auth.port.RateLimiterPort;
 import java.time.Duration;
 import java.util.List;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -16,20 +17,36 @@ public class RedisRateLimiterAdapter implements RateLimiterPort {
     private static final DefaultRedisScript<List> RATE_LIMIT_SCRIPT = createScript();
 
     private final StringRedisTemplate redisTemplate;
+    private final RedisCircuitBreaker circuitBreaker;
 
-    public RedisRateLimiterAdapter(StringRedisTemplate redisTemplate) {
+    public RedisRateLimiterAdapter(
+            StringRedisTemplate redisTemplate,
+            RedisCircuitBreaker circuitBreaker
+    ) {
         this.redisTemplate = redisTemplate;
+        this.circuitBreaker = circuitBreaker;
     }
 
     @Override
     @SuppressWarnings("unchecked")
     public RateLimitDecision checkAndConsume(String bucketKey, int maxRequests, Duration window) {
+        if (circuitBreaker.isOpen()) {
+            // Fast-fail in <0.1ms so AuthRateLimitFilter & LoginUserUseCase immediately engage local in-memory protection
+            throw new QueryTimeoutException("Redis circuit breaker open");
+        }
         long windowMs = Math.max(1000L, window.toMillis());
-        List<Object> result = redisTemplate.execute(
-                RATE_LIMIT_SCRIPT,
-                List.of(KEY_PREFIX + bucketKey),
-                String.valueOf(windowMs)
-        );
+        List<Object> result;
+        try {
+            result = redisTemplate.execute(
+                    RATE_LIMIT_SCRIPT,
+                    List.of(KEY_PREFIX + bucketKey),
+                    String.valueOf(windowMs)
+            );
+            circuitBreaker.recordSuccess();
+        } catch (RuntimeException ex) {
+            circuitBreaker.recordFailure("rateLimiter:" + bucketKey, ex);
+            throw ex;
+        }
 
         if (result == null || result.size() < 2) {
             return new RateLimitDecision(true, maxRequests, Math.max(0, maxRequests - 1), 0L);

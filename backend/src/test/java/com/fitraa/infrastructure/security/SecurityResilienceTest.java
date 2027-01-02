@@ -190,6 +190,34 @@ class SecurityResilienceTest {
                 java.net.URI.create("file:///etc/passwd"))).isFalse();
     }
 
+    @Test
+    void tokenBlacklistShouldFailOverToPostgresAndMemoryWhenRedisIsDown() {
+        org.springframework.data.redis.core.StringRedisTemplate redisTemplate =
+                mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        org.springframework.jdbc.core.JdbcTemplate jdbcTemplate =
+                mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        RedisCircuitBreaker circuitBreaker = new RedisCircuitBreaker();
+
+        when(redisTemplate.hasKey(anyString())).thenThrow(new QueryTimeoutException("Upstash timeout"));
+        RedisTokenBlacklistAdapter adapter =
+                new RedisTokenBlacklistAdapter(redisTemplate, jdbcTemplate, circuitBreaker);
+
+        // 1. First Redis failure opens circuit cleanly without throwing 503
+        assertThat(adapter.isAccessTokenBlacklisted("fresh-jti")).isFalse();
+        assertThat(circuitBreaker.isOpen()).isTrue();
+
+        // 2. Explicit logout JTI is still blocked immediately in local memory even while Redis is down
+        adapter.blacklistAccessToken("revoked-jti", Instant.now().plusSeconds(600));
+        assertThat(adapter.isAccessTokenBlacklisted("revoked-jti")).isTrue();
+
+        // 3. Global user revocation persists to PostgreSQL and blocks earlier tokens even while Redis is down
+        UUID userId = UUID.randomUUID();
+        Instant revokedAt = Instant.now();
+        adapter.markUserTokensRevokedBefore(userId, revokedAt, java.time.Duration.ofMinutes(60));
+        assertThat(adapter.isIssuedBeforeUserRevocation(userId, revokedAt.minusSeconds(10))).isTrue();
+        assertThat(adapter.isIssuedBeforeUserRevocation(userId, revokedAt.plusSeconds(10))).isFalse();
+    }
+
     private SecurityProperties buildSecurityProperties(boolean trustProxy) {
         return new SecurityProperties(
                 new SecurityProperties.Jwt("01234567890123456789012345678901", "fitraa-api", 15, 30),

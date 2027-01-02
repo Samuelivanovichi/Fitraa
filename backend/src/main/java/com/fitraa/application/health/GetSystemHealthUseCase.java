@@ -40,15 +40,20 @@ public class GetSystemHealthUseCase {
                 CompletableFuture.supplyAsync(healthCheckPort::checkStorage, HEALTH_EXECUTOR);
 
         Map<String, ComponentHealth> components = new LinkedHashMap<>();
-        components.put("database", dbFuture.join());
-        components.put("redis", redisFuture.join());
-        components.put("storage", storageFuture.join());
+        ComponentHealth dbHealth = dbFuture.join();
+        ComponentHealth redisHealth = redisFuture.join();
+        ComponentHealth storageHealth = storageFuture.join();
+        components.put("database", dbHealth);
+        components.put("redis", redisHealth);
+        components.put("storage", storageHealth);
 
-        boolean allUp = components.values().stream().allMatch(ComponentHealth::isUp);
-        String overallStatus = allUp ? "UP" : "DEGRADED";
+        // PostgreSQL is the critical source of truth; Redis seamlessly fails over to Postgres+RAM
+        // so Render's health check (/api/v1/health) never kills a healthy instance during Upstash hiccups.
+        boolean coreUp = dbHealth.isUp();
+        String overallStatus = coreUp ? "UP" : "DEGRADED";
 
         SystemHealth result = new SystemHealth(overallStatus, Instant.now(), components);
-        if (allUp) {
+        if (coreUp) {
             this.cached = new CachedHealth(result, now + HEALTH_CACHE_TTL_MS);
         }
         return result;

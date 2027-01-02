@@ -3,6 +3,7 @@ package com.fitraa.infrastructure.health;
 import com.fitraa.application.health.ComponentHealth;
 import com.fitraa.application.health.HealthCheckPort;
 import com.fitraa.infrastructure.config.S3StorageProperties;
+import com.fitraa.infrastructure.security.RedisCircuitBreaker;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import javax.sql.DataSource;
@@ -21,17 +22,20 @@ public class InfrastructureHealthCheckAdapter implements HealthCheckPort {
 
     private final DataSource dataSource;
     private final RedisConnectionFactory redisConnectionFactory;
+    private final RedisCircuitBreaker redisCircuitBreaker;
     private final S3Client s3Client;
     private final S3StorageProperties storageProperties;
 
     public InfrastructureHealthCheckAdapter(
             DataSource dataSource,
             RedisConnectionFactory redisConnectionFactory,
+            RedisCircuitBreaker redisCircuitBreaker,
             S3Client s3Client,
             S3StorageProperties storageProperties
     ) {
         this.dataSource = dataSource;
         this.redisConnectionFactory = redisConnectionFactory;
+        this.redisCircuitBreaker = redisCircuitBreaker;
         this.s3Client = s3Client;
         this.storageProperties = storageProperties;
     }
@@ -51,19 +55,18 @@ public class InfrastructureHealthCheckAdapter implements HealthCheckPort {
 
     @Override
     public ComponentHealth checkRedis() {
+        if (redisCircuitBreaker.isOpen()) {
+            return ComponentHealth.down("Redis failover active");
+        }
         try (RedisConnection connection = redisConnectionFactory.getConnection()) {
             String pong = connection.ping();
             if ("PONG".equalsIgnoreCase(pong)) {
+                redisCircuitBreaker.recordSuccess();
                 return ComponentHealth.up("Redis reachable");
             }
             return ComponentHealth.down("Unexpected Redis ping response");
         } catch (Exception ex) {
-            Throwable root = ex;
-            while (root.getCause() != null && root.getCause() != root) {
-                root = root.getCause();
-            }
-            log.warn("Redis health check failed: {} (root cause: {}: {})",
-                    ex.getMessage(), root.getClass().getSimpleName(), root.getMessage());
+            redisCircuitBreaker.recordFailure("healthCheck", ex);
             return ComponentHealth.down("Redis unavailable");
         }
     }
